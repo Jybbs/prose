@@ -1791,6 +1791,7 @@ def test_proof_rows_read_every_binary_a_row_names(
     ("alias", "listed"),
     [
         param("audit", True, id = "command"),
+        param("r", True, id = "first-alias"),
         param("backend-list", True, id = "wrapped-alias"),
         param("invariants", False, id = "unlisted")
     ]
@@ -1810,7 +1811,7 @@ def test_tasks_fails_on_an_alias_mise_lists_as_a_command(
     fp.register(["mise", "tasks", "validate", "--json"], stdout=dumps({"issues": []}))
     fp.register(["mise", "--help"], stdout=HELP)
     fp.register(
-        ["mise", "tasks", "ls", "--json"],
+        ["mise", "tasks", "ls", "--hidden", "--json"],
         stdout = dumps([{"name": "repo:audit", "aliases": [alias]}])
     )
 

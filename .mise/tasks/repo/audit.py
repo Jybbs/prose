@@ -1703,7 +1703,8 @@ def tasks() -> int:
         annotate(message, level = issue["severity"])
         failed |= issue["severity"] == "error"
     commands = reserved()
-    for name, task in tasks_listed().items():
+    for task in mise_json("tasks", "ls", "--hidden"):
+        name = task["name"]
         for alias in sorted(commands & {*task["aliases"]}):
             annotate(f"{name}: alias {alias!r} matches a command `mise --help` lists")
             failed = 1
