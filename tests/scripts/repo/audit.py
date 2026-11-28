@@ -1495,6 +1495,86 @@ def test_drafts_reports_each_trigger_and_job_running_on_a_draft(
 
 
 @mark.parametrize(
+    ("cancel", "line", "reported"),
+    [
+        param("false", None, "", id="never"),
+        param(
+            (
+                "${{ github.event_name == 'pull_request' && "
+                "!github.event.pull_request.draft }}"
+            ),
+            None,
+            "",
+            id = "guarded"
+        ),
+        param(
+            "${{ !github.event.pull_request.draft }}",
+            None,
+            "",
+            id = "guard-alone"
+        ),
+        param(
+            "${{ github.event_name == 'pull_request' }}",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "unguarded"
+        ),
+        param(
+            "true",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "always"
+        ),
+        param(
+            (
+                "${{ github.event_name == 'pull_request' || "
+                "!github.event.pull_request.draft }}"
+            ),
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "guard-disjoined"
+        ),
+        param(
+            None,
+            None,
+            "",
+            id = "unset"
+        )
+    ]
+)
+def test_drafts_reports_a_concurrency_a_draft_run_cancels_through(
+    audit    : ModuleType,
+    cancel   : str | None,
+    capsys   : CaptureFixture[str],
+    line     : int | None,
+    reported : str,
+    workdir  : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `pull_request` workflow whose `cancel-in-progress` is
+    neither `false`, absent, nor ending on the draft guard fails the audit
+    on an annotation at the line of that key, since a draft run skipping
+    every job would still cancel a ready run in progress.
+    """
+    cancel_line = "" if cancel is None else f"  cancel-in-progress: {cancel}\n"
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                f"on:\n  pull_request:\n    types: {TYPES}\n\nconcurrency:\n"
+                f"{cancel_line}  group: x\n\njobs:\n  check:\n    if: {GUARD}\n"
+            )
+        }
+    )
+
+    assert audit.drafts() == bool(reported)
+    assert capsys.readouterr().out == (
+        f"::error file=.github/workflows/ci.yml,line={line}::{reported}\n"
+        if reported
+        else ""
+    )
+
+
+@mark.parametrize(
     ("trigger", "line", "missing"),
     [
         param("on: [push, pull_request]\n", 1, ALL_MISSING, id="list"),

@@ -55,7 +55,8 @@ them fails.
                jobs the pull-request workflows end on.
     drafts     Every `pull_request` trigger runs on the `READY_TYPES`, and
                every job of its workflow ends its `if` on the `DRAFT_GUARD`,
-               so a draft runs no job until it is marked ready.
+               so a draft runs no job until it is marked ready, and no
+               `cancel-in-progress` there cancels a run for a draft.
     checks     Every row of the checks table in `CONTRIBUTING.md` names a
                check its workflows run, every task a row names is one
                `mise tasks` lists, every task outside the `gha` group a
@@ -288,6 +289,19 @@ def caches() -> int:
     )
 
 
+def cancel_in_progress(flow: dict) -> str:
+    """
+    Reads the `cancel-in-progress` of the `concurrency` mapping of `flow`,
+    `false` where the workflow sets none.
+    """
+    concurrency = flow.get("concurrency")
+    return (
+        concurrency.get("cancel-in-progress", "false")
+        if isinstance(concurrency, dict)
+        else "false"
+    )
+
+
 def cargo_lock_version(name: str) -> str:
     """
     Reads the version `Cargo.lock` resolves for the `name` package.
@@ -388,9 +402,11 @@ def dependencies(task: str) -> list[str]:
 def drafts() -> int:
     """
     Reports every `pull_request` trigger omitting one of the `READY_TYPES`,
-    and every job of a pull-request workflow whose `if` does not fully match
-    the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending on
-    `&&` and the guard, locating each to the line its key opens on.
+    and every job of a pull-request workflow whose `if` does not fully
+    match the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending
+    on `&&` and the guard, and every `cancel-in-progress` that is neither
+    `false` nor ending on the guard, since a skipped draft run would cancel
+    a ready one, locating each to the line its key opens on.
     """
     flows = pull_request_workflows()
     return located(
@@ -417,6 +433,19 @@ def drafts() -> int:
                 for path, flow in flows
                 for name, job in flow["jobs"].items()
                 if not fullmatch(DRAFT_GUARD, job.get("if", ""))
+            ),
+            *(
+                (
+                    "the concurrency lets a draft run cancel a run in progress", path,
+                    lined(
+                        path,
+                        r"(?m)^  cancel-in-progress\s*:",
+                        r"(?m)^concurrency\s*:"
+                    )
+                )
+                for path, flow in flows
+                if (cancel := cancel_in_progress(flow)) != "false"
+                if not fullmatch(DRAFT_GUARD, cancel)
             )
         ]
     )
