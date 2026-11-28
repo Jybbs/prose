@@ -1,6 +1,6 @@
 """
-Pins that each `[doctor.checks]` entry of `.mise/config.toml` that cannot hold
-on a CI runner passes there, and fails where its condition does apply.
+Pins that each `[doctor.checks]` entry of `.mise/config.toml` that cannot
+hold on a CI runner passes there, and fails where its condition does apply.
 """
 
 from pathlib    import Path
@@ -11,7 +11,7 @@ from tomllib    import loads
 CHECKS = loads(
     (Path(__file__).resolve().parents[3] / ".mise/config.toml").read_text()
 )["doctor"]["checks"]
-PATH   = "/usr/bin:/bin"
+PATH = "/usr/bin:/bin"
 
 
 @mark.parametrize(
