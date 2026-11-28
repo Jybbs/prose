@@ -213,8 +213,10 @@ class Pin:
         """
         Lists each release a cooldown holds back from this pin, beside the
         time it clears. A crate's is the release Cargo's report names under
-        `global-min-publish-age`, and a tool's is each stable release newer
-        than the one mise's report gives under `minimum_release_age`.
+        `global-min-publish-age`, a tool's is each stable release newer than
+        the one mise's report gives under `minimum_release_age`, and a docs-site
+        or crate package's is each stable release newer than its manager's
+        report that is still younger than the window `window` reads.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -224,7 +226,7 @@ class Pin:
                 self.name,
                 version
             )]
-        if self.source != "mise":
+        if self.source not in {"bun", "mise", "uv"} or (self.source == "uv" and self.script):
             return []
 
         floor = ordered(reports.newest(self))
@@ -235,8 +237,13 @@ class Pin:
         ]
         if not newer:
             return []
-        option = ("tools", self.package, "minimum_release_age")
-        age    = nested(option, toml(CONFIG)) or cutoff()
+        if self.source == "mise":
+            option = ("tools", self.package, "minimum_release_age")
+            age    = nested(option, toml(CONFIG)) or cutoff()
+        else:
+            age   = window(self.source)
+            now   = datetime.now(UTC)
+            newer = [each for each in newer if (each.cleared(age) or now) > now]
         return [Held(
             release.cleared(age),
             self.name,
@@ -272,10 +279,27 @@ class Pin:
     @cache
     def releases(self) -> list["Release"]:
         """
-        Reads every release mise lists for this tool beside its
-        `created_at`, read with the `minimum_release_age` cutoff off so the
-        releases it holds back are listed too.
+        Reads every release of this package beside when it was published,
+        from the registry for a `bun` or `uv` pin, and for a tool from the
+        `created_at` mise lists, read with the `minimum_release_age` cutoff
+        off so the releases it holds back are listed too.
         """
+        if self.source == "bun":
+            times = packument(self.package)["time"]
+            return [
+                Release(version, stamp(time))
+                for version, time in times.items()
+                if version not in {"created", "modified"}
+            ]
+        if self.source == "uv":
+            listed = fetched(f"{PYPI}/{self.package}/json")["releases"]
+            return [
+                Release(
+                    version,
+                    stamp(min((file["upload_time_iso_8601"] for file in files), default=None))
+                )
+                for version, files in listed.items()
+            ]
         listed = output(
             "mise",
             "ls-remote",
@@ -688,6 +712,19 @@ def publish_age() -> str:
 
 
 @cache
+def window(source: str) -> str:
+    """
+    Reads the release age window of a lockfile's manager: the
+    `minimumReleaseAge` seconds `site/bunfig.toml` sets for `bun`, or the
+    `exclude-newer` duration `crate/pyproject.toml` sets for `uv`.
+    """
+    if source == "bun":
+        seconds = nested(("install", "minimumReleaseAge"), toml("site/bunfig.toml"))
+        return f"{seconds} seconds"
+    return nested(("tool", "uv", "exclude-newer"), toml("crate/pyproject.toml")) or ""
+
+
+@cache
 def cutoff() -> str:
     """
     Reads the `minimum_release_age` mise's settings name, or mise's own
@@ -1066,7 +1103,7 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.source in {"cargo", "mise"}}
+    cooled = {pin.reported: pin for pin in found if pin.source in {"bun", "cargo", "mise", "uv"}}
     with ThreadPoolExecutor() as pool:
         newer = pool.map(lambda pin: pin.held(reports), cooled.values())
         held  = sorted(
@@ -1183,12 +1220,13 @@ def site_pins() -> list[Pin]:
 def waiting(held: list[Held]) -> str:
     """
     Renders the Markdown table listing each release in `held` beside when
-    its cooldown clears it, under a sentence naming both cooldowns.
+    its cooldown clears it, under a sentence naming each window.
     """
     header = ["**Pin**", "**Release**", "**Clears**"]
     listed = padded([header, *(each.cells() for each in held)])
     return (
-        "mise's `minimum_release_age` and Cargo's `global-min-publish-age` hold "
+        "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
+        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
         f"these releases back from every write until each clears:\n\n{listed}"
     )
 

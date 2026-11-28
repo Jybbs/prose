@@ -542,6 +542,98 @@ def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
     assert lifted.clearing(alerts).alerts == (1, 5)
 
 
+@mark.parametrize(
+    ("source", "files", "newest"),
+    [
+        param(
+            "bun",
+            {"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"},
+            "1.2.0",
+            id = "bun"
+        ),
+        param(
+            "uv",
+            {"crate/pyproject.toml": '[tool.uv]\nexclude-newer = "3 days"\n'},
+            "1.2.0",
+            id = "uv"
+        )
+    ]
+)
+def test_held_lists_each_release_younger_than_the_manager_window(
+    files       : dict[str, str],
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    newest      : str,
+    source      : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `bun` or `uv` pin holds back each stable release newer than
+    the one its report gives that is younger than the window its manager's
+    setting names, clearing at its publication plus that window, and that a
+    release the window has cleared, a prerelease, and an older release stay
+    out.
+    """
+    workdir(files)
+    now   = datetime.now(UTC)
+    when  = lambda days: (now - timedelta(days=days)).isoformat()
+    times = {
+        "1.1.0"      : when(30),
+        "1.2.0"      : when(10),
+        "1.3.0"      : when(1),
+        "1.4.0"      : when(5),
+        "2.0.0-rc.1" : when(1)
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {"time": {"created": when(90), "modified": when(0), **times}}
+    )
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {
+            "releases": {
+                version: [{"upload_time_iso_8601": time}] for version, time in times.items()
+            } | {"1.5.0": []}
+        }
+    )
+
+    held = pin(lift=lift, name="toml", source=source, written="1.1.0").held(
+        lift.Reports({(source, "toml", "1.1.0"): newest})
+    )
+
+    assert held == [lift.Held(lift.stamp(times["1.3.0"]) + timedelta(days=3), "toml", "1.3.0")]
+
+
+def test_held_lists_nothing_for_a_task_script_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `uv` pin written in a task script holds nothing back, since
+    the script's block carries no window, though the registry lists a newer
+    release published a day ago.
+    """
+    workdir({"crate/pyproject.toml": '[tool.uv]\nexclude-newer = "3 days"\n'})
+    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
+    )
+    script = pin(
+        lift    = lift,
+        name    = "toml",
+        path    = ".mise/tasks/lock/lift.py",
+        source  = "uv",
+        written = "1.1.0"
+    )
+
+    assert script.held(lift.Reports({})) == []
+
+
 def test_held_lists_nothing_at_the_newest_stable_release(
     fp   : FakeProcess,
     lift : ModuleType
@@ -585,7 +677,7 @@ def test_held_lists_nothing_at_the_newest_stable_release(
             id = "unset"
         ),
         param("cargo", "", {}, [], id = "clear"),
-        param("bun", "", {("cargo", "clap", "4.6.7"): "4.6.8"}, [], id = "other source")
+        param("npm", "", {("cargo", "clap", "4.6.7"): "4.6.8"}, [], id = "other source")
     ]
 )
 def test_held_lists_the_crate_release_cargo_holds_back(
@@ -1664,6 +1756,7 @@ def test_table_groups_the_pins_and_reads_alerts_only_for_a_lift(
         )
     ]
     monkeypatch.setattr(lift, "pins", lambda: found)
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: [])
     monkeypatch.setattr(
         lift.Reports,
         "read",
@@ -1720,7 +1813,7 @@ def test_table_holds_back_each_tool_past_the_newest_its_report_gives(
         pin(
             lift    = lift,
             name    = "vite",
-            source  = "bun",
+            source  = "npm",
             written = "8.3.0"
         )
     ]
@@ -1916,9 +2009,9 @@ def test_tried_stops_where_the_failure_remains_with_every_major_lift_held_back(
     assert [log.stem for log in logs] == attempts
 
 
-def test_waiting_lists_each_held_release_under_both_cooldowns(lift: ModuleType):
+def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):
     """
-    Pins the sentence naming both cooldowns above the held table, and each
+    Pins the sentence naming each window above the held table, and each
     row beside the time its release clears, empty where no time is known.
     """
     held = [
@@ -1927,7 +2020,8 @@ def test_waiting_lists_each_held_release_under_both_cooldowns(lift: ModuleType):
     ]
 
     assert lift.waiting(held).splitlines() == [
-        "mise's `minimum_release_age` and Cargo's `global-min-publish-age` hold "
+        "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
+        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
         "these releases back from every write until each clears:",
         "",
         "| **Pin**  | **Release** | **Clears**           |",

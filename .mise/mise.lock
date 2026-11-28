@@ -61,6 +61,10 @@ url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets
 version = "133"
 backend = "aqua:WebAssembly/binaryen"
 specifiers = ["133"]
+unsupported_platforms = [
+    "linux-arm64",
+    "linux-arm64-musl",
+]
 
 [tools."aqua:WebAssembly/binaryen"."platforms.linux-x64"]
 checksum = "sha256:2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489"
@@ -606,6 +610,7 @@ url_api = "https://api.github.com/repos/codecov/codecov-cli/releases/assets/6858
 version = "0.13.1"
 backend = "github:mstange/samply"
 specifiers = ["0.13.1"]
+unsupported_platforms = ["windows-arm64"]
 
 [tools."github:mstange/samply".options]
 version_prefix = "samply-v"
