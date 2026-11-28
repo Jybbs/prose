@@ -1566,6 +1566,40 @@ def test_events_maps_each_trigger_key_to_its_settings(
     assert audit.events({"on": triggers}) == mapped
 
 
+@mark.parametrize(("run", "failed"), [("repo:audit", 0), ("repo:lint", 1)])
+def test_filters_counts_a_matrix_row_running_the_audit(
+    audit       : ModuleType,
+    failed      : int,
+    monkeypatch : MonkeyPatch,
+    run         : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a workflow whose matrix row runs `repo:audit` through a
+    report file selects the files the audit reads, and that a row running
+    another task leaves them unselected.
+    """
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                "on:\n  pull_request:\n    paths: ['**']\n"
+                "jobs:\n  check:\n    strategy:\n      matrix:\n"
+                f"        include:\n          - task: {run}\n"
+                "    steps:\n"
+                "      - run: mise run -c --report-file \"$REPORT\" ${{ matrix.task }}\n"
+            ),
+            ".github/workflows/lint.yml": (
+                "on:\n  pull_request:\n    paths: ['other/**']\n"
+                "jobs:\n  lint:\n    steps:\n      - run: true\n"
+            )
+        }
+    )
+    monkeypatch.setattr(audit, "READ", {"read.txt"})
+    monkeypatch.setattr(audit, "tracked", lambda *paths: [])
+
+    assert audit.filters() == failed
+
+
 @mark.parametrize(
     ("trigger", "triggered"),
     [

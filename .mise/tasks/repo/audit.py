@@ -585,7 +585,7 @@ def filters() -> int:
     for path, flow in pull_request_workflows():
         paths = events(flow)["pull_request"].get("paths", ["**"])
         every.append(paths)
-        if "repo:audit" in invoked(read(path)):
+        if any("repo:audit" in report.runs for report in reported(path)):
             audited.append(paths)
 
     return flagged(

@@ -266,3 +266,31 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     assert run["run"].startswith('mise run -c --report-file "$REPORT" ')
     assert after["run"] == "mise run gha:brief tasks"
     assert after["if"] == "${{ !cancelled() }}"
+    assert run["env"]["REPORT"] == "${{ runner.temp }}/tasks.json"
+    assert after["env"] == {
+        "REPORT" : "${{ runner.temp }}/tasks.json",
+        "ROW"    : "${{ matrix.name }}"
+    }
+
+
+def test_the_settle_row_proves_under_the_probe_profile():
+    """
+    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
+    for a row carrying `probe`, and that the settle row carries it.
+    """
+    job  = safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["check"]
+    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
+    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
+    assert run["env"]["PROSE_PROOF_PROFILE"] == "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    assert rows["rust:proof settle"]["probe"] == "true"
+
+
+@mark.parametrize("action", ["provision-cargo", "provision-uv"])
+def test_each_provision_action_checks_the_projects_conditions(action: str):
+    """
+    Asserts that each provision action runs `mise doctor project` as a step
+    off Windows, where the doctor checks hold no shell.
+    """
+    steps = safe_load((ROOT / f".github/actions/{action}/action.yml").read_text())["runs"]["steps"]
+    doctor = [step for step in steps if step.get("run") == "mise doctor project"]
+    assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
