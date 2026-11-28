@@ -1535,6 +1535,12 @@ def test_drafts_reports_each_trigger_and_job_running_on_a_draft(
             id = "guard-disjoined"
         ),
         param(
+            "${{ !github.event.pull_request.draft }} || true",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "guard-trailing-text"
+        ),
+        param(
             None,
             None,
             "",
