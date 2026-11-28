@@ -1575,9 +1575,9 @@ def test_filters_counts_a_matrix_row_running_the_audit(
     workdir     : Callable[[dict[str, str]], Path]
 ):
     """
-    Pins that a workflow whose matrix row runs `repo:audit` through a
-    report file selects the files the audit reads, and that a row running
-    another task leaves them unselected.
+    Pins that a workflow whose matrix row runs `repo:audit` through a report
+    file selects the files the audit reads, and that a row running another
+    task leaves them unselected.
     """
     workdir(
         {
@@ -1586,7 +1586,7 @@ def test_filters_counts_a_matrix_row_running_the_audit(
                 "jobs:\n  check:\n    strategy:\n      matrix:\n"
                 f"        include:\n          - task: {run}\n"
                 "    steps:\n"
-                "      - run: mise run -c --report-file \"$REPORT\" ${{ matrix.task }}\n"
+                '      - run: mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
             ),
             ".github/workflows/lint.yml": (
                 "on:\n  pull_request:\n    paths: ['other/**']\n"

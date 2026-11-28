@@ -4,10 +4,10 @@ hold on a CI runner passes there, and fails where its condition does apply.
 """
 
 from collections.abc import Callable
-from pathlib    import Path
-from pytest     import mark, param
-from subprocess import run
-from tomllib    import loads
+from pathlib         import Path
+from pytest          import mark, param
+from subprocess      import run
+from tomllib         import loads
 
 CHECKS = loads(
     (Path(__file__).resolve().parents[3] / ".mise/config.toml").read_text()
@@ -42,9 +42,17 @@ def test_a_check_passes_only_where_its_condition_applies(
     """
     mise = stand_in("mise", 'test "$1" = where && echo /pinned/python\n')
     (origin := tmp_path / "origin").mkdir()
-    run(["git", "commit", "-q", "--allow-empty", "-m", "a"], check=True, cwd=scratch(origin))
+    run(
+        ["git", "commit", "-q", "--allow-empty", "-m", "a"],
+        check = True,
+        cwd   = scratch(origin)
+    )
     for name, depth in [("full", []), ("shallow", ["--depth", "1"])]:
-        run(["git", "clone", "-q", *depth, origin.as_uri(), name], check=True, cwd=tmp_path)
+        run(
+            ["git", "clone", "-q", *depth, origin.as_uri(), name],
+            check = True,
+            cwd   = tmp_path
+        )
 
     result = run(
         ["sh", "-c", CHECKS[check]["run"]],

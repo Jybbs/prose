@@ -93,13 +93,18 @@ def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: 
     assert gate(**{job: "failure"})[0] == 1
 
 
-def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
+def test_a_tools_row_installs_uv_for_its_summary():
     """
-    Asserts that a run whose every row passed exits 0 on the live preview.
+    Asserts that `provision-cargo` installs uv beside the tools a row names,
+    since the row's summary step runs `gha:brief` through `uv run --script`.
     """
-    code, summary = gate()
-    assert code == 0
-    assert URL in summary
+    steps = safe_load(
+        (ROOT / ".github/actions/provision-cargo/action.yml").read_text()
+    )["runs"]["steps"]
+    install = next(step for step in steps if step["name"] == "Install mise tools")
+    assert install["with"]["install_args"] == (
+        "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
+    )
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -166,6 +171,15 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run whose every row passed exits 0 on the live preview.
+    """
+    code, summary = gate()
+    assert code == 0
+    assert URL in summary
+
+
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
@@ -173,17 +187,6 @@ def test_the_draft_summary_runs_after_a_failed_cut():
     """
     steps = {step["name"]: step for step in CUT["steps"]}
     assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
-
-
-def test_the_site_build_reads_github_with_the_workflow_token():
-    """
-    Asserts that the Deploy step building the site passes the workflow token
-    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
-    """
-    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
-    assert steps["Build the site and check internal links"]["env"] == {
-        "GITHUB_TOKEN": "${{ github.token }}"
-    }
 
 
 @mark.usefixtures("gate")
@@ -281,7 +284,9 @@ def test_the_settle_row_proves_under_the_probe_profile():
     job  = safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["check"]
     run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
     rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
-    assert run["env"]["PROSE_PROOF_PROFILE"] == "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    assert run["env"]["PROSE_PROOF_PROFILE"] == (
+        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    )
     assert rows["rust:proof settle"]["probe"] == "true"
 
 
@@ -291,16 +296,19 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     Asserts that each provision action runs `mise doctor project` as a step
     off Windows, where the doctor checks hold no shell.
     """
-    steps = safe_load((ROOT / f".github/actions/{action}/action.yml").read_text())["runs"]["steps"]
+    steps = safe_load(
+        (ROOT / f".github/actions/{action}/action.yml").read_text()
+    )["runs"]["steps"]
     doctor = [step for step in steps if step.get("run") == "mise doctor project"]
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
 
 
-def test_a_tools_row_installs_uv_for_its_summary():
+def test_the_site_build_reads_github_with_the_workflow_token():
     """
-    Asserts that `provision-cargo` installs uv beside the tools a row names,
-    since the row's summary step runs `gha:brief` through `uv run --script`.
+    Asserts that the Deploy step building the site passes the workflow token
+    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
     """
-    steps   = safe_load((ROOT / ".github/actions/provision-cargo/action.yml").read_text())["runs"]["steps"]
-    install = next(step for step in steps if step["name"] == "Install mise tools")
-    assert install["with"]["install_args"] == "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
+    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
+    assert steps["Build the site and check internal links"]["env"] == {
+        "GITHUB_TOKEN": "${{ github.token }}"
+    }
