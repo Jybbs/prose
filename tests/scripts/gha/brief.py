@@ -294,3 +294,13 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     steps = safe_load((ROOT / f".github/actions/{action}/action.yml").read_text())["runs"]["steps"]
     doctor = [step for step in steps if step.get("run") == "mise doctor project"]
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
+
+
+def test_a_tools_row_installs_uv_for_its_summary():
+    """
+    Asserts that `provision-cargo` installs uv beside the tools a row names,
+    since the row's summary step runs `gha:brief` through `uv run --script`.
+    """
+    steps   = safe_load((ROOT / ".github/actions/provision-cargo/action.yml").read_text())["runs"]["steps"]
+    install = next(step for step in steps if step["name"] == "Install mise tools")
+    assert install["with"]["install_args"] == "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
