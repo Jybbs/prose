@@ -216,7 +216,7 @@ wheels = [
 
 [[package]]
 name = "prose-formatter"
-source = { editable = "." }
+source = { virtual = "." }
 
 [package.dev-dependencies]
 test = [
