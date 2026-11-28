@@ -1575,6 +1575,33 @@ def test_drafts_reports_a_concurrency_a_draft_run_cancels_through(
 
 
 @mark.parametrize(
+    "concurrency",
+    [param("", id="absent"), param("concurrency: x\n\n", id="scalar")]
+)
+def test_drafts_passes_a_workflow_without_a_concurrency_mapping(
+    audit       : ModuleType,
+    capsys      : CaptureFixture[str],
+    concurrency : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `pull_request` workflow with no `concurrency` key, or one
+    set to a bare group name, cancels no run and so passes the audit.
+    """
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                f"on:\n  pull_request:\n    types: {TYPES}\n\n{concurrency}"
+                f"jobs:\n  check:\n    if: {GUARD}\n"
+            )
+        }
+    )
+
+    assert audit.drafts() == 0
+    assert capsys.readouterr().out == ""
+
+
+@mark.parametrize(
     ("trigger", "line", "missing"),
     [
         param("on: [push, pull_request]\n", 1, ALL_MISSING, id="list"),
