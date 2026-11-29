@@ -90,10 +90,10 @@ DRIFTS = {
         (".github/workflows/ci.yml", "rust:proof settle", "rust:proof other"),
         (
             ".github/workflows/ci.yml",
-            "          - command : mise run rust:proof settle\n",
-            "          - command : mise run rust:proof corpus\n"
+            "          - task    : rust:proof settle\n",
+            "          - task    : rust:proof corpus\n"
             "            name    : 🥃 Proof · Corpus\n"
-            "          - command : mise run rust:proof settle\n"
+            "          - task    : rust:proof settle\n"
         )
     ],
 
@@ -207,12 +207,12 @@ PINS = {
         "    strategy:\n"
         "      matrix:\n"
         "        include:\n"
-        "          - command : mise run rust:proof corpus\n"
+        "          - task    : rust:proof corpus\n"
         "            name    : 🥃 Proof · Corpus\n"
-        "          - command : mise run rust:proof settle\n"
+        "          - task    : rust:proof settle\n"
         "            name    : 🥃 Proof · Settle\n"
         "    steps:\n"
-        "      - run : ${{ matrix.command }}\n"
+        '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
     ),
 
     ".github/workflows/deploy.yml": (
@@ -291,6 +291,20 @@ PINS = {
         }
     )
 }
+HELP = """\
+Usage: mise [FLAGS] [TASK] [SUBCOMMAND]
+
+Commands:
+  audit         Check tool versions for known vulnerabilities
+  backends      Manage backends [aliases: b, backend,
+                backend-list]
+  run           Run tasks and their dependencies [aliases: r]
+  help          Print this message or the help of the given
+                subcommand(s)
+
+Arguments:
+  [TASK]  Task to run
+"""
 PRESS = (
     "jobs:\n"
     "  press:\n"
@@ -1679,6 +1693,40 @@ def test_events_maps_each_trigger_key_to_its_settings(
     assert audit.events({"on": triggers}) == mapped
 
 
+@mark.parametrize(("run", "failed"), [("repo:audit", 0), ("repo:lint", 1)])
+def test_filters_counts_a_matrix_row_running_the_audit(
+    audit       : ModuleType,
+    failed      : int,
+    monkeypatch : MonkeyPatch,
+    run         : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a workflow whose matrix row runs `repo:audit` through a report
+    file selects the files the audit reads, and that a row running another
+    task leaves them unselected.
+    """
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                "on:\n  pull_request:\n    paths: ['**']\n"
+                "jobs:\n  check:\n    strategy:\n      matrix:\n"
+                f"        include:\n          - task: {run}\n"
+                "    steps:\n"
+                '      - run: mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
+            ),
+            ".github/workflows/lint.yml": (
+                "on:\n  pull_request:\n    paths: ['other/**']\n"
+                "jobs:\n  lint:\n    steps:\n      - run: true\n"
+            )
+        }
+    )
+    monkeypatch.setattr(audit, "READ", {"read.txt"})
+    monkeypatch.setattr(audit, "tracked", lambda *paths: [])
+
+    assert audit.filters() == failed
+
+
 @mark.parametrize(
     ("trigger", "triggered"),
     [
@@ -1861,8 +1909,8 @@ def test_parity_pairs_each_have_a_drift_row(
             id = "several-binaries"
         ),
         param(
-            "      - run : ${{ matrix.command }}\n",
-            "      - run : ${{ matrix.command }}\n"
+            '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n',
+            '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
             "      - run : mise run gha:brief ci\n",
             [("🥃 Proof · Corpus", ["corpus"]), ("🥃 Proof · Settle", ["settle"])],
             id = "step-after"
@@ -1884,6 +1932,57 @@ def test_proof_rows_read_every_binary_a_row_names(
     drifted(".github/workflows/ci.yml", pin, stray)
 
     assert audit.proof_rows() == rows
+
+
+@mark.parametrize(
+    ("alias", "listed"),
+    [
+        param("audit", True, id = "command"),
+        param("r", True, id = "first-alias"),
+        param("backend-list", True, id = "wrapped-alias"),
+        param("invariants", False, id = "unlisted")
+    ]
+)
+def test_tasks_fails_on_an_alias_mise_lists_as_a_command(
+    alias  : str,
+    audit  : ModuleType,
+    capsys : CaptureFixture[str],
+    fp     : FakeProcess,
+    listed : bool
+):
+    """
+    Pins that `tasks` annotates each task alias matching a command or a
+    command's own alias in `mise --help`, wrapped across lines or not, and
+    passes an alias the help does not list.
+    """
+    fp.register(["mise", "tasks", "validate", "--json"], stdout=dumps({"issues": []}))
+    fp.register(["mise", "--help"], stdout=HELP)
+    fp.register(
+        ["mise", "tasks", "ls", "--hidden", "--json"],
+        stdout = dumps([{"name": "repo:audit", "aliases": [alias]}])
+    )
+
+    assert audit.tasks() == listed
+    assert capsys.readouterr().out == (
+        f"::error::repo:audit: alias '{alias}' matches a command "
+        "`mise --help` lists\n" * listed
+    )
+
+
+def test_reserved_fails_on_a_help_listing_no_commands(
+    audit  : ModuleType,
+    capsys : CaptureFixture[str],
+    fp     : FakeProcess
+):
+    """
+    Pins that `reserved` exits nonzero, annotating the failure, where the
+    help carries no `Commands` section.
+    """
+    fp.register(["mise", "--help"], stdout="Usage: mise\n")
+
+    with raises(SystemExit):
+        audit.reserved()
+    assert capsys.readouterr().out == "::error::mise --help lists no commands\n"
 
 
 def test_swept_follows_dependencies_transitively(
