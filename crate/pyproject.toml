@@ -45,7 +45,8 @@ source    = "https://github.com/Jybbs/prose"
 test = ["jinja2", "packaging", "pytest", "pytest-subprocess", "pytest-xdist", "pyyaml", "tomlkit"]
 
 [tool.uv]
-package = false
+exclude-newer = "3 days"
+package       = false
 
 [tool.maturin]
 bindings = "bin"
