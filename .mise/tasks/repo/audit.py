@@ -116,6 +116,7 @@ READ             : set[str]       = set()
 READY_TYPES      : set[str]       = {
     "opened", "ready_for_review", "reopened", "synchronize"
 }
+RUN          = r"\bmise run (?:-c --report-file \S+ )?"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?:^#(?:| .*)$\s)+^# ///$"
 STEP_LINE  = r"(?m)^[ \t]+(?:- )?(?:name|uses)[ \t]*:[ \t]*(?:&[\w-]+[ \t]+)?{}[ \t]*$"
 USES       = r"uses\s*:\s*(?:&[\w-]+\s+)?([\w.-]+/[\w./-]+)@(\S+)"
@@ -586,7 +587,7 @@ def filters() -> int:
     for path, flow in pull_request_workflows():
         paths = events(flow)["pull_request"].get("paths", ["**"])
         every.append(paths)
-        if "repo:audit" in invoked(read(path)):
+        if any("repo:audit" in report.runs for report in reported(path)):
             audited.append(paths)
 
     return flagged(
@@ -737,7 +738,7 @@ def invoked(text: str) -> list[str]:
     """
     Collects every task a `mise run` in `text` names.
     """
-    return findall(r"\bmise run ([\w:-]+)", text)
+    return findall(RUN + r"([\w:-]+)", text)
 
 
 def labels() -> int:
@@ -1267,7 +1268,7 @@ def proof_rows() -> list[tuple[str, list[str]]]:
             binaries := [
                 binary
                 for named in findall(
-                    r"\bmise run rust:proof((?:[ \t]+\w+)+)",
+                    RUN + r"rust:proof((?:[ \t]+\w+)+)",
                     report.script
                 )
                 for binary in named.split()
