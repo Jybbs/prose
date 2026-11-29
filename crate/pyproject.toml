@@ -44,9 +44,9 @@ source    = "https://github.com/Jybbs/prose"
 [dependency-groups]
 test = ["jinja2", "packaging", "pytest", "pytest-subprocess", "pytest-xdist", "pyyaml", "tomlkit"]
 
-[tool.uv]
-package = false
-
 [tool.maturin]
 bindings = "bin"
 strip    = true
+
+[tool.uv]
+package = false

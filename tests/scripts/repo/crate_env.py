@@ -1,6 +1,6 @@
 """
 Pins that uv manages `crate/` as a virtual project, so a locked `uv sync`
-installs the dependency groups alone and `mise wheel` builds the extension.
+builds no `prose-formatter` and `mise wheel` alone builds the extension.
 """
 
 from pathlib import Path
