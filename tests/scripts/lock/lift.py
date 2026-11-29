@@ -570,9 +570,9 @@ def test_held_lists_each_release_younger_than_the_manager_window(
     """
     Pins that a `bun` or `uv` pin holds back each stable release newer than
     the one its report gives that is younger than the window its manager's
-    setting names, clearing at its publication plus that window, and that a
-    release the window has cleared, a prerelease, and an older release stay
-    out.
+    setting names, clearing at its publication plus that window, and that
+    a release the window has cleared, a prerelease, and an older release
+    stay out.
     """
     workdir(files)
     now   = datetime.now(UTC)
@@ -594,16 +594,52 @@ def test_held_lists_each_release_younger_than_the_manager_window(
         "fetched",
         lambda url: {
             "releases": {
-                version: [{"upload_time_iso_8601": time}] for version, time in times.items()
+                version: [{
+                    "upload_time_iso_8601": time
+                }] for version, time in times.items()
             } | {"1.5.0": []}
         }
     )
 
-    held = pin(lift=lift, name="toml", source=source, written="1.1.0").held(
+    held = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    ).held(
         lift.Reports({(source, "toml", "1.1.0"): newest})
     )
 
-    assert held == [lift.Held(lift.stamp(times["1.3.0"]) + timedelta(days=3), "toml", "1.3.0")]
+    assert held == [lift.Held(
+        lift.stamp(times["1.3.0"]) + timedelta(days=3),
+        "toml",
+        "1.3.0"
+    )]
+
+
+def test_held_lists_nothing_at_the_newest_stable_release(
+    fp   : FakeProcess,
+    lift : ModuleType
+):
+    """
+    Pins that a tool whose report gives its newest stable release holds
+    nothing back, newer prereleases included, and never asks mise for the
+    cutoff.
+    """
+    listed = [
+        {"created_at": "2026-10-01T00:00:00Z", "version": "1.99.1"},
+        {"created_at": "2026-10-01T00:00:00Z", "version": "2.0.0-beta.1"}
+    ]
+    fp.register(REMOTE, stdout=dumps(listed))
+
+    tool = pin(
+        lift    = lift,
+        name    = "rust",
+        source  = "mise",
+        written = "1.99.1"
+    )
+
+    assert tool.held(lift.Reports({})) == []
 
 
 def test_held_lists_nothing_for_a_task_script_pin(
@@ -634,29 +670,34 @@ def test_held_lists_nothing_for_a_task_script_pin(
     assert script.held(lift.Reports({})) == []
 
 
-def test_held_lists_nothing_at_the_newest_stable_release(
-    fp   : FakeProcess,
-    lift : ModuleType
+def test_held_lists_nothing_where_the_manager_sets_no_window(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
 ):
     """
-    Pins that a tool whose report gives its newest stable release holds
-    nothing back, newer prereleases included, and never asks mise for the
-    cutoff.
+    Pins that a `uv` pin holds nothing back where `crate/pyproject.toml`
+    sets no `exclude-newer`, though the registry lists a newer release
+    published a day ago.
     """
-    listed = [
-        {"created_at": "2026-10-01T00:00:00Z", "version": "1.99.1"},
-        {"created_at": "2026-10-01T00:00:00Z", "version": "2.0.0-beta.1"}
-    ]
-    fp.register(REMOTE, stdout=dumps(listed))
-
-    tool = pin(
-        lift    = lift,
-        name    = "rust",
-        source  = "mise",
-        written = "1.99.1"
+    workdir({"crate/pyproject.toml": '[project]\nname = "crate"\n'})
+    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
     )
 
-    assert tool.held(lift.Reports({})) == []
+    held = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = "uv",
+        written = "1.1.0"
+    ).held(
+        lift.Reports({("uv", "toml", "1.1.0"): "1.2.0"})
+    )
+
+    assert held == []
 
 
 @mark.parametrize(
@@ -2011,8 +2052,8 @@ def test_tried_stops_where_the_failure_remains_with_every_major_lift_held_back(
 
 def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):
     """
-    Pins the sentence naming each window above the held table, and each
-    row beside the time its release clears, empty where no time is known.
+    Pins the sentence naming each window above the held table, and each row
+    beside the time its release clears, empty where no time is known.
     """
     held = [
         lift.Held(WHEN + timedelta(hours=24), "rust", "1.99.1"),

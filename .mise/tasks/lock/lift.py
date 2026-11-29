@@ -213,10 +213,11 @@ class Pin:
         """
         Lists each release a cooldown holds back from this pin, beside the
         time it clears. A crate's is the release Cargo's report names under
-        `global-min-publish-age`, a tool's is each stable release newer than
-        the one mise's report gives under `minimum_release_age`, and a docs-site
-        or crate package's is each stable release newer than its manager's
-        report that is still younger than the window `window` reads.
+        `global-min-publish-age`, a tool's is each stable release newer
+        than the one mise's report gives under `minimum_release_age`, and
+        a docs-site or crate package's is each stable release newer than
+        its manager's report that is still younger than the window `window`
+        reads.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -226,7 +227,10 @@ class Pin:
                 self.name,
                 version
             )]
-        if self.source not in {"bun", "mise", "uv"} or (self.source == "uv" and self.script):
+        if (
+            self.source not in {"bun", "mise", "uv"}
+            or (self.source == "uv" and self.script)
+        ):
             return []
 
         floor = ordered(reports.newest(self))
@@ -285,10 +289,9 @@ class Pin:
         off so the releases it holds back are listed too.
         """
         if self.source == "bun":
-            times = packument(self.package)["time"]
             return [
                 Release(version, stamp(time))
-                for version, time in times.items()
+                for version, time in packument(self.package)["time"].items()
                 if version not in {"created", "modified"}
             ]
         if self.source == "uv":
@@ -296,7 +299,12 @@ class Pin:
             return [
                 Release(
                     version,
-                    stamp(min((file["upload_time_iso_8601"] for file in files), default=None))
+                    stamp(
+                        text = min(
+                            (file["upload_time_iso_8601"] for file in files),
+                            default = None
+                        )
+                    )
                 )
                 for version, files in listed.items()
             ]
@@ -1103,7 +1111,9 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.source in {"bun", "cargo", "mise", "uv"}}
+    cooled = {pin.reported: pin for pin in found if pin.source in {
+        "bun", "cargo", "mise", "uv"
+    }}
     with ThreadPoolExecutor() as pool:
         newer = pool.map(lambda pin: pin.held(reports), cooled.values())
         held  = sorted(
