@@ -189,6 +189,17 @@ class Pin:
         """
         return self.home.path if self.home and self.home.path.endswith(".py") else None
 
+    @property
+    def windowed(self) -> str:
+        """
+        Names the manager whose release window applies to this pin, which is
+        `bun` for an `overrides` entry in the docs site's manifest and the
+        pin's own source for any other pin.
+        """
+        if self.source == "npm" and self.home and self.home.path == "site/package.json":
+            return "bun"
+        return self.source
+
     @classmethod
     def from_requirement(cls, path: str, requirement: str, source: str) -> "Pin | None":
         """
@@ -229,7 +240,7 @@ class Pin:
                 version
             )]
         if (
-            self.source not in {"bun", "mise", "uv"}
+            self.windowed not in {"bun", "mise", "uv"}
             or (self.source == "uv" and self.script)
         ):
             return []
@@ -246,7 +257,7 @@ class Pin:
             option = ("tools", self.package, "minimum_release_age")
             age    = nested(option, toml(CONFIG)) or cutoff()
         else:
-            age   = window(self.source)
+            age   = window(self.windowed)
             now   = datetime.now(UTC)
             newer = [each for each in newer if (each.cleared(age) or now) > now]
         return [Held(
@@ -259,10 +270,11 @@ class Pin:
         """
         Looks up the release of this pin's package at `version`, or its
         newest release where no version is given, beside when its registry
-        says it was published. A tool's time is the `created_at` mise lists
-        for it, a crate's comes from crates.io, an npm package's from its
-        registry's `time` map, and a Python package's from the earliest file
-        PyPI lists.
+        says it was published, where a docs-site package without a version
+        is its newest stable release its window has cleared. A tool's
+        time is the `created_at` mise lists for it, a crate's comes from
+        crates.io, an npm package's from its registry's `time` map, and a
+        Python package's from the earliest file PyPI lists.
         """
         if self.source == "mise":
             found = (each for each in self.releases() if each.version == version)
@@ -273,7 +285,19 @@ class Pin:
             return Release(version, stamp(document["version"]["created_at"]))
         if self.source in {"bun", "npm"}:
             document = packument(self.package)
-            version  = version or document["dist-tags"]["latest"]
+            now      = datetime.now(UTC)
+            version  = version or (
+                max(
+                    (
+                        each.version for each in self.releases()
+                        if not ordered(each.version).is_prerelease
+                        if (each.cleared(window("bun")) or now) <= now
+                    ),
+                    key = ordered
+                )
+                if self.windowed == "bun"
+                else document["dist-tags"]["latest"]
+            )
             return Release(version, stamp(document["time"].get(version)))
         document = fetched(
             url = "/".join(filter(None, [PYPI, self.package, version, "json"]))
@@ -289,7 +313,7 @@ class Pin:
         `created_at` mise lists, read with the `minimum_release_age` cutoff
         off so the releases it holds back are listed too.
         """
-        if self.source == "bun":
+        if self.source in {"bun", "npm"}:
             document = packument(self.package)
             return [
                 Release(version, stamp(document["time"].get(version)))
@@ -1117,7 +1141,7 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.source in {
+    cooled = {pin.reported: pin for pin in found if pin.windowed in {
         "bun", "cargo", "mise", "uv"
     }}
     with ThreadPoolExecutor() as pool:

@@ -303,6 +303,88 @@ def test_attempt_runs_ci_in_a_clone_carrying_the_checkout(
     ]
 
 
+def test_a_docs_site_override_pin_follows_the_bun_window(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that an `overrides` entry of the docs site's manifest,
+    which no report covers, lifts to the newest stable release the
+    `minimumReleaseAge` window has cleared and lists each younger release
+    in the held table, whereas an `npm` pin elsewhere takes the `latest`
+    dist-tag and holds nothing.
+    """
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    now   = datetime.now(UTC)
+    times = {
+        "4.6.0" : (now - timedelta(days=30)).isoformat(),
+        "4.7.0" : (now - timedelta(hours=1)).isoformat()
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {
+            "dist-tags" : {"latest": "4.7.0"},
+            "time"      : times,
+            "versions"  : dict.fromkeys(times, {})
+        }
+    )
+
+    override = pin(
+        lift    = lift,
+        name    = "shiki",
+        path    = "site/package.json",
+        source  = "npm",
+        written = "4.5.0"
+    )
+    other = pin(
+        lift    = lift,
+        name    = "wrangler",
+        path    = ".github/workflows/ci.yml",
+        source  = "npm",
+        written = "4.5.0"
+    )
+
+    assert override.released().version == "4.6.0"
+    assert [each.version for each in override.held(lift.Reports({}))] == ["4.7.0"]
+    assert other.released().version == "4.7.0"
+    assert other.held(lift.Reports({})) == []
+
+
+@mark.parametrize(
+    ("age", "published", "cleared"),
+    [
+        param("24h", WHEN, WHEN + timedelta(hours=24), id = "hours"),
+        param("2w", WHEN, WHEN + timedelta(weeks=2), id = "weeks"),
+        param("90s", WHEN, WHEN + timedelta(seconds=90), id = "seconds"),
+        param("30m", WHEN, WHEN + timedelta(minutes=30), id = "minutes"),
+        param("24 hours", WHEN, WHEN + timedelta(hours=24), id = "named"),
+        param("1 day", WHEN, WHEN + timedelta(days=1), id = "singular"),
+        param("6mo", WHEN, None, id = "months"),
+        param("3 months", WHEN, None, id = "named months"),
+        param("1y", WHEN, None, id = "year"),
+        param("1h30m", WHEN, None, id = "compound"),
+        param("2024-06-01", WHEN, None, id = "date"),
+        param("24h", None, None, id = "unreported")
+    ]
+)
+def test_cleared_counts_a_cutoff_of_seconds_through_weeks_from_publication(
+    age       : str,
+    cleared   : datetime | None,
+    lift      : ModuleType,
+    published : datetime | None
+):
+    """
+    Pins that a cutoff counted in seconds, minutes, hours, days, or weeks,
+    by the unit's initial or its name, clears a release that long after
+    it was published, and that a cutoff given as a date, a span of months
+    or years, or a compound span, or a release reporting no time, has no
+    clearing time.
+    """
+    assert lift.Release("1.99.1", published).cleared(age) == cleared
+
+
 def test_a_prerelease_pin_takes_the_highest_version_its_registry_lists(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -346,39 +428,6 @@ def test_a_prerelease_pin_takes_the_highest_version_its_registry_lists(
     ) == "2.0.0-beta.4"
 
 
-@mark.parametrize(
-    ("age", "published", "cleared"),
-    [
-        param("24h", WHEN, WHEN + timedelta(hours=24), id = "hours"),
-        param("2w", WHEN, WHEN + timedelta(weeks=2), id = "weeks"),
-        param("90s", WHEN, WHEN + timedelta(seconds=90), id = "seconds"),
-        param("30m", WHEN, WHEN + timedelta(minutes=30), id = "minutes"),
-        param("24 hours", WHEN, WHEN + timedelta(hours=24), id = "named"),
-        param("1 day", WHEN, WHEN + timedelta(days=1), id = "singular"),
-        param("6mo", WHEN, None, id = "months"),
-        param("3 months", WHEN, None, id = "named months"),
-        param("1y", WHEN, None, id = "year"),
-        param("1h30m", WHEN, None, id = "compound"),
-        param("2024-06-01", WHEN, None, id = "date"),
-        param("24h", None, None, id = "unreported")
-    ]
-)
-def test_cleared_counts_a_cutoff_of_seconds_through_weeks_from_publication(
-    age       : str,
-    cleared   : datetime | None,
-    lift      : ModuleType,
-    published : datetime | None
-):
-    """
-    Pins that a cutoff counted in seconds, minutes, hours, days, or weeks,
-    by the unit's initial or its name, clears a release that long after
-    it was published, and that a cutoff given as a date, a span of months
-    or years, or a compound span, or a release reporting no time, has no
-    clearing time.
-    """
-    assert lift.Release("1.99.1", published).cleared(age) == cleared
-
-
 def test_carry_copies_every_change_and_untracked_file(
     lift     : ModuleType,
     scratch  : Callable[[Path], Path],
@@ -405,32 +454,6 @@ def test_carry_copies_every_change_and_untracked_file(
     assert (clone / "fresh/new.txt").read_text() == "n\n"
     assert not (clone / "gone").exists()
     assert not (clone / "ignored").exists()
-
-
-def test_clearing_matches_a_python_package_across_its_spellings(lift: ModuleType):
-    """
-    Pins that a pip alert on `PyYAML` clears for a pin written `pyyaml`,
-    since PyPI reads both as one name.
-    """
-    alert = {
-        "number"                 : 3,
-        "dependency"             : {"package": {"ecosystem": "pip", "name": "PyYAML"}},
-        "security_vulnerability" : {"first_patched_version": {"identifier": "6.0.2"}}
-    }
-    lifted = row(
-        current = "6.0.1",
-        lift    = lift,
-        name    = "pyyaml",
-        newest  = "6.0.3",
-        pins    = (pin(
-            lift    = lift,
-            name    = "pyyaml",
-            source  = "uv",
-            written = "6.0.1"
-        ),)
-    )
-
-    assert lifted.clearing([alert]).alerts == (3,)
 
 
 @mark.parametrize(
@@ -508,47 +531,30 @@ def test_held_lists_each_stable_release_newer_than_the_report(
     assert fp.call_count(CUTOFF) == asked
 
 
-def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
+def test_clearing_matches_a_python_package_across_its_spellings(lift: ModuleType):
     """
-    Pins that a row carries an open alert on one of its packages whose first
-    patched version is the newest release or one before it, and none on
-    another package, on a patch the release falls short of, or with no patch
-    at all.
+    Pins that a pip alert on `PyYAML` clears for a pin written `pyyaml`,
+    since PyPI reads both as one name.
     """
-    def alert(name: str, number: int, patched: str | None) -> dict:
-        """
-        Builds the fields of an npm alert `lock:lift` reads.
-        """
-        return {
-            "number"                 : number,
-            "dependency"             : {"package": {"ecosystem": "npm", "name": name}},
-            "security_vulnerability" : {
-                "first_patched_version": patched and {"identifier": patched}
-            }
-        }
-
-    pins = (pin(
-        lift    = lift,
-        name    = "vite",
-        source  = "bun",
-        written = "8.3.0"
-    ),)
+    alert = {
+        "number"                 : 3,
+        "dependency"             : {"package": {"ecosystem": "pip", "name": "PyYAML"}},
+        "security_vulnerability" : {"first_patched_version": {"identifier": "6.0.2"}}
+    }
     lifted = row(
-        current = "8.3.0",
+        current = "6.0.1",
         lift    = lift,
-        name    = "vite",
-        newest  = "8.3.4",
-        pins    = pins
+        name    = "pyyaml",
+        newest  = "6.0.3",
+        pins    = (pin(
+            lift    = lift,
+            name    = "pyyaml",
+            source  = "uv",
+            written = "6.0.1"
+        ),)
     )
-    alerts = [
-        alert("vite", 1, "8.3.2"),
-        alert("vite", 2, "9.0.0"),
-        alert("vue", 3, "1.0.0"),
-        alert("vite", 4, None),
-        alert("vite", 5, "8.3.4")
-    ]
 
-    assert lifted.clearing(alerts).alerts == (1, 5)
+    assert lifted.clearing([alert]).alerts == (3,)
 
 
 @mark.parametrize(
@@ -629,6 +635,49 @@ def test_held_lists_each_release_younger_than_the_manager_window(
     )]
 
 
+def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
+    """
+    Pins that a row carries an open alert on one of its packages whose first
+    patched version is the newest release or one before it, and none on
+    another package, on a patch the release falls short of, or with no patch
+    at all.
+    """
+    def alert(name: str, number: int, patched: str | None) -> dict:
+        """
+        Builds the fields of an npm alert `lock:lift` reads.
+        """
+        return {
+            "number"                 : number,
+            "dependency"             : {"package": {"ecosystem": "npm", "name": name}},
+            "security_vulnerability" : {
+                "first_patched_version": patched and {"identifier": patched}
+            }
+        }
+
+    pins = (pin(
+        lift    = lift,
+        name    = "vite",
+        source  = "bun",
+        written = "8.3.0"
+    ),)
+    lifted = row(
+        current = "8.3.0",
+        lift    = lift,
+        name    = "vite",
+        newest  = "8.3.4",
+        pins    = pins
+    )
+    alerts = [
+        alert("vite", 1, "8.3.2"),
+        alert("vite", 2, "9.0.0"),
+        alert("vue", 3, "1.0.0"),
+        alert("vite", 4, None),
+        alert("vite", 5, "8.3.4")
+    ]
+
+    assert lifted.clearing(alerts).alerts == (1, 5)
+
+
 def test_held_lists_each_young_prerelease_newer_than_a_prerelease_pin(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -696,6 +745,30 @@ def test_held_lists_nothing_at_the_newest_stable_release(
     assert tool.held(lift.Reports({})) == []
 
 
+@mark.parametrize("source", ["bun", "uv"])
+def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    source      : str
+):
+    """
+    Pins that the held table reads the window of a `bun` or `uv` pin beside
+    those of mise and Cargo.
+    """
+    trailing = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    )
+    waiting = [lift.Held(None, "toml", "1.2.0")]
+    monkeypatch.setattr(lift, "pins", lambda: [trailing])
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
+    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
+
+    assert lift.table() == ([], waiting)
+
+
 def test_held_lists_nothing_for_a_task_script_pin(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -722,30 +795,6 @@ def test_held_lists_nothing_for_a_task_script_pin(
     )
 
     assert script.held(lift.Reports({})) == []
-
-
-@mark.parametrize("source", ["bun", "uv"])
-def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
-    lift        : ModuleType,
-    monkeypatch : MonkeyPatch,
-    source      : str
-):
-    """
-    Pins that the held table reads the window of a `bun` or `uv` pin beside
-    those of mise and Cargo.
-    """
-    trailing = pin(
-        lift    = lift,
-        name    = "toml",
-        source  = source,
-        written = "1.1.0"
-    )
-    waiting = [lift.Held(None, "toml", "1.2.0")]
-    monkeypatch.setattr(lift, "pins", lambda: [trailing])
-    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
-    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
-
-    assert lift.table() == ([], waiting)
 
 
 def test_held_lists_nothing_where_the_manager_sets_no_window(
