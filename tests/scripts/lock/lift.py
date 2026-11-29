@@ -596,7 +596,10 @@ def test_held_lists_each_release_younger_than_the_manager_window(
     monkeypatch.setattr(
         lift,
         "packument",
-        lambda name: {"time": {"created": when(90), "modified": when(0), **times}}
+        lambda name: {
+            "time"     : {"created": when(90), "modified": when(0), **times},
+            "versions" : dict.fromkeys(times, {})
+        }
     )
     monkeypatch.setattr(
         lift,
@@ -623,6 +626,48 @@ def test_held_lists_each_release_younger_than_the_manager_window(
         lift.stamp(times["1.3.0"]) + timedelta(days=3),
         "toml",
         "1.3.0"
+    )]
+
+
+def test_held_lists_each_young_prerelease_newer_than_a_prerelease_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a docs-site pin standing on a prerelease holds back each newer
+    prerelease still younger than the `minimumReleaseAge` window, clearing
+    at its publication plus that window, and lists no release its registry
+    unpublished.
+    """
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    now   = datetime.now(UTC)
+    times = {
+        "2.0.0-alpha.21" : (now - timedelta(days=30)).isoformat(),
+        "2.0.0-alpha.22" : (now - timedelta(hours=2)).isoformat()
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {
+            "time"     : times | {"2.0.0-alpha.23": now.isoformat()},
+            "versions" : dict.fromkeys(times, {})
+        }
+    )
+
+    held = pin(
+        lift    = lift,
+        name    = "vitepress",
+        source  = "bun",
+        written = "2.0.0-alpha.21"
+    ).held(
+        lift.Reports({})
+    )
+
+    assert held == [lift.Held(
+        lift.stamp(times["2.0.0-alpha.22"]) + timedelta(days=3),
+        "vitepress",
+        "2.0.0-alpha.22"
     )]
 
 

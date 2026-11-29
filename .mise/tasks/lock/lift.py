@@ -211,13 +211,13 @@ class Pin:
 
     def held(self, reports: "Reports") -> list["Held"]:
         """
-        Lists each release a cooldown holds back from this pin, beside the
-        time it clears. A crate's is the release Cargo's report names under
-        `global-min-publish-age`, a tool's is each stable release newer
-        than the one mise's report gives under `minimum_release_age`, and
-        a docs-site or crate package's is each stable release newer than
-        its manager's report that is still younger than the window `window`
-        reads.
+        Lists each release a cooldown holds back from this pin, beside
+        the time it clears. A crate's is the release Cargo's report names
+        under `global-min-publish-age`, a tool's is each stable release
+        newer than the one mise's report gives under `minimum_release_age`,
+        and a docs-site or crate package's is each release newer than its
+        manager's report that is still younger than the window `window`
+        reads, a prerelease counting only for a pin on a prerelease.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -289,10 +289,10 @@ class Pin:
         off so the releases it holds back are listed too.
         """
         if self.source == "bun":
+            document = packument(self.package)
             return [
-                Release(version, stamp(time))
-                for version, time in packument(self.package)["time"].items()
-                if version not in {"created", "modified"}
+                Release(version, stamp(document["time"].get(version)))
+                for version in document["versions"]
             ]
         if self.source == "uv":
             listed = fetched(f"{PYPI}/{self.package}/json")["releases"]
