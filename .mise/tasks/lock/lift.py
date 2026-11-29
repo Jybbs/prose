@@ -6,19 +6,20 @@
 # dependencies = ["packaging==26.3", "tomlkit==0.15.2"]
 # ///
 """
-Lists every pin behind its newest release as one Markdown table,
-then tries the lifts in a scratch clone under `--try` and writes them
-under `--write`. A second table lists each newer tool release mise's
-`minimum_release_age` cutoff holds back and each newer crate release Cargo's
-`global-min-publish-age` holds back, beside the time each clears.
+Lists every pin behind its newest release as one Markdown table, then
+tries the lifts in a scratch clone under `--try` and writes them under
+`--write`. A second table lists each newer release a cooldown holds back,
+under mise's `minimum_release_age`, Cargo's `global-min-publish-age`, Bun's
+`minimumReleaseAge`, or uv's `exclude-newer`, beside the time each clears.
 
 A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
 and so do the `ruff_*` crates with the `ruff` tool and the release
 `[package.metadata.ruff]` names. The reports of mise, Cargo, uv, and bun
 give the newest release of the pins they cover, and a registry gives it
-for every other pin. A release either cooldown holds back stays out of the
-newest release a row lifts to, so no row or write takes one until it clears.
+for every other pin. A release any of these cooldowns holds back stays out
+of the newest release a row lifts to, so no row or write takes one until
+it clears.
 
 `--try` lifts every pin in a scratch clone carrying the checkout's
 uncommitted and untracked files and runs `mise ci` there, logging each
@@ -211,13 +212,13 @@ class Pin:
 
     def held(self, reports: "Reports") -> list["Held"]:
         """
-        Lists each release a cooldown holds back from this pin, beside
-        the time it clears. A crate's is the release Cargo's report names
-        under `global-min-publish-age`, a tool's is each stable release
-        newer than the one mise's report gives under `minimum_release_age`,
-        and a docs-site or crate package's is each release newer than its
-        manager's report that is still younger than the window `window`
-        reads, a prerelease counting only for a pin on a prerelease.
+        Lists each release a cooldown holds back from this pin, beside the
+        time it clears. A crate's is the release Cargo's report names under
+        `global-min-publish-age`, a tool's is each release newer than the
+        one mise's report gives under `minimum_release_age`, and a docs-site
+        or crate package's is each release newer than its manager's report
+        that is still younger than the window `window` reads. A prerelease
+        counts only for a pin standing on one.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -354,9 +355,8 @@ class Release:
 @dataclass(frozen=True)
 class Held:
     """
-    Holds a release mise's `minimum_release_age` cutoff or Cargo's
-    `global-min-publish-age` keeps out of its report, beside the row it
-    belongs to and when the cooldown clears it.
+    Holds a release a cooldown keeps out of its manager's report, beside the
+    row it belongs to and when the cooldown clears it.
     """
 
     clears  : datetime | None
@@ -390,8 +390,8 @@ class Reports:
         Reads the newest release the report covering `pin` gives, which
         is its written version where the report omits it. A docs-site pin
         standing on a prerelease takes the highest PEP 440 version its
-        registry lists, because `bun outdated` reads only the `latest`
-        dist-tag.
+        registry lists that the `minimumReleaseAge` window has cleared,
+        because `bun outdated` reads only the `latest` dist-tag.
         """
         if pin.source == "bun" and ordered(pin.written).is_prerelease:
             now = datetime.now(UTC)
@@ -1105,12 +1105,11 @@ def stamp(text: str | None) -> datetime | None:
 
 def table() -> tuple[list[Lift], list[Held]]:
     """
-    Builds one row per name whose pins trail their newest release, sorted by
-    name, each carrying the open Dependabot alerts its lift clears, beside
-    each newer release mise's `minimum_release_age` cutoff holds back from a
-    tool or Cargo's `global-min-publish-age` holds back from a crate, sorted
-    by name and version, one entry per row and release at the earliest time
-    any of its pins clears.
+    Builds one row per name whose pins trail their newest release, sorted
+    by name, each carrying the open Dependabot alerts its lift clears,
+    beside each newer release a cooldown holds back from a tool, a crate, a
+    docs-site package, or a crate package, sorted by name and version, one
+    entry per row and release at the earliest time any of its pins clears.
     """
     found   = pins()
     reports = Reports.read(sorted({pin.script for pin in found} - {None}))
