@@ -237,7 +237,7 @@ class Pin:
         newer = [
             release for release in self.releases()
             if (version := ordered(release.version)) > floor
-            if not version.is_prerelease
+            if not version.is_prerelease or ordered(self.written).is_prerelease
         ]
         if not newer:
             return []
@@ -394,7 +394,14 @@ class Reports:
         dist-tag.
         """
         if pin.source == "bun" and ordered(pin.written).is_prerelease:
-            return max(packument(pin.package)["versions"], key=ordered)
+            now = datetime.now(UTC)
+            return max(
+                (
+                    each.version for each in pin.releases()
+                    if (each.cleared(window("bun")) or now) <= now
+                ),
+                key = ordered
+            )
         return self.releases.get(pin.reported, pin.written)
 
     @classmethod
@@ -423,7 +430,7 @@ class Reports:
 
         bun_row = (
             r"(?m)^\|\s*(\S+)(?: \(\w+\))?\s*\|"
-            r"\s*(\S+)\s*\|\s*\S+\s*\|\s*(\d\S*)\s*\|$"
+            r"\s*(\S+)\s*\|\s*\S+\s*\|\s*(\d\S*)(?: \*)?\s*\|$"
         )
         cargo_line = (
             r"(?m)^\s*(?:Updating|Unchanged) (\S+) v([^\s+]+)\S*"

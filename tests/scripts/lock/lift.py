@@ -305,22 +305,31 @@ def test_attempt_runs_ci_in_a_clone_carrying_the_checkout(
 
 def test_a_prerelease_pin_takes_the_highest_version_its_registry_lists(
     lift        : ModuleType,
-    monkeypatch : MonkeyPatch
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
 ):
     """
     Pins that a docs-site pin on a prerelease moves to the highest PEP 440
     version its registry lists past the `latest` dist-tag `bun outdated`
-    reports, leaving out a nightly no PEP 440 version covers, while a pin on
-    a stable release keeps what the report gives and a Cargo prerelease pin
+    reports, leaving out a nightly no PEP 440 version covers and a release
+    still younger than the `minimumReleaseAge` window, while a pin on a
+    stable release keeps what the report gives and a Cargo prerelease pin
     reads no npm registry.
     """
-    versions = {
-        "1.6.4"          : {},
-        "2.0.0-alpha.20" : {},
-        "2.0.0-alpha.21" : {},
-        "3.0.0-dev.1.2"  : {}
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    old   = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    times = {
+        "1.6.4"          : old,
+        "2.0.0-alpha.20" : old,
+        "2.0.0-alpha.21" : old,
+        "2.0.0-alpha.22" : (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+        "3.0.0-dev.1.2"  : old
     }
-    monkeypatch.setattr(lift, "packument", lambda name: {"versions": versions})
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {"time": times, "versions": dict.fromkeys(times, {})}
+    )
     reports = lift.Reports(
         {
             ("bun", "vite", "8.3.0")               : "8.3.4",
@@ -670,6 +679,30 @@ def test_held_lists_nothing_for_a_task_script_pin(
     assert script.held(lift.Reports({})) == []
 
 
+@mark.parametrize("source", ["bun", "uv"])
+def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    source      : str
+):
+    """
+    Pins that the held table reads the window of a `bun` or `uv` pin beside
+    those of mise and Cargo.
+    """
+    trailing = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    )
+    waiting = [lift.Held(None, "toml", "1.2.0")]
+    monkeypatch.setattr(lift, "pins", lambda: [trailing])
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
+    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
+
+    assert lift.table() == ([], waiting)
+
+
 def test_held_lists_nothing_where_the_manager_sets_no_window(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -694,7 +727,7 @@ def test_held_lists_nothing_where_the_manager_sets_no_window(
         source  = "uv",
         written = "1.1.0"
     ).held(
-        lift.Reports({("uv", "toml", "1.1.0"): "1.2.0"})
+        lift.Reports({})
     )
 
     assert held == []
@@ -1610,6 +1643,7 @@ def test_reports_read_the_newest_release_each_manager_prints(
             "|---------------------------------------|\n"
             "| Package    | Current | Update | Latest |\n"
             "| vite (dev) | 8.3.0   | 8.3.0  | 8.3.4  |\n"
+            "| knip (dev) | 6.45.1  | 6.45.1 | 6.48.0 * |\n"
         )
     )
     fp.register(
@@ -1643,6 +1677,7 @@ def test_reports_read_the_newest_release_each_manager_prints(
         ("cargo", "log", "0.4.3")      : "0.4.5"
     }
     assert reports.releases == {
+        ("bun", "knip", "6.45.1")             : "6.48.0",
         ("bun", "vite", "8.3.0")              : "8.3.4",
         ("cargo", "clap", "4.6.7")            : "5.0.0",
         ("cargo", "insta", "1.48.0")          : "1.49.0",
