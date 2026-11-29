@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-# MISE alias="audit"
+# MISE alias="invariants"
 # MISE depends=["repo:test"]
 # MISE description="Audit the CI invariants no other gate covers"
 # /// script
@@ -55,14 +55,17 @@ them fails.
                jobs the pull-request workflows end on.
     drafts     Every `pull_request` trigger runs on the `READY_TYPES`, and
                every job of its workflow ends its `if` on the `DRAFT_GUARD`,
-               so a draft runs no job until it is marked ready.
+               so a draft runs no job until it is marked ready, and no
+               `cancel-in-progress` there cancels a run for a draft.
     checks     Every row of the checks table in `CONTRIBUTING.md` names a
                check its workflows run, every task a row names is one
                `mise tasks` lists, every task outside the `gha` group a
                check runs matches its row by name, alias, or `depends`
                entry, and every matrix check has a row.
     tasks      Every task passes `mise tasks validate`, so no alias is shared
-               and no dependency names a task that does not exist.
+               and no dependency names a task that does not exist, and no
+               alias matches a command or a command's own alias in
+               `mise --help`, since mise runs that command ahead of the task.
     scripts    Every tool in `.mise/bin` resolves on the path from `site/` to
                its script, none of those scripts is a symlink, each docs-site
                script passes its arguments to `site/node_modules/.bin/<tool>`
@@ -114,6 +117,7 @@ READ             : set[str]       = set()
 READY_TYPES      : set[str]       = {
     "opened", "ready_for_review", "reopened", "synchronize"
 }
+RUN          = r"\bmise run (?:-c --report-file \S+ )?"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?:^#(?:| .*)$\s)+^# ///$"
 STEP_LINE  = r"(?m)^[ \t]+(?:- )?(?:name|uses)[ \t]*:[ \t]*(?:&[\w-]+[ \t]+)?{}[ \t]*$"
 USES       = r"uses\s*:\s*(?:&[\w-]+\s+)?([\w.-]+/[\w./-]+)@(\S+)"
@@ -288,6 +292,19 @@ def caches() -> int:
     )
 
 
+def cancel_in_progress(flow: dict) -> str:
+    """
+    Reads the `cancel-in-progress` of the `concurrency` mapping of `flow`,
+    `false` where the workflow sets none.
+    """
+    concurrency = flow.get("concurrency")
+    return (
+        concurrency.get("cancel-in-progress", "false")
+        if isinstance(concurrency, dict)
+        else "false"
+    )
+
+
 def cargo_lock_version(name: str) -> str:
     """
     Reads the version `Cargo.lock` resolves for the `name` package.
@@ -388,9 +405,11 @@ def dependencies(task: str) -> list[str]:
 def drafts() -> int:
     """
     Reports every `pull_request` trigger omitting one of the `READY_TYPES`,
-    and every job of a pull-request workflow whose `if` does not fully match
-    the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending on
-    `&&` and the guard, locating each to the line its key opens on.
+    and every job of a pull-request workflow whose `if` does not fully
+    match the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending
+    on `&&` and the guard, and every `cancel-in-progress` that is neither
+    `false` nor ending on the guard, since a skipped draft run would cancel
+    a ready one, locating each to the line its key opens on.
     """
     flows = pull_request_workflows()
     return located(
@@ -417,6 +436,19 @@ def drafts() -> int:
                 for path, flow in flows
                 for name, job in flow["jobs"].items()
                 if not fullmatch(DRAFT_GUARD, job.get("if", ""))
+            ),
+            *(
+                (
+                    "the concurrency lets a draft run cancel a run in progress", path,
+                    lined(
+                        path,
+                        r"(?m)^  cancel-in-progress\s*:",
+                        r"(?m)^concurrency\s*:"
+                    )
+                )
+                for path, flow in flows
+                if (cancel := cancel_in_progress(flow)) != "false"
+                if not fullmatch(DRAFT_GUARD, cancel)
             )
         ]
     )
@@ -584,7 +616,7 @@ def filters() -> int:
     for path, flow in pull_request_workflows():
         paths = events(flow)["pull_request"].get("paths", ["**"])
         every.append(paths)
-        if "repo:audit" in invoked(read(path)):
+        if any("repo:audit" in report.runs for report in reported(path)):
             audited.append(paths)
 
     return flagged(
@@ -735,7 +767,7 @@ def invoked(text: str) -> list[str]:
     """
     Collects every task a `mise run` in `text` names.
     """
-    return findall(r"\bmise run ([\w:-]+)", text)
+    return findall(RUN + r"([\w:-]+)", text)
 
 
 def labels() -> int:
@@ -1265,7 +1297,7 @@ def proof_rows() -> list[tuple[str, list[str]]]:
             binaries := [
                 binary
                 for named in findall(
-                    r"\bmise run rust:proof((?:[ \t]+\w+)+)",
+                    RUN + r"rust:proof((?:[ \t]+\w+)+)",
                     report.script
                 )
                 for binary in named.split()
@@ -1381,6 +1413,23 @@ def reported(path: Path) -> list[Report]:
                 )
             )
     return reports
+
+
+def reserved() -> set[str]:
+    """
+    Reads every command and command alias in the `Commands` section of `mise
+    --help`, failing when the help lists none.
+    """
+    text = run(["mise", "--help"], capture_output=True, text=True).stdout
+    if not (listed := search(r"(?ms)^Commands:\n(.*?)^\S", text)):
+        fail("mise --help lists no commands")
+    return {
+        *findall(r"(?m)^  (\S+)", listed[1]),
+        *chain.from_iterable(
+            names.split(", ")
+            for names in findall(r"\[aliases: ([^\]]+)\]", sub(r"\s+", " ", listed[1]))
+        )
+    }
 
 
 def restores(step: dict, uncached: bool = False) -> bool:
@@ -1672,7 +1721,8 @@ def tasks() -> int:
     """
     Reports every issue `mise tasks validate` finds across the task tree,
     such as an alias two tasks share or a dependency naming a task that does
-    not exist, as an annotation at the issue's own severity. Returns 1 when
+    not exist, as an annotation at the issue's own severity, and every task
+    alias matching a command `mise --help` lists as an error. Returns 1 when
     any issue is an error.
     """
     failed = 0
@@ -1682,6 +1732,12 @@ def tasks() -> int:
             message = f"{message} ({details})"
         annotate(message, level = issue["severity"])
         failed |= issue["severity"] == "error"
+    commands = reserved()
+    for task in mise_json("tasks", "ls", "--hidden"):
+        name = task["name"]
+        for alias in sorted(commands & {*task["aliases"]}):
+            annotate(f"{name}: alias {alias!r} matches a command `mise --help` lists")
+            failed = 1
     return failed
 
 
