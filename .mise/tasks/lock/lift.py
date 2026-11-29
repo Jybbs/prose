@@ -6,19 +6,20 @@
 # dependencies = ["packaging==26.3", "tomlkit==0.15.2"]
 # ///
 """
-Lists every pin behind its newest release as one Markdown table,
-then tries the lifts in a scratch clone under `--try` and writes them
-under `--write`. A second table lists each newer tool release mise's
-`minimum_release_age` cutoff holds back and each newer crate release Cargo's
-`global-min-publish-age` holds back, beside the time each clears.
+Lists every pin behind its newest release as one Markdown table, then
+tries the lifts in a scratch clone under `--try` and writes them under
+`--write`. A second table lists each newer release a cooldown holds back,
+under mise's `minimum_release_age`, Cargo's `global-min-publish-age`, Bun's
+`minimumReleaseAge`, or uv's `exclude-newer`, beside the time each clears.
 
 A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
 and so do the `ruff_*` crates with the `ruff` tool and the release
 `[package.metadata.ruff]` names. The reports of mise, Cargo, uv, and bun
 give the newest release of the pins they cover, and a registry gives it
-for every other pin. A release either cooldown holds back stays out of the
-newest release a row lifts to, so no row or write takes one until it clears.
+for every other pin. A release any of these cooldowns holds back stays out
+of the newest release a row lifts to, so no row or write takes one until
+it clears.
 
 `--try` lifts every pin in a scratch clone carrying the checkout's
 uncommitted and untracked files and runs `mise ci` there, logging each
@@ -188,6 +189,17 @@ class Pin:
         """
         return self.home.path if self.home and self.home.path.endswith(".py") else None
 
+    @property
+    def windowed(self) -> str:
+        """
+        Names the manager whose release window applies to this pin, which is
+        `bun` for an `overrides` entry in the docs site's manifest and the
+        pin's own source for any other pin.
+        """
+        if self.source == "npm" and self.home and self.home.path == "site/package.json":
+            return "bun"
+        return self.source
+
     @classmethod
     def from_requirement(cls, path: str, requirement: str, source: str) -> "Pin | None":
         """
@@ -213,8 +225,11 @@ class Pin:
         """
         Lists each release a cooldown holds back from this pin, beside the
         time it clears. A crate's is the release Cargo's report names under
-        `global-min-publish-age`, and a tool's is each stable release newer
-        than the one mise's report gives under `minimum_release_age`.
+        `global-min-publish-age`, a tool's is each release newer than the
+        one mise's report gives under `minimum_release_age`, and a docs-site
+        or crate package's is each release newer than its manager's report
+        that is still younger than the window `window` reads. A prerelease
+        counts only for a pin standing on one.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -224,19 +239,27 @@ class Pin:
                 self.name,
                 version
             )]
-        if self.source != "mise":
+        if (
+            self.windowed not in {"bun", "mise", "uv"}
+            or (self.source == "uv" and self.script)
+        ):
             return []
 
         floor = ordered(reports.newest(self))
         newer = [
             release for release in self.releases()
             if (version := ordered(release.version)) > floor
-            if not version.is_prerelease
+            if not version.is_prerelease or ordered(self.written).is_prerelease
         ]
         if not newer:
             return []
-        option = ("tools", self.package, "minimum_release_age")
-        age    = nested(option, toml(CONFIG)) or cutoff()
+        if self.source == "mise":
+            option = ("tools", self.package, "minimum_release_age")
+            age    = nested(option, toml(CONFIG)) or cutoff()
+        else:
+            age   = window(self.windowed)
+            now   = datetime.now(UTC)
+            newer = [each for each in newer if (each.cleared(age) or now) > now]
         return [Held(
             release.cleared(age),
             self.name,
@@ -247,10 +270,11 @@ class Pin:
         """
         Looks up the release of this pin's package at `version`, or its
         newest release where no version is given, beside when its registry
-        says it was published. A tool's time is the `created_at` mise lists
-        for it, a crate's comes from crates.io, an npm package's from its
-        registry's `time` map, and a Python package's from the earliest file
-        PyPI lists.
+        says it was published, where a docs-site package without a version
+        is its newest stable release its window has cleared. A tool's
+        time is the `created_at` mise lists for it, a crate's comes from
+        crates.io, an npm package's from its registry's `time` map, and a
+        Python package's from the earliest file PyPI lists.
         """
         if self.source == "mise":
             found = (each for each in self.releases() if each.version == version)
@@ -261,7 +285,19 @@ class Pin:
             return Release(version, stamp(document["version"]["created_at"]))
         if self.source in {"bun", "npm"}:
             document = packument(self.package)
-            version  = version or document["dist-tags"]["latest"]
+            now      = datetime.now(UTC)
+            version  = version or (
+                max(
+                    (
+                        each.version for each in self.releases()
+                        if not ordered(each.version).is_prerelease
+                        if (each.cleared(window("bun")) or now) <= now
+                    ),
+                    key = ordered
+                )
+                if self.windowed == "bun"
+                else document["dist-tags"]["latest"]
+            )
             return Release(version, stamp(document["time"].get(version)))
         document = fetched(
             url = "/".join(filter(None, [PYPI, self.package, version, "json"]))
@@ -272,10 +308,31 @@ class Pin:
     @cache
     def releases(self) -> list["Release"]:
         """
-        Reads every release mise lists for this tool beside its
-        `created_at`, read with the `minimum_release_age` cutoff off so the
-        releases it holds back are listed too.
+        Reads every release of this package beside when it was published,
+        from the registry for a `bun` or `uv` pin, and for a tool from the
+        `created_at` mise lists, read with the `minimum_release_age` cutoff
+        off so the releases it holds back are listed too.
         """
+        if self.source in {"bun", "npm"}:
+            document = packument(self.package)
+            return [
+                Release(version, stamp(document["time"].get(version)))
+                for version in document["versions"]
+            ]
+        if self.source == "uv":
+            listed = fetched(f"{PYPI}/{self.package}/json")["releases"]
+            return [
+                Release(
+                    version,
+                    stamp(
+                        text = min(
+                            (file["upload_time_iso_8601"] for file in files),
+                            default = None
+                        )
+                    )
+                )
+                for version, files in listed.items()
+            ]
         listed = output(
             "mise",
             "ls-remote",
@@ -322,9 +379,8 @@ class Release:
 @dataclass(frozen=True)
 class Held:
     """
-    Holds a release mise's `minimum_release_age` cutoff or Cargo's
-    `global-min-publish-age` keeps out of its report, beside the row it
-    belongs to and when the cooldown clears it.
+    Holds a release a cooldown keeps out of its manager's report, beside the
+    row it belongs to and when the cooldown clears it.
     """
 
     clears  : datetime | None
@@ -358,11 +414,18 @@ class Reports:
         Reads the newest release the report covering `pin` gives, which
         is its written version where the report omits it. A docs-site pin
         standing on a prerelease takes the highest PEP 440 version its
-        registry lists, because `bun outdated` reads only the `latest`
-        dist-tag.
+        registry lists that the `minimumReleaseAge` window has cleared,
+        because `bun outdated` reads only the `latest` dist-tag.
         """
         if pin.source == "bun" and ordered(pin.written).is_prerelease:
-            return max(packument(pin.package)["versions"], key=ordered)
+            now = datetime.now(UTC)
+            return max(
+                (
+                    each.version for each in pin.releases()
+                    if (each.cleared(window("bun")) or now) <= now
+                ),
+                key = ordered
+            )
         return self.releases.get(pin.reported, pin.written)
 
     @classmethod
@@ -391,7 +454,7 @@ class Reports:
 
         bun_row = (
             r"(?m)^\|\s*(\S+)(?: \(\w+\))?\s*\|"
-            r"\s*(\S+)\s*\|\s*\S+\s*\|\s*(\d\S*)\s*\|$"
+            r"\s*(\S+)\s*\|\s*\S+\s*\|\s*(\d\S*)(?: \*)?\s*\|$"
         )
         cargo_line = (
             r"(?m)^\s*(?:Updating|Unchanged) (\S+) v([^\s+]+)\S*"
@@ -685,6 +748,19 @@ def publish_age() -> str:
     return (
         nested(("registry", "global-min-publish-age"), toml(".cargo/config.toml")) or ""
     )
+
+
+@cache
+def window(source: str) -> str:
+    """
+    Reads the release age window of a lockfile's manager: the
+    `minimumReleaseAge` seconds `site/bunfig.toml` sets for `bun`, or the
+    `exclude-newer` duration `crate/pyproject.toml` sets for `uv`.
+    """
+    if source == "bun":
+        seconds = nested(("install", "minimumReleaseAge"), toml("site/bunfig.toml"))
+        return f"{seconds} seconds"
+    return nested(("tool", "uv", "exclude-newer"), toml("crate/pyproject.toml")) or ""
 
 
 @cache
@@ -1053,12 +1129,11 @@ def stamp(text: str | None) -> datetime | None:
 
 def table() -> tuple[list[Lift], list[Held]]:
     """
-    Builds one row per name whose pins trail their newest release, sorted by
-    name, each carrying the open Dependabot alerts its lift clears, beside
-    each newer release mise's `minimum_release_age` cutoff holds back from a
-    tool or Cargo's `global-min-publish-age` holds back from a crate, sorted
-    by name and version, one entry per row and release at the earliest time
-    any of its pins clears.
+    Builds one row per name whose pins trail their newest release, sorted
+    by name, each carrying the open Dependabot alerts its lift clears,
+    beside each newer release a cooldown holds back from a tool, a crate, a
+    docs-site package, or a crate package, sorted by name and version, one
+    entry per row and release at the earliest time any of its pins clears.
     """
     found   = pins()
     reports = Reports.read(sorted({pin.script for pin in found} - {None}))
@@ -1066,7 +1141,9 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.source in {"cargo", "mise"}}
+    cooled = {pin.reported: pin for pin in found if pin.windowed in {
+        "bun", "cargo", "mise", "uv"
+    }}
     with ThreadPoolExecutor() as pool:
         newer = pool.map(lambda pin: pin.held(reports), cooled.values())
         held  = sorted(
@@ -1183,12 +1260,13 @@ def site_pins() -> list[Pin]:
 def waiting(held: list[Held]) -> str:
     """
     Renders the Markdown table listing each release in `held` beside when
-    its cooldown clears it, under a sentence naming both cooldowns.
+    its cooldown clears it, under a sentence naming each window.
     """
     header = ["**Pin**", "**Release**", "**Clears**"]
     listed = padded([header, *(each.cells() for each in held)])
     return (
-        "mise's `minimum_release_age` and Cargo's `global-min-publish-age` hold "
+        "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
+        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
         f"these releases back from every write until each clears:\n\n{listed}"
     )
 
