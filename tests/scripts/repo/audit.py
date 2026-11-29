@@ -90,10 +90,10 @@ DRIFTS = {
         (".github/workflows/ci.yml", "rust:proof settle", "rust:proof other"),
         (
             ".github/workflows/ci.yml",
-            "          - command : mise run rust:proof settle\n",
-            "          - command : mise run rust:proof corpus\n"
+            "          - task    : rust:proof settle\n",
+            "          - task    : rust:proof corpus\n"
             "            name    : 🥃 Proof · Corpus\n"
-            "          - command : mise run rust:proof settle\n"
+            "          - task    : rust:proof settle\n"
         )
     ],
 
@@ -207,12 +207,12 @@ PINS = {
         "    strategy:\n"
         "      matrix:\n"
         "        include:\n"
-        "          - command : mise run rust:proof corpus\n"
+        "          - task    : rust:proof corpus\n"
         "            name    : 🥃 Proof · Corpus\n"
-        "          - command : mise run rust:proof settle\n"
+        "          - task    : rust:proof settle\n"
         "            name    : 🥃 Proof · Settle\n"
         "    steps:\n"
-        "      - run : ${{ matrix.command }}\n"
+        '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
     ),
 
     ".github/workflows/deploy.yml": (
@@ -1509,6 +1509,119 @@ def test_drafts_reports_each_trigger_and_job_running_on_a_draft(
 
 
 @mark.parametrize(
+    ("cancel", "line", "reported"),
+    [
+        param("false", None, "", id="never"),
+        param(
+            (
+                "${{ github.event_name == 'pull_request' && "
+                "!github.event.pull_request.draft }}"
+            ),
+            None,
+            "",
+            id = "guarded"
+        ),
+        param(
+            "${{ !github.event.pull_request.draft }}",
+            None,
+            "",
+            id = "guard-alone"
+        ),
+        param(
+            "${{ github.event_name == 'pull_request' }}",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "unguarded"
+        ),
+        param(
+            "true",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "always"
+        ),
+        param(
+            (
+                "${{ github.event_name == 'pull_request' || "
+                "!github.event.pull_request.draft }}"
+            ),
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "guard-disjoined"
+        ),
+        param(
+            "${{ !github.event.pull_request.draft }} || true",
+            6,
+            "the concurrency lets a draft run cancel a run in progress",
+            id = "guard-trailing-text"
+        ),
+        param(
+            None,
+            None,
+            "",
+            id = "unset"
+        )
+    ]
+)
+def test_drafts_reports_a_concurrency_a_draft_run_cancels_through(
+    audit    : ModuleType,
+    cancel   : str | None,
+    capsys   : CaptureFixture[str],
+    line     : int | None,
+    reported : str,
+    workdir  : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `pull_request` workflow whose `cancel-in-progress` is
+    neither `false`, absent, nor ending on the draft guard fails the audit
+    on an annotation at the line of that key, since a draft run skipping
+    every job would still cancel a ready run in progress.
+    """
+    cancel_line = "" if cancel is None else f"  cancel-in-progress: {cancel}\n"
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                f"on:\n  pull_request:\n    types: {TYPES}\n\nconcurrency:\n"
+                f"{cancel_line}  group: x\n\njobs:\n  check:\n    if: {GUARD}\n"
+            )
+        }
+    )
+
+    assert audit.drafts() == bool(reported)
+    assert capsys.readouterr().out == (
+        f"::error file=.github/workflows/ci.yml,line={line}::{reported}\n"
+        if reported
+        else ""
+    )
+
+
+@mark.parametrize(
+    "concurrency",
+    [param("", id="absent"), param("concurrency: x\n\n", id="scalar")]
+)
+def test_drafts_passes_a_workflow_without_a_concurrency_mapping(
+    audit       : ModuleType,
+    capsys      : CaptureFixture[str],
+    concurrency : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `pull_request` workflow with no `concurrency` key, or one
+    set to a bare group name, cancels no run and so passes the audit.
+    """
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                f"on:\n  pull_request:\n    types: {TYPES}\n\n{concurrency}"
+                f"jobs:\n  check:\n    if: {GUARD}\n"
+            )
+        }
+    )
+
+    assert audit.drafts() == 0
+    assert capsys.readouterr().out == ""
+
+
+@mark.parametrize(
     ("trigger", "line", "missing"),
     [
         param("on: [push, pull_request]\n", 1, ALL_MISSING, id="list"),
@@ -1578,6 +1691,40 @@ def test_events_maps_each_trigger_key_to_its_settings(
     mapping, a key carrying no mapping of its own reading as empty.
     """
     assert audit.events({"on": triggers}) == mapped
+
+
+@mark.parametrize(("run", "failed"), [("repo:audit", 0), ("repo:lint", 1)])
+def test_filters_counts_a_matrix_row_running_the_audit(
+    audit       : ModuleType,
+    failed      : int,
+    monkeypatch : MonkeyPatch,
+    run         : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a workflow whose matrix row runs `repo:audit` through a report
+    file selects the files the audit reads, and that a row running another
+    task leaves them unselected.
+    """
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                "on:\n  pull_request:\n    paths: ['**']\n"
+                "jobs:\n  check:\n    strategy:\n      matrix:\n"
+                f"        include:\n          - task: {run}\n"
+                "    steps:\n"
+                '      - run: mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
+            ),
+            ".github/workflows/lint.yml": (
+                "on:\n  pull_request:\n    paths: ['other/**']\n"
+                "jobs:\n  lint:\n    steps:\n      - run: true\n"
+            )
+        }
+    )
+    monkeypatch.setattr(audit, "READ", {"read.txt"})
+    monkeypatch.setattr(audit, "tracked", lambda *paths: [])
+
+    assert audit.filters() == failed
 
 
 @mark.parametrize(
@@ -1762,8 +1909,8 @@ def test_parity_pairs_each_have_a_drift_row(
             id = "several-binaries"
         ),
         param(
-            "      - run : ${{ matrix.command }}\n",
-            "      - run : ${{ matrix.command }}\n"
+            '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n',
+            '      - run : mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
             "      - run : mise run gha:brief ci\n",
             [("🥃 Proof · Corpus", ["corpus"]), ("🥃 Proof · Settle", ["settle"])],
             id = "step-after"

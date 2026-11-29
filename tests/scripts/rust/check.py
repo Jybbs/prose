@@ -64,9 +64,9 @@ def test_format_row_checks_only_the_rust_source():
     """
     flow = safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     rows = {
-        row["name"]: row["command"]
+        row["name"]: row["task"]
         for row in flow["jobs"]["check"]["strategy"]["matrix"]["include"]
     }
 
-    assert rows["🪶 Format"] == "mise run rust:check --rustfmt"
+    assert rows["🪶 Format"] == "rust:check --rustfmt"
     assert '#USAGE flag "--rustfmt"' in TASK.read_text(encoding="utf-8")
