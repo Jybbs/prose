@@ -46,6 +46,7 @@ test = ["jinja2", "packaging", "pytest", "pytest-subprocess", "pytest-xdist", "p
 
 [tool.uv]
 exclude-newer = "3 days"
+package       = false
 
 [tool.maturin]
 bindings = "bin"

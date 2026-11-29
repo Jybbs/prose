@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  cancel-in-progress : ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
   group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
 
 jobs:
