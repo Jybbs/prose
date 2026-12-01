@@ -39,7 +39,6 @@ describe('proseBinaryPath', () => {
 
   supportTest('sets `CARGO_TARGET_DIR` from cargo where it is unset', ({ tmpDir }) => {
     crateAt(tmpDir)
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- `undefined` removes the variable
     vi.stubEnv('CARGO_TARGET_DIR', undefined)
     const target = path.join(fs.realpathSync(tmpDir), 'target')
     expect(paths.proseBinaryPath(tmpDir)).toBe(path.join(target, 'debug', 'prose'))

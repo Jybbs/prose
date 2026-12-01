@@ -3,3 +3,8 @@
 #MISE description = "Lint the docs-site TypeScript with `oxlint`"
 
 oxlint -c site/.vitepress/.oxlintrc.json site/.vitepress tests/site "$@"
+
+if grep -rnF --exclude-dir=node_modules 'oxlint-disable' site/.vitepress tests/site >&2; then
+  echo "site:lint: remove each \`oxlint-disable\` comment above and change the code or .oxlintrc.json" >&2
+  exit 1
+fi
