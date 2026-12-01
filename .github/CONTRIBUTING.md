@@ -344,6 +344,7 @@ The table lists each row beside the task that runs the same check locally:
 |---|---|---|---|
 | `🪶 Format` | `🪻 CI` | `mise run rust:check` | Rust source matches `rustfmt` |
 | `🪵 Lockfile` | `🪻 CI`, `🪻 Deploy` | `mise run lock:check` | Every lockfile matches its manifest |
+| `🪲 Advisories` | `🪻 CI` | `mise run lock:audit` | `mise audit` and `bun audit` find no published advisory against a tool `.mise/config.toml` pins or a package `site/bun.lock` resolves, and `mise audit` lists no tool as unchecked. The `AUDIT_IGNORE` variable of `.mise/config.toml` sets an advisory aside beside its reason only while it names no patched release, and an ignored advisory that gains one fails the row, naming the entry to delete and the release to lift to |
 | `🪷 Audit` | `🪻 CI`, `🪻 Deploy` | `mise run repo:audit` | Every invariant the docstring at the head of `.mise/tasks/repo/audit.py` lists holds, from cross-config pin parity to the pull-request path filters, and the pytest suite under `tests/scripts` passes |
 | `🧷 Workflows` | `🪻 CI` | `mise run repo:lint` | `zizmor` reports no finding across the workflows and composite actions |
 | `🪓 Unused` | `🪻 CI` | `mise run rust:unused` | `cargo-shear` reports no unused or misplaced dependency and no empty or unlinked source file |

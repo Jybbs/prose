@@ -41,6 +41,8 @@ jobs:
             name       : 🪶 Format
           - task       : lock:check
             name       : 🪵 Lockfile
+          - task       : lock:audit
+            name       : 🪲 Advisories
           - task       : repo:audit
             name       : 🪷 Audit
           - task       : repo:lint
