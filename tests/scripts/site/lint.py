@@ -1,6 +1,6 @@
 """
-Pins that `site:lint` fails on an `oxlint-disable` comment under the paths it
-lints.
+Pins that `site:lint` fails on an `oxlint-disable` comment under the paths
+it lints.
 """
 
 from collections.abc import Callable
@@ -44,10 +44,15 @@ def test_lint_passes_where_no_disable_comment_stands(
     workdir  : Callable[..., Path]
 ):
     """
-    Pins that the task exits zero once `oxlint` passes and no file under
-    its paths holds a disable comment.
+    Pins that the task exits zero once `oxlint` passes and no file under its
+    paths holds a disable comment.
     """
     stand_in("oxlint", "exit 0\n")
-    workdir({"site/.vitepress/lib/clean.ts": "const a = 1\n", "tests/site/clean.test.ts": ""})
+    workdir(
+        {
+            "site/.vitepress/lib/clean.ts" : "const a = 1\n",
+            "tests/site/clean.test.ts"     : ""
+        }
+    )
 
     assert run([TASK], check=False).returncode == 0
