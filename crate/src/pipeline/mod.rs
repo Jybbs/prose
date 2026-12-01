@@ -114,33 +114,21 @@ impl Pipeline {
         (diagnostics, edits_at)
     }
 
-    /// Folds each rule's edits into `source` in registration order
-    /// across `seats`, splicing a batch of rules in one pass and
-    /// reparsing between batches, and extending `diagnostics` with each
-    /// rule's format findings when the caller supplies one. A batch
-    /// closes ahead of a rule whose edits overlap one it holds, and
-    /// ahead of a rule the run's [`Sharing`] keeps out of it.
-    ///
-    /// `seats` bounds the fold to the rules seated in that range.
-    /// [`run_as_written`](Self::run_as_written) opens at the first seat
-    /// a [`diagnosed`](Self::diagnosed) pass found editing, leaving
-    /// every rule ahead of it with no fix group for this fold to
-    /// re-derive, and [`format_span`](Self::format_span) resumes behind
-    /// a prefix another fold produced. The compile gate reads the
-    /// segment's entry source.
+    /// Folds the rules seated in `seats` over `source` in batches, each
+    /// checked against `gate` where it is set.
     ///
     /// # Errors
     ///
     /// Returns the `PipelineError`
     /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
     /// rule's output.
-    fn fold_rules(
+    fn fold_batches(
         &self,
         mut source: Source,
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
+        gate: Option<Target>,
     ) -> Result<Source, PipelineError> {
-        let gate = self.gate(&source);
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         for (seat, rule) in seats.clone().zip(&self.rules[seats]) {
@@ -173,6 +161,57 @@ impl Pipeline {
             batch.push(seat, &**rule, spliceable.edits);
         }
         batch.close(source, gate, replays)
+    }
+
+    /// Folds each rule's edits into `source` in registration order
+    /// across `seats`, splicing a batch of rules in one pass and
+    /// reparsing between batches, and extending `diagnostics` with each
+    /// rule's format findings when the caller supplies one. A batch
+    /// closes ahead of a rule whose edits overlap one it holds, and
+    /// ahead of a rule the run's [`Sharing`] keeps out of it.
+    ///
+    /// `seats` bounds the fold to the rules seated in that range.
+    /// [`run_as_written`](Self::run_as_written) opens at the first seat
+    /// a [`diagnosed`](Self::diagnosed) pass found editing, leaving
+    /// every rule ahead of it with no fix group for this fold to
+    /// re-derive, and [`format_span`](Self::format_span) resumes behind
+    /// a prefix another fold produced. The compile gate reads the
+    /// segment's entry source, and a module checks the text the last
+    /// batch leaves once. Where that text fails to compile, or a batch
+    /// fails to parse, the fold runs again from its entry source with the
+    /// check after every batch, so the error and the rule it names are
+    /// the ones the per-batch check reports. A notebook keeps the check
+    /// after every batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `PipelineError`
+    /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
+    /// rule's output.
+    fn fold_rules(
+        &self,
+        source: Source,
+        mut diagnostics: Option<&mut Vec<Diagnostic>>,
+        seats: Range<usize>,
+    ) -> Result<Source, PipelineError> {
+        let gate = self.gate(&source);
+        let Some(target) = gate.filter(|_| !source.is_notebook()) else {
+            return self.fold_batches(source, diagnostics, seats, gate);
+        };
+        let (file, source_type) = source.entry_buffer();
+        let held = diagnostics.as_deref().map_or(0, Vec::len);
+        if let Ok(folded) =
+            self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
+            && folded.semantic_error(target).is_none()
+        {
+            return Ok(folded);
+        }
+        if let Some(collected) = diagnostics.as_deref_mut() {
+            collected.truncate(held);
+        }
+        let entry = Source::build_module(file.source_text().to_owned(), file.name(), source_type)
+            .expect("invariant: the buffer a fold opened on parses");
+        self.fold_batches(entry, diagnostics, seats, Some(target))
     }
 
     /// Returns the target each rule's output is checked against, or

@@ -306,3 +306,66 @@ fn run_skips_the_compile_gate_when_the_input_does_not_compile() {
         "import sys\nfrom __future__ import annotations\n"
     );
 }
+
+/// Returns a rule that rewrites the leading `import os` and `__future__`
+/// lines back to [`FUTURE_LEAD`]'s order, the repair of [`breaks_compile`].
+fn repairs_compile() -> Box<dyn Rule> {
+    sentinel(
+        "repairs-compile",
+        vec![replacement(
+            "from __future__ import annotations\nimport os",
+            0,
+            FUTURE_LEAD.trim_end().len() as u32,
+        )],
+    )
+}
+
+#[test]
+fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    let (result, _, _) = pipeline
+        .run(parse(FUTURE_LEAD))
+        .expect("the text the last batch leaves compiles");
+
+    assert_eq!(result.text(), FUTURE_LEAD);
+}
+
+#[test]
+fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        sentinel("appends-line", vec![replacement("\nx = 1", 45, 45)]),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_names_the_parse_failure_ahead_of_a_later_compile_error() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        Box::new(GroupSentinelRule {
+            groups: vec![vec![replacement("def foo(", 0, 5)]],
+            id: RuleId::from("breaks-parse"),
+        }),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_keeps_the_check_after_every_batch_in_a_notebook() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    assert_matches!(
+        pipeline.run(notebook(&[FUTURE_LEAD])),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
