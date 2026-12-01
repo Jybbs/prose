@@ -31,9 +31,9 @@ Subcommands:
     tasks   : Renders the task table of one CI row. Reads `REPORT`, the JSON
               report `mise run --report-file` wrote, and `ROW`, the row's
               name, and renders nothing where the run wrote no report.
-    warm    : Renders the Warm gate summary. Reads the `checks`, `packages`,
-              and `wheels` results plus the GitHub-runner defaults. Exits 0
-              when all three succeeded.
+    warm    : Renders the Warm gate summary. Reads the `checks` and
+              `packages` results plus the GitHub-runner defaults. Exits 0
+              when both succeeded.
 
 Each subcommand renders into `$GITHUB_STEP_SUMMARY` when it is set, stdout
 otherwise.
@@ -253,7 +253,7 @@ class Summary:
         """
         Renders the Warm gate summary and exits with the cache-warm verdict.
         """
-        self._gate("warm", "checks", "packages", "wheels")
+        self._gate("warm", "checks", "packages")
 
 
 if __name__ == "__main__":

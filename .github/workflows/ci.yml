@@ -89,7 +89,6 @@ jobs:
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
         with:
-          probe      : ${{ matrix.probe }}
           save       : &no-save 'false'
           shared-key : ${{ matrix.shared-key }}
           tools      : ${{ matrix.tools }}
