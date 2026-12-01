@@ -11,6 +11,20 @@ from subprocess      import run
 TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/site/lint"
 
 
+def test_lint_exits_with_the_status_oxlint_fails_with(
+    stand_in : Callable[..., Path],
+    workdir  : Callable[..., Path]
+):
+    """
+    Pins that the task stops on `oxlint`'s own failure, before it searches
+    for a disable comment.
+    """
+    stand_in("oxlint", "exit 3\n")
+    workdir({"site/.vitepress/clean.ts": "", "tests/site/clean.test.ts": ""})
+
+    assert run([TASK], check=False).returncode == 3
+
+
 @mark.parametrize(
     "path",
     [
@@ -37,6 +51,25 @@ def test_lint_fails_on_a_disable_comment_and_names_its_file_and_line(
 
     assert finished.returncode == 1
     assert f"{path}:2:" in finished.stderr
+
+
+def test_lint_ignores_a_disable_comment_under_node_modules(
+    stand_in : Callable[..., Path],
+    workdir  : Callable[..., Path]
+):
+    """
+    Pins that the task exits zero where the only disable comment stands in a
+    dependency folder.
+    """
+    stand_in("oxlint", "exit 0\n")
+    workdir(
+        {
+            "site/.vitepress/node_modules/dep/index.js": "// oxlint-disable\n",
+            "tests/site/clean.test.ts": ""
+        }
+    )
+
+    assert run([TASK], check=False).returncode == 0
 
 
 def test_lint_passes_where_no_disable_comment_stands(
