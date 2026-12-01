@@ -1,6 +1,6 @@
 """
-Pins that `site:lint` fails on an `oxlint-disable` comment under the paths
-it lints.
+Pins that `site:lint` fails on an `eslint-disable` or `oxlint-disable`
+comment under the paths it lints.
 """
 
 from collections.abc import Callable
@@ -16,8 +16,7 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
     workdir  : Callable[..., Path]
 ):
     """
-    Pins that the task stops on `oxlint`'s own failure, before it searches
-    for a disable comment.
+    Pins that the task exits with the status of a failed `oxlint` run.
     """
     stand_in("oxlint", "exit 3\n")
     workdir({"site/.vitepress/clean.ts": "", "tests/site/clean.test.ts": ""})
@@ -26,6 +25,10 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
 
 
 @mark.parametrize(
+    "directive",
+    ["eslint-disable-next-line", "oxlint-disable-next-line"]
+)
+@mark.parametrize(
     "path",
     [
         param("site/.vitepress/lib/seeded.ts", id = "site"),
@@ -33,9 +36,10 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
     ]
 )
 def test_lint_fails_on_a_disable_comment_and_names_its_file_and_line(
-    path     : str,
-    stand_in : Callable[..., Path],
-    workdir  : Callable[..., Path]
+    directive : str,
+    path      : str,
+    stand_in  : Callable[..., Path],
+    workdir   : Callable[..., Path]
 ):
     """
     Pins that the task exits nonzero once `oxlint` passes, printing the file
@@ -44,7 +48,7 @@ def test_lint_fails_on_a_disable_comment_and_names_its_file_and_line(
     stand_in("oxlint", "exit 0\n")
     workdir(
         {"site/.vitepress/clean.ts": "", "tests/site/clean.test.ts": ""}
-        | {path: "const a = 1\n// oxlint-disable-next-line no-undef\nconst b = a\n"}
+        | {path: f"const a = 1\n// {directive} no-undef\nconst b = a\n"}
     )
 
     finished = run([TASK], capture_output=True, check=False, text=True)

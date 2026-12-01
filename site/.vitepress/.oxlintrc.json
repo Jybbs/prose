@@ -69,7 +69,7 @@
         "**/tests/site/sandbox/session.test.ts",
         "**/tests/site/shared/paths.test.ts"
       ],
-      "rules" : { "unicorn/no-useless-undefined": "off" }
+      "rules" : { "unicorn/no-useless-undefined": ["error", { "checkArguments": false }] }
     }
   ]
 }
