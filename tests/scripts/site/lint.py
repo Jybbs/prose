@@ -26,7 +26,10 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
 
 @mark.parametrize(
     "directive",
-    ["eslint-disable-next-line", "oxlint-disable-next-line"]
+    [
+        "eslint-disable", "eslint-disable-line", "eslint-disable-next-line",
+        "oxlint-disable", "oxlint-disable-next-line"
+    ]
 )
 @mark.parametrize(
     "path",
