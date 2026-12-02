@@ -201,7 +201,7 @@ pub(super) fn shifted_rows(block: &str, travel: Travel, frozen: &[bool]) -> Stri
 /// bracket a later row than the first opened, so a block printed with
 /// its inner brackets exploded moves rigidly beside its head's own
 /// closer.
-fn interior_closers(block: &str) -> Vec<TextSize> {
+pub(super) fn interior_closers(block: &str) -> Vec<TextSize> {
     let mut lexer = lex(block, Mode::Expression);
     let (mut opened, mut found) = (Vec::new(), Vec::new());
     let (mut row, mut leading) = (0_usize, true);
