@@ -104,10 +104,8 @@ from yaml            import AnchorToken, BaseLoader, load_all, scan
 
 CACHE_GUARD       = r"\$\{\{ github\.event_name != 'pull_request'(?: && [^|]+)? \}\}"
 CACHING: set[str] = {
-    "actions/cache",
-    "actions/cache/restore",
-    "jdx/mise-action",
-    "jdx/mr-boxington-action"
+    "actions/cache", "actions/cache/restore",
+    "jdx/mise-action", "jdx/mr-boxington-action"
 }
 DRAFT_GUARD = r"\$\{\{ (?:[^|]+ && )?!github\.event\.pull_request\.draft \}\}"
 ESCAPES: dict[int, str] = str.maketrans({"%": "%25", "\n": "%0A", "\r": "%0D"})
