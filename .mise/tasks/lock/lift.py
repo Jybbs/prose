@@ -62,7 +62,6 @@ from subprocess     import PIPE, STDOUT, run
 from sys            import stderr
 from tarfile        import open as open_tar
 from tempfile       import TemporaryDirectory
-from time           import sleep
 from tomlkit        import parse
 from tomllib        import loads as from_toml
 from typing         import TextIO
@@ -74,7 +73,7 @@ AGENT        = "prose lock:lift (https://github.com/Jybbs/prose)"
 CARGO_REPORT = ("cargo", "update", "--dry-run", "--verbose")
 CONFIG       = ".mise/config.toml"
 COVERED      = {"bun", "cargo", "mise", "uv"}
-CRATES       = "https://crates.io/api/v1/crates"
+CRATES       = "https://index.crates.io"
 DEPENDENCIES = [
     ("workspace", "dependencies"),
     ("build-dependencies",),
@@ -271,18 +270,20 @@ class Pin:
         Looks up the release of this pin's package at `version`, or its
         newest release where no version is given, beside when its registry
         says it was published, where a docs-site package without a version
-        is its newest stable release its window has cleared. A tool's
-        time is the `created_at` mise lists for it, a crate's comes from
-        crates.io, an npm package's from its registry's `time` map, and a
-        Python package's from the earliest file PyPI lists.
+        is its newest stable release its window has cleared. A tool's time
+        is the `created_at` mise lists for it, a crate's comes from the
+        `pubtime` the crates.io sparse index serves, an npm package's from
+        its registry's `time` map, and a Python package's from the earliest
+        file PyPI lists.
         """
         if self.source == "mise":
             found = (each for each in self.releases() if each.version == version)
             return next(found, Release(version))
         if self.source == "cargo":
-            sleep(1)
-            document = fetched(f"{CRATES}/{self.package}/{quote(version)}")
-            return Release(version, stamp(document["version"]["created_at"]))
+            lines = downloaded(index(self.package)).decode().splitlines()
+            found = (from_json(line) for line in lines)
+            entry = next(each for each in found if each["vers"] == version)
+            return Release(version, stamp(entry.get("pubtime")))
         if self.source in {"bun", "npm"}:
             document = packument(self.package)
             now      = datetime.now(UTC)
@@ -802,6 +803,22 @@ def flagged(option: str, values: set[str]) -> list[str]:
     command takes a flag once per value.
     """
     return [each for value in sorted(values) for each in (option, value)]
+
+
+def index(crate: str) -> str:
+    """
+    Builds the URL of `crate`'s file in the crates.io sparse index, which
+    shards its path by the length and leading letters of the lowercased
+    name.
+    """
+    name = crate.lower()
+    if len(name) < 3:
+        shard = f"{len(name)}"
+    elif len(name) == 3:
+        shard = f"3/{name[0]}"
+    else:
+        shard = f"{name[:2]}/{name[2:4]}"
+    return f"{CRATES}/{shard}/{name}"
 
 
 def isolated(clone: Path, root: Path) -> dict[str, str]:

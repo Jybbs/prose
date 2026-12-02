@@ -6,6 +6,7 @@ import { lineChurn, type MorphMeasure }          from '../markdown/magic-move-de
 import { magicMoveOptions, magicMoveWatchdogMs } from '../markdown/magic-move-options'
 import type { MagicMovePanel }                   from '../markdown/magic-move-options'
 import { ruleDrawMs }                            from '../../kit/drawing/paint'
+import { counted }                               from '../shared/page-work'
 
 export interface MorphPair extends MorphMeasure {
   steps : readonly KeyedTokensInfo[]
@@ -37,7 +38,7 @@ export function useMagicMove(stagger?: number) {
   // Resolves the renderer and the machine on first use, behind one promise so
   // concurrent callers share the fetch rather than racing two of them.
   function start(): Promise<MagicMoveMachine> {
-    starting ??= (async () => {
+    starting ??= counted(async () => {
       const [{ magicMoveMachine }, { ShikiMagicMovePrecompiled }] = await Promise.all([
         import('../markdown/magic-move'),
         import('@shikijs/magic-move/vue')
@@ -46,7 +47,7 @@ export function useMagicMove(stagger?: number) {
       duration.value = ruleDrawMs()
       machine        = await magicMoveMachine()
       return machine
-    })()
+    })
     return starting
   }
 
@@ -56,15 +57,17 @@ export function useMagicMove(stagger?: number) {
   // the machine ahead of what the surface shows, so a `from` it does not hold
   // rebases it first. The caller assigns `steps`, so a superseded run drops its
   // result rather than writing it.
-  async function precompile(from: string, to: string): Promise<MorphPair> {
-    const active = machine ?? await start()
-    if (committed !== from) {
-      active.reset()
-      active.commit(from)
-    }
-    const { current, previous } = active.commit(to)
-    committed = to
-    return { ...lineChurn(from, to), steps: [detach(previous), detach(current)] }
+  function precompile(from: string, to: string): Promise<MorphPair> {
+    return counted(async () => {
+      const active = machine ?? await start()
+      if (committed !== from) {
+        active.reset()
+        active.commit(from)
+      }
+      const { current, previous } = active.commit(to)
+      committed = to
+      return { ...lineChurn(from, to), steps: [detach(previous), detach(current)] }
+    })
   }
 
   return { morphOptions, morphSteps, panel, precompile, steps, watchdogMs }

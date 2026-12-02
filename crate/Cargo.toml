@@ -132,3 +132,4 @@ insta                 = { workspace = true }
 proptest              = "1.12.0"
 prose_harness         = { path = "../harness" }
 rstest                = { workspace = true }
+wait-timeout          = "0.2.1"

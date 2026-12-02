@@ -11,7 +11,7 @@ import * as shareLink           from '../sandbox/share-link'
 import { type Scheme, SCHEMES } from '../shared/palette'
 import { readmeDir, siteDir }   from '../shared/paths'
 
-type Tick = (polls?: number, capture?: boolean) => Promise<number>
+type Tick = (capture?: boolean) => Promise<number>
 
 // Holds the frame the GIF steps by and the milliseconds each phase takes, the
 // lead before the first rule, the hover over a control before its press, the
@@ -35,13 +35,9 @@ const RECORDING = {
   width    : 1360
 } as const
 
-const CHANGE_POLLS      = 40
 const CLOCK_PAUSE       = new Date('2026-01-01T12:05:00Z')
 const CLOCK_START       = new Date('2026-01-01T12:00:00Z')
 const MARGIN            = 12
-const PRECOMPILE_MS     = 2500
-const QUIET_POLLS       = 4
-const QUIET_POLL_MS     = 25
 const SAMPLES           = 14
 const SETTLE_MAX        = 400
 const SOURCE            = fs.readFileSync(path.join(import.meta.dirname, 'retry.py'), 'utf8')
@@ -150,11 +146,11 @@ async function dragRuler(page: Page, tick: Tick, ticks: (ms: number) => Promise<
   const steps   = Math.round(columns / (RECORDING.dragRate * RECORDING.frameMs / 1000))
   await page.mouse.move(geometry.markerX, geometry.markerY)
   await ticks(RECORDING.hover)
-  await page.waitForTimeout(PRECOMPILE_MS)
+  await settled(page)
   await page.mouse.down()
   for (let step = 1; step <= steps; step++) {
     await page.mouse.move(geometry.markerX + (target - geometry.markerX) * step / steps, geometry.markerY)
-    await tick(CHANGE_POLLS)
+    await tick()
   }
   await ticks(2 * RECORDING.frameMs)
   await page.mouse.up()
@@ -163,12 +159,12 @@ async function dragRuler(page: Page, tick: Tick, ticks: (ms: number) => Promise<
     .some(animation => animation.playState !== 'finished'))
   for (let since = 1; !await moving(); since++) {
     if (since > SETTLE_MAX) throw new Error('the drag never moves the code')
-    await tick(CHANGE_POLLS, false)
+    await tick(false)
   }
   let quiet = 0
   for (let since = 1; since * RECORDING.frameMs <= RECORDING.settle || quiet < RECORDING.quiet; since++) {
     if (since > SETTLE_MAX) throw new Error('the drag never settles')
-    quiet = await tick(CHANGE_POLLS) === 0 ? quiet + 1 : 0
+    quiet = await tick() === 0 ? quiet + 1 : 0
   }
   await ticks(RECORDING.linger)
 }
@@ -225,10 +221,10 @@ async function recordScheme(
 
   let frame  = 0
   let bottom = Math.max(onBottom, await panelBottom(page))
-  const tick: Tick = async (polls = QUIET_POLLS, capture = true) => {
+  const tick: Tick = async (capture = true) => {
     const live = await page.evaluate(ms => window.stepAnimations!(ms), RECORDING.frameMs)
     await page.clock.runFor(RECORDING.frameMs)
-    await quiesce(page, polls)
+    await settled(page)
     bottom = Math.max(bottom, await panelBottom(page))
     if (capture) await page.screenshot({ clip, path: path.join(outDir, `f${String(frame++).padStart(5, '0')}.png`) })
     return live
@@ -243,15 +239,13 @@ async function recordScheme(
     const box = (await page.locator('.sandbox-tags-tag', { hasText: slug }).locator('button').first().boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await ticks(RECORDING.hover)
-    const before = await panelMutations(page)
-    await page.waitForTimeout(PRECOMPILE_MS)
+    await settled(page)
     await page.mouse.down()
     await page.mouse.up()
     let quiet = 0
     for (let since = 1; since * RECORDING.frameMs <= RECORDING.settle || quiet < RECORDING.quiet; since++) {
       if (since > SETTLE_MAX) throw new Error(`the change ${slug} makes never settles`)
-      const polls = await panelMutations(page) === before ? CHANGE_POLLS : QUIET_POLLS
-      quiet = await tick(polls) === 0 ? quiet + 1 : 0
+      quiet = await tick() === 0 ? quiet + 1 : 0
     }
     await ticks(RECORDING.linger)
     await expectState(page, `the frame after ${slug}`, { allOff: false })
@@ -264,24 +258,16 @@ async function recordScheme(
 
 declare global {
   interface Window {
-    panelMutations?    : number
-    recordedMutations? : number
-    stepAnimations?    : (ms: number) => number
+    pageWork?       : { settled: () => Promise<void> }
+    stepAnimations? : (ms: number) => number
   }
 }
 
 // Advances every animation by `ms` per call from where it stands, so one the
 // page started since the last call, already captured at its first frame, moves
 // on rather than holding that frame twice, returning how many are still
-// running, and counts every DOM mutation in `recordedMutations` and every one
-// inside the code panel in `panelMutations`.
+// running.
 function installStepper(): void {
-  const options = { attributes: true, characterData: true, childList: true, subtree: true }
-  window.panelMutations    = 0
-  window.recordedMutations = 0
-  new MutationObserver(records => { window.recordedMutations! += records.length }).observe(document.body, options)
-  new MutationObserver(records => { window.panelMutations! += records.length })
-    .observe(document.querySelector('.code-panel')!, options)
   window.stepAnimations = ms => {
     let live = 0
     for (const animation of document.getAnimations()) {
@@ -305,29 +291,17 @@ async function expectState(page: Page, label: string, { allOff }: { allOff: bool
   if (allOff && off !== tags) throw new Error(`${label} shows ${tags - off} of ${tags} rules on`)
 }
 
-// Waits in real time until the DOM has gone `polls` polls without a mutation,
-// so work the page runs outside the paused clock lands before the frame rather
-// than at a tick the machine's speed decides. A tick after a click whose change
-// has not yet reached the code panel waits `CHANGE_POLLS`, which covers the
-// formatter, the highlighter, and the morph's precompile.
-async function quiesce(page: Page, polls: number): Promise<void> {
-  let count = -1
-  for (let quiet = 0; quiet < polls;) {
-    await page.waitForTimeout(QUIET_POLL_MS)
-    const next = await page.evaluate(() => window.recordedMutations!)
-    quiet      = next === count ? quiet + 1 : 0
-    count      = next
-  }
-}
-
-function panelMutations(page: Page): Promise<number> {
-  return page.evaluate(() => window.panelMutations!)
+// Waits until the page reports its formatter, highlighter, and morph work
+// done, so what the page runs outside the paused clock lands before the frame
+// rather than at a tick the machine's speed decides.
+function settled(page: Page): Promise<void> {
+  return page.evaluate(() => window.pageWork!.settled())
 }
 
 async function idle(page: Page, frames: number): Promise<void> {
   for (let i = 0; i < frames; i++) {
     await page.clock.runFor(50)
-    await page.waitForTimeout(30)
+    await settled(page)
   }
 }
 
@@ -339,7 +313,7 @@ async function until(page: Page, test: () => boolean, label: string): Promise<vo
   for (let i = 0; i < SETTLE_MAX; i++) {
     if (await page.evaluate(test)) return
     await page.clock.runFor(50)
-    await page.waitForTimeout(50)
+    await settled(page)
   }
   throw new Error(`timed out waiting for ${label}`)
 }
