@@ -127,6 +127,22 @@ def test_a_failed_job_fails_the_warm_gate(
     assert stopped.value.code == 1
 
 
+def test_every_job_succeeding_passes_the_warm_gate(
+    gate        : Callable[..., tuple[int, str]],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Asserts that the Warm gate passes once every job its `needs` in
+    `warm.yml` names succeeded, so it reads no job beyond those.
+    """
+    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().warm()
+    assert stopped.value.code == 0
+
+
 @mark.parametrize(
     ("state", "line"),
     [

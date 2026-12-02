@@ -1,5 +1,5 @@
 name        : Build wheel
-description : Provision a Rust-only Cargo environment with no cache restored, run `maturin-action`, and upload the resulting artifact. Callers check out the repo first, and rewrite the README before shipping one.
+description : Provision a Rust-only Cargo environment with no `mbx` cache restored, run `maturin-action`, and upload the resulting artifact. Callers check out the repo first, and rewrite the README before shipping one.
 
 inputs:
   command:

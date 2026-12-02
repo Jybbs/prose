@@ -3,7 +3,7 @@ description : Install the `.mise/config.toml` tools, or the subset `tools` names
 
 inputs:
   shared-key:
-    description : The name this row's `mbx` cache entry saves under, while every row restores the newest entry of any name, so rows building the same crates share one `objects` cache. An empty value skips the cache step and leaves the mise archive unwritten.
+    description : The name this row's `mbx` cache entry saves under, while a row restores the newest entry under its own name, or under any name where its own has none, so rows building the same crates share one `objects` cache. An empty value skips the cache step and leaves the mise archive unwritten.
     required    : true
 
   save:
@@ -51,8 +51,9 @@ runs:
       if   : ${{ inputs.shared-key != '' }}
       uses : jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd
       with:
-        cache-key         : mbx-${{ runner.os }}-${{ inputs.shared-key }}-${{ github.sha }}
-        github-cache-mode : objects
-        restore-keys      : |
+        cache-key                 : mbx-${{ runner.os }}-${{ inputs.shared-key }}-${{ github.sha }}
+        github-cache-mode         : objects
+        restore-keys              : |
           mbx-${{ runner.os }}-${{ inputs.shared-key }}-
           mbx-${{ runner.os }}-
+        save-on-workflow-dispatch : ${{ inputs.save != 'false' }}
