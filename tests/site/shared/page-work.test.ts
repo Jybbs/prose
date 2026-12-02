@@ -12,6 +12,22 @@ describe('tracked', () => {
     expect(events).toStrictEqual(['job', 'settled'])
   })
 
+  it('holds settled back for a job the last job\'s continuation starts', async () => {
+    let release!: () => void
+    let follow!: () => void
+    const events: string[] = []
+    const first = tracked(() => new Promise<void>(resolve => { release = resolve }))
+    void first.then(() => tracked(() => new Promise<void>(resolve => { follow = resolve })))
+    const done = settled().then(() => events.push('settled'))
+    release()
+    await first
+    for (let turn = 0; turn < 3; turn++) await new Promise(resolve => setTimeout(resolve, 0))
+    expect(events).toStrictEqual([])
+    follow()
+    await done
+    expect(events).toStrictEqual(['settled'])
+  })
+
   it('settles at once with no job running and returns the job result', async () => {
     await expect(settled()).resolves.toBeUndefined()
     await expect(tracked(() => Promise.resolve(7))).resolves.toBe(7)
