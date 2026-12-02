@@ -756,6 +756,10 @@ mod tests {
             config.rules.reflow_collections.explode = false;
         }
     )]
+    #[case::subscript_on_a_call_whose_one_row_form_fits_inside_the_pair(
+        "value = (\n    compute(alpha_argument, beta_argument, gamma_argument)[index_value]\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(71)
+    )]
     #[case::call_on_a_dict_comprehension_call_past_the_budget(
         "value = (\n    dict((key, val.attr) for key, val in some_items_name).get(argument_x, default_value)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(55)
