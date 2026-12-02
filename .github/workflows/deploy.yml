@@ -82,7 +82,7 @@ jobs:
             name       : 🧶 Lint
           - task       : site:upload
             name       : ☂️ Coverage
-            shared-key : &debug-key prose-debug
+            shared-key : prose-debug
           - task       : site:cruft
             name       : 🧹 Cruft
 
@@ -122,7 +122,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: *debug-key }
+        with : { save: *no-save, shared-key: '' }
 
       - name : Restore the wasm module
         id   : wasm-module
