@@ -83,6 +83,7 @@ pub(crate) struct ReflowParentheses {
 pub(crate) struct ReflowSpanningParentheses {
     layout: Vec<Box<dyn Rule>>,
     pairs: ReflowParentheses,
+    pairs_enabled: bool,
 }
 
 impl ReflowSpanningParentheses {
@@ -111,6 +112,7 @@ impl ReflowSpanningParentheses {
                 seat: Seat::Second,
                 ..ReflowParentheses::from_config(config)
             },
+            pairs_enabled: rules.reflow_parentheses.enabled,
         }
     }
 
@@ -175,8 +177,10 @@ impl Rule for ReflowSpanningParentheses {
     }
 
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        self.pairs
-            .apply(source)
+        if !self.pairs_enabled {
+            return Vec::new();
+        }
+        prepared_groups(&self.pairs, source)
             .into_iter()
             .map(|group| self.printed(source, group))
             .collect()
@@ -242,7 +246,6 @@ impl ReflowParentheses {
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
             padding: &padding,
             reservations: &reservations,
-            seat: self.seat,
             simplified,
             source,
         })
@@ -345,7 +348,6 @@ struct Shedder<'a> {
     opened: Vec<Edit>,
     padding: &'a [Edit],
     reservations: &'a reserve::Columns,
-    seat: Seat,
     simplified: &'a [Vec<Edit>],
     source: &'a Source,
 }

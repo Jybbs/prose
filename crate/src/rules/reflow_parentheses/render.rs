@@ -6,13 +6,11 @@
 //! through the pairs this same pass sheds inside it, and joins its own
 //! rows where it fits one.
 
-use std::borrow::Cow;
-
 use ruff_diagnostics::Edit;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{
-    Seat, Shedder,
+    Shedder,
     chain::{Operand, operands},
     measure::fold_edits,
     plan::{Candidate, break_depths, breaks_held_inside, shedding_inside},
@@ -77,16 +75,7 @@ impl Shedder<'_> {
             return None;
         }
         let nested = nested_shed_edits(candidate, candidates);
-        // A block no hang follows opens from its one-row form in the
-        // second seat, which prints the opened rows again.
-        let block =
-            hanging_block_through(self.source, candidate.inner, &nested, indent).or_else(|| {
-                candidate
-                    .bare
-                    .as_deref()
-                    .filter(|_| self.seat == Seat::Second)
-                    .map(Cow::Borrowed)
-            })?;
+        let block = hanging_block_through(self.source, candidate.inner, &nested, indent)?;
         let text = candidate.flush.padded(&block).into_owned();
         splice_preserves_tree(self.source, candidate.pair, &text).then_some(text)
     }
