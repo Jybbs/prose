@@ -30,8 +30,9 @@ pub(super) fn hanging_travel(block: &str, frozen: &[bool], landing: Landing) -> 
     let rows: Vec<Line> = movable_rows(block, frozen).collect();
     let interior_closers = interior_closers(block);
     let opens_with_closer = |line: &Line| {
-        let lead = line.len() - line.trim_start().len();
-        line.trim_start().starts_with(CLOSERS)
+        let trimmed = line.trim_start();
+        let lead = line.len() - trimmed.len();
+        trimmed.starts_with(CLOSERS)
             && !interior_closers
                 .contains(&(line.start() + TextSize::try_from(lead).unwrap_or_default()))
     };

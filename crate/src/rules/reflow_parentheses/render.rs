@@ -81,9 +81,11 @@ impl Shedder<'_> {
         // second seat, which prints the opened rows again.
         let block =
             hanging_block_through(self.source, candidate.inner, &nested, indent).or_else(|| {
-                (self.seat == Seat::Second)
-                    .then(|| candidate.bare.as_deref().map(Cow::Borrowed))
-                    .flatten()
+                candidate
+                    .bare
+                    .as_deref()
+                    .filter(|_| self.seat == Seat::Second)
+                    .map(Cow::Borrowed)
             })?;
         let text = candidate.flush.padded(&block).into_owned();
         splice_preserves_tree(self.source, candidate.pair, &text).then_some(text)

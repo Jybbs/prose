@@ -52,10 +52,9 @@ mod render;
 
 use plan::{Candidate, candidates, outermost_calls};
 
-/// Which of the two seats a [`ReflowParentheses`] judges for: the
-/// first keeps every decision the source settles, and the second, behind
-/// the rules that print a pair's interior, opens a pair still standing
-/// across rows.
+/// The two seats a [`ReflowParentheses`] judges for. The first keeps
+/// every decision the source settles, and the second, behind the rules
+/// that print a pair's interior, opens a pair still standing across rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Seat {
     First,
