@@ -3,7 +3,7 @@ description : Install the `.mise/config.toml` tools, or the subset `tools` names
 
 inputs:
   shared-key:
-    description : The name this row's `mbx` cache entry saves under, while a row restores the newest entry under its own name, or under any name where its own has none, so rows building the same crates share one `objects` cache. An empty value skips the cache step and leaves the mise archive unwritten.
+    description : The name this row's `mbx` cache entry saves under. A row restores the newest entry under its own name on its own branch, then the newest under any name there, and then searches the default branch the same way, so rows building the same crates share one `objects` cache. An empty value skips the cache step and leaves the mise archive unwritten.
     required    : true
 
   save:
