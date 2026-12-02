@@ -6,11 +6,13 @@
 //! through the pairs this same pass sheds inside it, and joins its own
 //! rows where it fits one.
 
+use std::borrow::Cow;
+
 use ruff_diagnostics::Edit;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{
-    Shedder,
+    Seat, Shedder,
     chain::{Operand, operands},
     measure::fold_edits,
     plan::{Candidate, break_depths, breaks_held_inside, shedding_inside},
@@ -75,7 +77,14 @@ impl Shedder<'_> {
             return None;
         }
         let nested = nested_shed_edits(candidate, candidates);
-        let block = hanging_block_through(self.source, candidate.inner, &nested, indent)?;
+        // A block no hang follows opens from its one-row form in the
+        // second seat, which prints the opened rows again.
+        let block =
+            hanging_block_through(self.source, candidate.inner, &nested, indent).or_else(|| {
+                (self.seat == Seat::Second)
+                    .then(|| candidate.bare.as_deref().map(Cow::Borrowed))
+                    .flatten()
+            })?;
         let text = candidate.flush.padded(&block).into_owned();
         splice_preserves_tree(self.source, candidate.pair, &text).then_some(text)
     }
@@ -259,10 +268,9 @@ impl Shedder<'_> {
     /// `candidate`'s pair, where it writes one.
     pub(super) fn push_opened_edits(&mut self, candidate: &Candidate, candidates: &[Candidate]) {
         if let Some(text) = self.opened_form(candidate, candidates) {
-            insert_edit(
-                &mut self.edits,
-                Edit::range_replacement(text, candidate.pair),
-            );
+            let edit = Edit::range_replacement(text, candidate.pair);
+            insert_edit(&mut self.edits, edit.clone());
+            self.opened.push(edit);
         }
     }
 }
