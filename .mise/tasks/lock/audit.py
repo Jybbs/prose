@@ -6,7 +6,8 @@
 """
 Fails on an advisory against a tool `.mise/config.toml` pins, which `mise
 audit` looks up in OSV.dev, or against a package `site/bun.lock` resolves,
-which `bun audit` reads from the npm advisory database. A tool from a
+which `bun audit` reads from the npm advisory database, whose patched
+release `gh api` reads from the GitHub advisory record. A tool from a
 reader's global mise config stays out, since each pinned tool is named to
 `mise audit` as an argument. A tool `mise audit` lists as unchecked fails
 too, naming the tool and its version.
@@ -22,7 +23,6 @@ from collections.abc import Iterator
 from dataclasses     import dataclass
 from json            import loads
 from pathlib         import Path
-from re              import findall
 from subprocess      import run
 from tomllib         import loads as from_toml
 
@@ -87,14 +87,6 @@ def ignored() -> dict[str, str]:
     return entries
 
 
-def lifts(ranges: str) -> tuple[str, ...]:
-    """
-    Returns each release a vulnerable-version range names as its first fixed
-    one, which each `<release` bound gives and a `<=release` bound does not.
-    """
-    return tuple(findall(r"(?<![<>=])<\s*([\w.+-]+)", ranges))
-
-
 def main():
     """
     Audits the pinned tools and the site's packages and exits 1 with each
@@ -126,14 +118,27 @@ def package_findings() -> list[Finding]:
     """
     return [
         Finding(
-            ids     = (item["url"].rsplit("/", 1)[-1],),
-            patched = lifts(item["vulnerable_versions"]),
+            ids     = (advisory := item["url"].rsplit("/", 1)[-1],),
+            patched = patched(advisory, package),
             subject = package,
             title   = item["title"]
         )
         for package, items in output(["bun", "audit", "--json"], cwd="site").items()
         for item in items
     ]
+
+
+def patched(advisory: str, package: str) -> tuple[str, ...]:
+    """
+    Returns each release the GitHub advisory record names as the first
+    patched one for `package`, since a vulnerable-version range names none
+    where it ends on a `<=` bound.
+    """
+    return tuple(
+        entry["first_patched_version"]
+        for entry in output(["gh", "api", f"/advisories/{advisory}"])["vulnerabilities"]
+        if entry["package"]["name"] == package and entry["first_patched_version"]
+    )
 
 
 def pinned() -> list[str]:

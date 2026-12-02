@@ -8,16 +8,17 @@ tools the project config pins.
 from collections.abc import Callable
 from json            import dumps
 from pathlib         import Path
-from pytest          import MonkeyPatch, fixture, mark, raises
+from pytest          import MonkeyPatch, fixture, raises
 from subprocess      import CompletedProcess, run
 from types           import ModuleType
 
 ROOT = Path(__file__).resolve().parents[3]
 TASK = ROOT / ".mise/tasks/lock/audit.py"
 BUN  = "printf '%s' \"$PACKAGES\"; exit 1\n"
+GH   = "printf '%s' \"$ADVISORY\"\n"
 MISE = """
 case "$1" in
-  ls)    printf '%s' "$LISTED" ;;
+  ls)    [ "$*" = "ls --local --json" ] && printf '%s' "$LISTED" ;;
   audit) printf '%s\\n' "$*" > "$CALLS"; printf '%s' "$ADVISED"; exit 1 ;;
 esac
 """
@@ -44,6 +45,7 @@ def audited(
     """
     stand_in("mise", MISE)
     stand_in("bun", BUN)
+    stand_in("gh", GH)
 
     def run_audit(
         *,
@@ -68,6 +70,19 @@ def audited(
         )
         monkeypatch.setenv("CALLS", str(tmp_path / "calls"))
         monkeypatch.setenv("PACKAGES", dumps(packages or {}))
+        monkeypatch.setenv(
+            "ADVISORY",
+            dumps(
+                {
+                    "vulnerabilities": [
+                        {
+                            "package"               : {"name": "fflate"},
+                            "first_patched_version" : "0.7.5"
+                        }
+                    ]
+                }
+            )
+        )
         return run([TASK], capture_output=True, cwd=root.parent, text=True)
 
     return run_audit
@@ -102,15 +117,15 @@ def test_audit_fails_on_a_package_advisory_and_names_its_patched_release(
     audited: Callable[..., CompletedProcess]
 ):
     """
-    Pins that an advisory `bun audit` reports fails, naming the release its
-    `<` bound gives.
+    Pins that an advisory `bun audit` reports fails, naming the release the
+    GitHub advisory record gives, whatever bound its range ends on.
     """
     packages = {
         "fflate": [
             {
                 "url"                 : "https://github.com/advisories/GHSA-1",
                 "title"               : "Loops",
-                "vulnerable_versions" : ">=0.7.0 <0.7.5"
+                "vulnerable_versions" : ">=0.7.0 <=0.7.4"
             }
         ]
     }
@@ -208,24 +223,3 @@ def test_audit_reads_only_the_tools_the_project_config_lists(
     """
     audited()
     assert (tmp_path / "calls").read_text().strip() == "audit --json python@3.15.2"
-
-
-@mark.parametrize(
-    ("ranges", "expected"),
-    [
-        (">=0.7.0 <0.7.5", ("0.7.5",)),
-        (">=13.0.5 <=14.0.5", ()),
-        ("<1.2.0 || >=2.0.0 <2.0.3", ("1.2.0", "2.0.3"))
-    ],
-    ids = ["strict-bound", "inclusive-bound", "two-ranges"]
-)
-def test_lifts_reads_only_a_strict_upper_bound(
-    audit    : ModuleType,
-    expected : tuple[str, ...],
-    ranges   : str
-):
-    """
-    Pins that a `<release` bound names a patched release and a `<=release`
-    bound names none.
-    """
-    assert audit.lifts(ranges) == expected
