@@ -192,10 +192,11 @@ fn overlapping<'e>(sorted: impl IntoIterator<Item = &'e Edit>) -> bool {
 
 /// The source `entry`'s buffer parses to, the entry a rejected splice
 /// replays its members against one at a time and a fold reruns from.
-/// That buffer parsed when the run opened on it, so this parse holds.
+/// That buffer parsed when the batch or the fold opened on it, so this
+/// parse holds.
 pub(super) fn rebuilt((file, source_type): (SourceFile, PySourceType)) -> Source {
     Source::build_module(file.source_text().to_owned(), file.name(), source_type)
-        .expect("invariant: the buffer a run opened on parses")
+        .expect("invariant: the buffer a batch or a fold opened on parses")
 }
 
 /// Splices the sorted, non-overlapping `edits` into `source`, returning

@@ -62,6 +62,17 @@ fn rules_run_in_registration_order() {
 }
 
 #[test]
+fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    let (result, _, _) = pipeline
+        .run(parse(FUTURE_LEAD))
+        .expect("the text the last batch leaves compiles");
+
+    assert_eq!(result.text(), FUTURE_LEAD);
+}
+
+#[test]
 fn run_applies_a_reordering_rule_on_a_notebook() {
     // A sibling reorder runs cell-aware on a notebook, so its
     // rewrite lands inside the cell that holds the members.
@@ -201,6 +212,51 @@ fn run_flags_a_byte_identical_duplicate_edit() {
 }
 
 #[test]
+fn run_keeps_the_check_after_every_batch_in_a_notebook() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    assert_matches!(
+        pipeline.run(notebook(&[FUTURE_LEAD])),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        sentinel(
+            "appends-line",
+            vec![Edit::insertion(
+                "\nx = 1".to_owned(),
+                FUTURE_LEAD.trim_end().text_len(),
+            )],
+        ),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_names_the_compile_error_ahead_of_a_later_parse_failure() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        Box::new(GroupSentinelRule {
+            groups: vec![vec![replacement("def foo(", 0, 5)]],
+            id: RuleId::from("breaks-parse"),
+        }),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
 fn run_rejects_output_that_breaks_a_nested_scope() {
     let pipeline = Pipeline::from_rules(vec![sentinel(
         "breaks-a-loop",
@@ -317,60 +373,4 @@ fn repairs_compile() -> Box<dyn Rule> {
             TextRange::up_to(FUTURE_LEAD.trim_end().text_len()),
         )],
     )
-}
-
-#[test]
-fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
-    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
-
-    let (result, _, _) = pipeline
-        .run(parse(FUTURE_LEAD))
-        .expect("the text the last batch leaves compiles");
-
-    assert_eq!(result.text(), FUTURE_LEAD);
-}
-
-#[test]
-fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
-    let pipeline = Pipeline::from_rules(vec![
-        Box::new(breaks_compile()),
-        sentinel(
-            "appends-line",
-            vec![Edit::insertion(
-                "\nx = 1".to_owned(),
-                FUTURE_LEAD.trim_end().text_len(),
-            )],
-        ),
-    ]);
-
-    assert_matches!(
-        pipeline.run(parse(FUTURE_LEAD)),
-        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
-    );
-}
-
-#[test]
-fn run_names_the_parse_failure_ahead_of_a_later_compile_error() {
-    let pipeline = Pipeline::from_rules(vec![
-        Box::new(breaks_compile()),
-        Box::new(GroupSentinelRule {
-            groups: vec![vec![replacement("def foo(", 0, 5)]],
-            id: RuleId::from("breaks-parse"),
-        }),
-    ]);
-
-    assert_matches!(
-        pipeline.run(parse(FUTURE_LEAD)),
-        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
-    );
-}
-
-#[test]
-fn run_keeps_the_check_after_every_batch_in_a_notebook() {
-    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
-
-    assert_matches!(
-        pipeline.run(notebook(&[FUTURE_LEAD])),
-        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
-    );
 }

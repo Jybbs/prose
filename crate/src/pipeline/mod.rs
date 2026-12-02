@@ -3,9 +3,10 @@
 //! Each rule returns its fix groups as a `Vec<Vec<Edit>>` and its lint
 //! findings as a `Vec<Diagnostic>`. The pipeline splices the edits of a
 //! batch of consecutive rules into a fresh buffer in one pass, then
-//! reparses and confirms the result still compiles before handing the
-//! new `Source` to the next batch, carrying into it the tables every
-//! member declares its edits leave standing. Registration order follows
+//! reparses before handing the new `Source` to the next batch, carrying
+//! into it the tables every member declares its edits leave standing. A
+//! module's output is checked for a compile error once, after its last
+//! batch, and a notebook's after every batch. Registration order follows
 //! the data dependency, seating every rule that mutates a line's width,
 //! a group's member order, or a statement's position ahead of every
 //! rule that reads one, and a rule joins a batch only beside rules the
@@ -199,15 +200,11 @@ impl Pipeline {
             return self.fold_batches(source, diagnostics, seats, gate);
         };
         let entry = source.entry_buffer();
-        let held = diagnostics.as_deref().map_or(0, Vec::len);
         if let Ok(folded) =
             self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
             && folded.semantic_error(target).is_none()
         {
             return Ok(folded);
-        }
-        if let Some(collected) = diagnostics.as_deref_mut() {
-            collected.truncate(held);
         }
         self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target))
     }
