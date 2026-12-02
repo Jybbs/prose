@@ -129,13 +129,11 @@ jobs:
         uses : $/.github/actions/restore-wasm
 
       - name : Restore the wasm build cache
-        env  : { ACTIONS_CACHE_MODE: read }
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd
+        uses : Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          cache-key         : mbx-${{ runner.os }}-prose-wasm-${{ github.sha }}
-          github-cache-mode : objects
-          restore-keys      : mbx-${{ runner.os }}-prose-wasm-
+          save-if    : 'false'
+          shared-key : prose-wasm
 
       - name : Restore the OG card cache
         id   : og-cards
