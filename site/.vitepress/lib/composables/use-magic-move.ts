@@ -6,7 +6,7 @@ import { lineChurn, type MorphMeasure }          from '../markdown/magic-move-de
 import { magicMoveOptions, magicMoveWatchdogMs } from '../markdown/magic-move-options'
 import type { MagicMovePanel }                   from '../markdown/magic-move-options'
 import { ruleDrawMs }                            from '../../kit/drawing/paint'
-import { counted }                               from '../shared/page-work'
+import { tracked }                               from '../shared/page-work'
 
 export interface MorphPair extends MorphMeasure {
   steps : readonly KeyedTokensInfo[]
@@ -38,7 +38,7 @@ export function useMagicMove(stagger?: number) {
   // Resolves the renderer and the machine on first use, behind one promise so
   // concurrent callers share the fetch rather than racing two of them.
   function start(): Promise<MagicMoveMachine> {
-    starting ??= counted(async () => {
+    starting ??= tracked(async () => {
       const [{ magicMoveMachine }, { ShikiMagicMovePrecompiled }] = await Promise.all([
         import('../markdown/magic-move'),
         import('@shikijs/magic-move/vue')
@@ -58,7 +58,7 @@ export function useMagicMove(stagger?: number) {
   // rebases it first. The caller assigns `steps`, so a superseded run drops its
   // result rather than writing it.
   function precompile(from: string, to: string): Promise<MorphPair> {
-    return counted(async () => {
+    return tracked(async () => {
       const active = machine ?? await start()
       if (committed !== from) {
         active.reset()

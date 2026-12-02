@@ -5,7 +5,7 @@
 let count = 0
 const waiters: (() => void)[] = []
 
-export async function counted<T>(job: () => Promise<T>): Promise<T> {
+export async function tracked<T>(job: () => Promise<T>): Promise<T> {
   count++
   try {
     return await job()
@@ -15,7 +15,7 @@ export async function counted<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-// The hop rides a `MessageChannel`, which the recorder's paused page clock
+// The hop uses a `MessageChannel`, which the recorder's paused page clock
 // leaves running, so continuations queued behind the last job land first.
 export function settled(): Promise<void> {
   return new Promise(resolve => {

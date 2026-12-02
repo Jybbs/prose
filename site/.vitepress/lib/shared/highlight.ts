@@ -2,7 +2,7 @@ import type { DecorationItem } from '@shikijs/types'
 
 import { codeHighlighter } from '../markdown/highlighter.ts'
 import { SHIKI_COLOR_REPLACEMENTS, SHIKI_THEMES } from './constants.ts'
-import { counted }                                from './page-work.ts'
+import { tracked }                                from './page-work.ts'
 
 // Highlights a code string to dual-theme HTML through the shared client
 // highlighter, carrying optional shiki decorations so a runtime surface
@@ -12,7 +12,7 @@ export function highlight(
   lang         : 'python' | 'toml',
   decorations ?: readonly DecorationItem[]
 ): Promise<string> {
-  return counted(async () => {
+  return tracked(async () => {
     const highlighter = await codeHighlighter()
     return highlighter.codeToHtml(code, {
       colorReplacements : SHIKI_COLOR_REPLACEMENTS,

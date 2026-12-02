@@ -13,7 +13,7 @@ import { loadModule, type ProseWasm } from '../sandbox/load-module'
 import type { SandboxCase }           from '../sandbox/pool.data'
 import * as session                   from '../sandbox/session'
 import { errorMessage }               from '../shared/error-message'
-import { counted }                    from '../shared/page-work'
+import { tracked }                    from '../shared/page-work'
 import { useSandboxConfig }           from './use-sandbox-config'
 import { useSandboxProbe }            from './use-sandbox-probe'
 
@@ -145,7 +145,7 @@ export function useProseSandbox(options: ProseSandboxOptions): ProseSandbox {
     }
   }
 
-  const format = (): Promise<void> => counted(formatSource)
+  const format = (): Promise<void> => tracked(formatSource)
 
   function seedCase(): void {
     activeIndex  = pick(cases.length, activeIndex)
