@@ -34,7 +34,7 @@ mod held;
 #[cfg(feature = "native")]
 mod native;
 
-use batch::{Batch, Spliceable};
+use batch::{Batch, Spliceable, rebuilt};
 pub use error::PipelineError;
 pub(crate) use filter::prepared_groups;
 use filter::settled_lints;
@@ -198,7 +198,7 @@ impl Pipeline {
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
             return self.fold_batches(source, diagnostics, seats, gate);
         };
-        let (file, source_type) = source.entry_buffer();
+        let entry = source.entry_buffer();
         let held = diagnostics.as_deref().map_or(0, Vec::len);
         if let Ok(folded) =
             self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
@@ -209,9 +209,7 @@ impl Pipeline {
         if let Some(collected) = diagnostics.as_deref_mut() {
             collected.truncate(held);
         }
-        let entry = Source::build_module(file.source_text().to_owned(), file.name(), source_type)
-            .expect("invariant: the buffer a fold opened on parses");
-        self.fold_batches(entry, diagnostics, seats, Some(target))
+        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target))
     }
 
     /// Returns the target each rule's output is checked against, or

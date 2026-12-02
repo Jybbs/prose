@@ -312,10 +312,9 @@ fn run_skips_the_compile_gate_when_the_input_does_not_compile() {
 fn repairs_compile() -> Box<dyn Rule> {
     sentinel(
         "repairs-compile",
-        vec![replacement(
-            "from __future__ import annotations\nimport os",
-            0,
-            FUTURE_LEAD.trim_end().len() as u32,
+        vec![Edit::range_replacement(
+            "from __future__ import annotations\nimport os".to_owned(),
+            TextRange::up_to(FUTURE_LEAD.trim_end().text_len()),
         )],
     )
 }
@@ -335,7 +334,13 @@ fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
 fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(breaks_compile()),
-        sentinel("appends-line", vec![replacement("\nx = 1", 45, 45)]),
+        sentinel(
+            "appends-line",
+            vec![Edit::insertion(
+                "\nx = 1".to_owned(),
+                FUTURE_LEAD.trim_end().text_len(),
+            )],
+        ),
     ]);
 
     assert_matches!(
