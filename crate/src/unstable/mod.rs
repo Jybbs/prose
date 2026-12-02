@@ -64,7 +64,7 @@ impl UnstableRewrite {
         original: &str,
         formatted: &Source,
     ) -> Option<Self> {
-        let source = original.parse::<Source>().ok()?;
+        let source = reread(pipeline, formatted, original)?;
         let editing = pipeline.unsettled(&source);
         Self::from_editing(pipeline, config, formatted, &editing, || {
             editing_subset(&editing, &source, filtered(config))
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn detect_marked_reads_the_marked_bytes_under_the_files_own_path() {
-        const INIT: &str = "import os\n";
+        const INIT: &str = "import os\n\nx = 1\n";
         let pipeline = Pipeline::with_defaults(&Config::default());
         let formatted = Source::read(
             INIT.to_owned(),
