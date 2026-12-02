@@ -15,7 +15,7 @@ from types           import ModuleType
 ROOT = Path(__file__).resolve().parents[3]
 TASK = ROOT / ".mise/tasks/lock/audit.py"
 BUN  = "printf '%s' \"$PACKAGES\"; exit 1\n"
-GH   = "printf '%s' \"$ADVISORY\"\n"
+GH   = '[ "$*" = "api /advisories/GHSA-1" ] && printf \'%s\' "$ADVISORY"\n'
 MISE = """
 case "$1" in
   ls)    [ "$*" = "ls --local --json" ] && printf '%s' "$LISTED" ;;
@@ -39,8 +39,8 @@ def audited(
     tmp_path    : Path
 ) -> Callable[..., CompletedProcess]:
     """
-    Writes a stand-in `mise` and `bun` printing the reports the case sets
-    and a config carrying its `AUDIT_IGNORE`, then returns a function
+    Writes a stand-in `mise`, `bun`, and `gh` printing the reports the case
+    sets and a config carrying its `AUDIT_IGNORE`, then returns a function
     running `lock:audit` against them.
     """
     stand_in("mise", MISE)
@@ -49,6 +49,7 @@ def audited(
 
     def run_audit(
         *,
+        advisory  : str | None        = "0.7.5",
         found     : list[dict] | None = None,
         ignore    : str               = "",
         packages  : dict | None       = None,
@@ -77,7 +78,11 @@ def audited(
                     "vulnerabilities": [
                         {
                             "package"               : {"name": "fflate"},
-                            "first_patched_version" : "0.7.5"
+                            "first_patched_version" : advisory
+                        },
+                        {
+                            "package"               : {"name": "fflate-cli"},
+                            "first_patched_version" : "9.9.9"
                         }
                     ]
                 }
@@ -133,7 +138,7 @@ def test_audit_fails_on_a_package_advisory_and_names_its_patched_release(
 
     assert finished.returncode != 0
     assert "GHSA-1 against fflate" in finished.stderr
-    assert "patched in 0.7.5" in finished.stderr
+    assert "(patched in 0.7.5)" in finished.stderr
 
 
 def test_audit_fails_on_a_tool_that_prints_no_report(audit: ModuleType):
@@ -204,6 +209,27 @@ def test_audit_passes_an_ignored_advisory_naming_no_patched_release(
     report lists no fixed release.
     """
     assert audited(found=[RELEASE], ignore="BIT-python-2026-1 No fix\n").returncode == 0
+
+
+def test_audit_passes_an_ignored_package_advisory_naming_no_patched_release(
+    audited: Callable[..., CompletedProcess]
+):
+    """
+    Pins that an ignored `bun audit` advisory passes while its GitHub record
+    names no first patched release for the package.
+    """
+    packages = {
+        "fflate": [
+            {
+                "url"                 : "https://github.com/advisories/GHSA-1",
+                "title"               : "Loops",
+                "vulnerable_versions" : ">=0.7.0"
+            }
+        ]
+    }
+    finished = audited(advisory=None, ignore="GHSA-1 No fix\n", packages=packages)
+
+    assert finished.returncode == 0
 
 
 def test_audit_passes_with_no_advisory(audited: Callable[..., CompletedProcess]):
