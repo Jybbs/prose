@@ -25,6 +25,5 @@ export interface ProseWasm {
 // The glue loads once per page, since a trapped instance recovers in place
 // through `__wbg_reset_state`.
 export function loadModule(): Promise<ProseWasm> {
-  // oxlint-disable-next-line no-inline-comments -- @vite-ignore must sit inside import()
   return import(/* @vite-ignore */ MODULE_URL) as Promise<ProseWasm>
 }
