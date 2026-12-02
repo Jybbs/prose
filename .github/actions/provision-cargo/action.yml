@@ -8,7 +8,7 @@ inputs:
 
   save:
     default     : true
-    description : When `false` the caches restore but never save. `warm.yml` and `module.yml` leave it `true`, being the only callers that write these entries.
+    description : When `false` the caches restore but never save. `warm.yml` leaves it `true`, being the only caller that writes these entries.
 
   tools:
     default     : ''
