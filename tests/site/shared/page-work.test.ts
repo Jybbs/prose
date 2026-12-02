@@ -21,7 +21,7 @@ describe('tracked', () => {
     const done = settled().then(() => events.push('settled'))
     release()
     await first
-    for (let turn = 0; turn < 3; turn++) await new Promise(resolve => setTimeout(resolve, 0))
+    for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => { setTimeout(resolve, 0) })
     expect(events).toStrictEqual([])
     follow()
     await done
