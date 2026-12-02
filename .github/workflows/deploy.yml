@@ -128,13 +128,6 @@ jobs:
         id   : wasm-module
         uses : $/.github/actions/restore-wasm
 
-      - name : Restore the wasm build cache
-        if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          save-if    : 'false'
-          shared-key : prose-wasm
-
       - name : Restore the OG card cache
         id   : og-cards
         uses : &cache-restore actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
