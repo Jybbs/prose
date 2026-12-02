@@ -825,6 +825,8 @@ mod tests {
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()",
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument]",
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument].items()",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[lookup(key_argument, default_value)]",
+            "handlers[\n    key_argument\n]",
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3}.get(key_argument, default_value)",
             "{\"alpha_value_name_xxxxxxx\": 1, \"delta_value_name_xxxxxxxx\": 2,\n \"epsilon_value_name\": 3}",
             "transform_values({\"alpha\": 1, \"beta\": 22})",

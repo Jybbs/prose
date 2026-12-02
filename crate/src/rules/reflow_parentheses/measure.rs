@@ -193,9 +193,10 @@ impl Shedder<'_> {
     ///   `reflow-collections` is off or no rejoined form of it fits that
     ///   row, and one written on one row that rule expands
     /// - a call or subscript holding an argument list `reflow-calls` can
-    ///   explode, where that rule finds no one-row form fitting that row,
-    ///   and with that rule off, any call or subscript spanning rows or
-    ///   holding a literal `reflow-collections` expands on that row
+    ///   explode, where that rule finds no one-row form fitting that row
+    /// - any other call or subscript, and every one with `reflow-calls`
+    ///   off, spanning rows or holding a literal `reflow-collections`
+    ///   expands on that row
     pub(super) fn lands_across_rows(&self, expr: &Expr, indent: usize) -> bool {
         let column = item_indent(indent);
         let spans = self.source.contains_line_break(expr.range());
@@ -207,7 +208,7 @@ impl Shedder<'_> {
         .next()
         .is_some();
         match expr {
-            Expr::Call(call) if self.one_row.closes() && explodes_inside => self
+            Expr::Call(_) | Expr::Subscript(_) if self.one_row.closes() && explodes_inside => self
                 .one_row
                 .condensed(self.source, expr, expr.into())
                 .is_none_or(|form| {
@@ -217,7 +218,7 @@ impl Shedder<'_> {
                                 self.source,
                                 self.padding,
                                 &form,
-                                call.range(),
+                                expr.range(),
                             ),
                     )
                 }),
