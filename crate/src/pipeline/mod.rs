@@ -108,7 +108,9 @@ impl Pipeline {
             if !groups.is_empty() {
                 edits_at.get_or_insert(seat);
             }
-            diagnostics.extend(format_diagnostics(&**rule, groups));
+            if rule.reports_as_written() {
+                diagnostics.extend(format_diagnostics(&**rule, groups));
+            }
         }
         diagnostics.extend(settled_lints(&self.rules, source));
         (diagnostics, edits_at)
