@@ -35,7 +35,6 @@ describe('seedUrl', () => {
   })
 
   it('yields no link where the platform lacks the compression codec', async () => {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- `null` clears the typeof guard
     vi.stubGlobal('CompressionStream', undefined)
     await expect(seedUrl('', 'x = 1\n')).resolves.toBeNull()
   })

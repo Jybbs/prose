@@ -19,6 +19,7 @@
     "max-lines-per-function"                     : "off",
     "no-await-in-loop"                           : "off",
     "no-negated-condition"                       : "off",
+    "no-inline-comments"                         : ["error", { "ignorePattern": "@vite-ignore" }],
     "no-underscore-dangle"                       : ["error", { "allow": ["__raw", "__wbg_reset_state"] }],
     "oxc/no-map-spread"                          : "off",
     "require-unicode-regexp"                     : "off",
@@ -53,6 +54,22 @@
     {
       "files" : ["**/tests/**"],
       "rules" : { "no-throw-literal": "off" }
+    },
+    {
+      "files" : ["**/lib/fixtures/reload-plugin.ts", "**/tests/site/fixtures/reload-plugin.test.ts"],
+      "rules" : { "no-underscore-dangle": ["error", { "allow": ["__raw", "__wbg_reset_state", "__dirty"] }] }
+    },
+    {
+      "files" : ["**/tests/site/dom.ts", "**/tests/site/render/page.ts", "**/tests/site/support.ts"],
+      "rules" : { "no-empty-pattern": ["error", { "allowObjectPatternsAsParameters": true }] }
+    },
+    {
+      "files" : [
+        "**/tests/site/components/sandbox/sandbox-seed-button.test.ts",
+        "**/tests/site/sandbox/session.test.ts",
+        "**/tests/site/shared/paths.test.ts"
+      ],
+      "rules" : { "unicorn/no-useless-undefined": ["error", { "checkArguments": false }] }
     }
   ]
 }
