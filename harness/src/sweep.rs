@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process,
     sync::{
-        Mutex, MutexGuard, Once, PoisonError,
+        Condvar, Mutex, MutexGuard, Once, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -35,6 +35,10 @@ const CORPUS: &str = "PROSE_SETTLE_CORPUS";
 /// The probes reading right now, keyed by an opening order the watchdog
 /// reads back.
 static IN_FLIGHT: Mutex<BTreeMap<usize, (Instant, String)>> = Mutex::new(BTreeMap::new());
+
+/// The signal a probe opening its entry sends the watchdog, which sleeps
+/// on it while [`IN_FLIGHT`] is empty.
+static OPENED: Condvar = Condvar::new();
 
 /// The `target-version` settings a sweep covers absent [`TARGETS_VAR`],
 /// the shipped default of none beside the newest stable version the
@@ -111,6 +115,7 @@ pub fn open_slot(label: String) -> DropGuard<usize, impl FnOnce(usize)> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     registry().insert(id, (Instant::now(), label));
+    OPENED.notify_one();
     DropGuard::new(id, |id| {
         registry().remove(&id);
     })
@@ -217,19 +222,21 @@ pub fn verifying() -> bool {
 /// Ends the process once a probe outruns [`BUDGET`], naming what it was
 /// reading. A rule that fails to terminate cannot be unwound from the
 /// thread running it, and it grows until the machine reaches an
-/// out-of-memory kill, so a sweep stops itself first. The watch starts
-/// once however many times it is called.
+/// out-of-memory kill, so a sweep stops itself first. The watch sleeps
+/// until the earliest deadline a running probe holds, or until a probe
+/// opens its entry, and starts once however many times it is called.
 pub fn watch_for_a_runaway() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         thread::spawn(|| {
+            let mut held = registry();
             loop {
-                thread::sleep(Duration::from_secs(1));
-                let overrun = registry()
-                    .values()
-                    .find(|(since, _)| since.elapsed() > BUDGET)
-                    .map(|(_, label)| label.clone());
-                if let Some(label) = overrun {
+                let Some((since, label)) = held.values().min_by_key(|(since, _)| *since) else {
+                    held = OPENED.wait(held).unwrap_or_else(PoisonError::into_inner);
+                    continue;
+                };
+                let left = (*since + BUDGET).saturating_duration_since(Instant::now());
+                if left.is_zero() {
                     let mut stderr = io::stderr();
                     let _ = writeln!(
                         stderr,
@@ -240,6 +247,10 @@ pub fn watch_for_a_runaway() {
                     let _ = stderr.flush();
                     process::exit(101);
                 }
+                held = OPENED
+                    .wait_timeout(held, left)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
             }
         });
     });
