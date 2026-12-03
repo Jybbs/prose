@@ -550,6 +550,16 @@ mod tests {
         },
         "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n"
     )]
+    #[case::items_call_on_an_expanding_dict(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(40),
+        "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n"
+    )]
+    #[case::items_call_behind_a_subscript_on_an_expanding_dict(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key].items()\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(40),
+        "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key].items()\n"
+    )]
     #[case::one_row_call_on_a_dict_its_callee_carries_past_the_budget_with_reflow_calls_off(
         "value = (\n    transform_values({\"alpha\": 1, \"beta\": 22})\n)\n",
         |config: &mut Config| {
@@ -739,6 +749,17 @@ mod tests {
             config.rules.reflow_collections.enabled = false;
         }
     )]
+    #[case::items_call_on_a_dict_with_explode_off(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n)\n",
+        |config: &mut Config| {
+            config.code_line_length = NonZeroUsize::new(40);
+            config.rules.reflow_collections.explode = false;
+        }
+    )]
+    #[case::subscript_on_a_call_whose_one_row_form_fits_inside_the_pair(
+        "value = (\n    compute(alpha_argument, beta_argument, gamma_argument)[index_value]\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(71)
+    )]
     #[case::call_on_a_dict_comprehension_call_past_the_budget(
         "value = (\n    dict((key, val.attr) for key, val in some_items_name).get(argument_x, default_value)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(55)
@@ -805,6 +826,11 @@ mod tests {
             "[dict(alpha=1, beta=2), dict(gamma=3, delta=4)]",
             "{\"alpha\": dict(beta_value=1, gamma_value=2), \"delta\": 3}",
             "{\"alpha\": list(item for item in some_items_name), \"delta\": 3}",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument]",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument].items()",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[lookup(key_argument, default_value)]",
+            "handlers[\n    key_argument\n]",
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3}.get(key_argument, default_value)",
             "{\"alpha_value_name_xxxxxxx\": 1, \"delta_value_name_xxxxxxxx\": 2,\n \"epsilon_value_name\": 3}",
             "transform_values({\"alpha\": 1, \"beta\": 22})",
@@ -856,7 +882,6 @@ mod tests {
             "tuple([alpha_value, beta_value, gamma_value, delta_value, epsilon_value, zeta_value])",
             "compute(dict(alpha=1, beta=2)).result_value",
             "handlers[dict(alpha=1, beta=2)[\"alpha\"]]",
-            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()",
             "[compute(\n    a,\n    b,\n)]",
             "list(item for item in some_items_name)[index_value]",
             "dict(alpha_value=1, beta_value=2) | dict(gamma_value=3, delta_value=4)"
