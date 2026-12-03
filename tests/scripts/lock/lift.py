@@ -303,38 +303,53 @@ def test_attempt_runs_ci_in_a_clone_carrying_the_checkout(
     ]
 
 
-def test_a_prerelease_pin_takes_the_highest_version_its_registry_lists(
+def test_a_docs_site_override_pin_follows_the_bun_window(
     lift        : ModuleType,
-    monkeypatch : MonkeyPatch
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
 ):
     """
-    Pins that a docs-site pin on a prerelease moves to the highest PEP 440
-    version its registry lists past the `latest` dist-tag `bun outdated`
-    reports, leaving out a nightly no PEP 440 version covers, while a pin on
-    a stable release keeps what the report gives and a Cargo prerelease pin
-    reads no npm registry.
+    Pins that an `overrides` entry of the docs site's manifest,
+    which no report covers, lifts to the newest stable release the
+    `minimumReleaseAge` window has cleared and lists each younger release
+    in the held table, whereas an `npm` pin elsewhere takes the `latest`
+    dist-tag and holds nothing.
     """
-    versions = {
-        "1.6.4"          : {},
-        "2.0.0-alpha.20" : {},
-        "2.0.0-alpha.21" : {},
-        "3.0.0-dev.1.2"  : {}
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    now   = datetime.now(UTC)
+    times = {
+        "4.6.0" : (now - timedelta(days=30)).isoformat(),
+        "4.7.0" : (now - timedelta(hours=1)).isoformat()
     }
-    monkeypatch.setattr(lift, "packument", lambda name: {"versions": versions})
-    reports = lift.Reports(
-        {
-            ("bun", "vite", "8.3.0")               : "8.3.4",
-            ("bun", "vitepress", "2.0.0-alpha.20") : "1.6.4"
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {
+            "dist-tags" : {"latest": "4.7.0"},
+            "time"      : times,
+            "versions"  : dict.fromkeys(times, {})
         }
     )
 
-    assert reports.newest(
-        lift.Pin(None, "vitepress", "vitepress", "bun", "2.0.0-alpha.20")
-    ) == "2.0.0-alpha.21"
-    assert reports.newest(lift.Pin(None, "vite", "vite", "bun", "8.3.0")) == "8.3.4"
-    assert reports.newest(
-        lift.Pin(None, "smallvec", "smallvec", "cargo", "2.0.0-beta.4")
-    ) == "2.0.0-beta.4"
+    override = pin(
+        lift    = lift,
+        name    = "shiki",
+        path    = "site/package.json",
+        source  = "npm",
+        written = "4.5.0"
+    )
+    other = pin(
+        lift    = lift,
+        name    = "wrangler",
+        path    = ".github/workflows/ci.yml",
+        source  = "npm",
+        written = "4.5.0"
+    )
+
+    assert override.released().version == "4.6.0"
+    assert [each.version for each in override.held(lift.Reports({}))] == ["4.7.0"]
+    assert other.released().version == "4.7.0"
+    assert other.held(lift.Reports({})) == []
 
 
 @mark.parametrize(
@@ -370,6 +385,49 @@ def test_cleared_counts_a_cutoff_of_seconds_through_weeks_from_publication(
     assert lift.Release("1.99.1", published).cleared(age) == cleared
 
 
+def test_a_prerelease_pin_takes_the_highest_version_its_registry_lists(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a docs-site pin on a prerelease moves to the highest PEP 440
+    version its registry lists past the `latest` dist-tag `bun outdated`
+    reports, leaving out a nightly no PEP 440 version covers and a release
+    still younger than the `minimumReleaseAge` window, while a pin on a
+    stable release keeps what the report gives and a Cargo prerelease pin
+    reads no npm registry.
+    """
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    old   = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    times = {
+        "1.6.4"          : old,
+        "2.0.0-alpha.20" : old,
+        "2.0.0-alpha.21" : old,
+        "2.0.0-alpha.22" : (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+        "3.0.0-dev.1.2"  : old
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {"time": times, "versions": dict.fromkeys(times, {})}
+    )
+    reports = lift.Reports(
+        {
+            ("bun", "vite", "8.3.0")               : "8.3.4",
+            ("bun", "vitepress", "2.0.0-alpha.20") : "1.6.4"
+        }
+    )
+
+    assert reports.newest(
+        lift.Pin(None, "vitepress", "vitepress", "bun", "2.0.0-alpha.20")
+    ) == "2.0.0-alpha.21"
+    assert reports.newest(lift.Pin(None, "vite", "vite", "bun", "8.3.0")) == "8.3.4"
+    assert reports.newest(
+        lift.Pin(None, "smallvec", "smallvec", "cargo", "2.0.0-beta.4")
+    ) == "2.0.0-beta.4"
+
+
 def test_carry_copies_every_change_and_untracked_file(
     lift     : ModuleType,
     scratch  : Callable[[Path], Path],
@@ -396,32 +454,6 @@ def test_carry_copies_every_change_and_untracked_file(
     assert (clone / "fresh/new.txt").read_text() == "n\n"
     assert not (clone / "gone").exists()
     assert not (clone / "ignored").exists()
-
-
-def test_clearing_matches_a_python_package_across_its_spellings(lift: ModuleType):
-    """
-    Pins that a pip alert on `PyYAML` clears for a pin written `pyyaml`,
-    since PyPI reads both as one name.
-    """
-    alert = {
-        "number"                 : 3,
-        "dependency"             : {"package": {"ecosystem": "pip", "name": "PyYAML"}},
-        "security_vulnerability" : {"first_patched_version": {"identifier": "6.0.2"}}
-    }
-    lifted = row(
-        current = "6.0.1",
-        lift    = lift,
-        name    = "pyyaml",
-        newest  = "6.0.3",
-        pins    = (pin(
-            lift    = lift,
-            name    = "pyyaml",
-            source  = "uv",
-            written = "6.0.1"
-        ),)
-    )
-
-    assert lifted.clearing([alert]).alerts == (3,)
 
 
 @mark.parametrize(
@@ -499,6 +531,110 @@ def test_held_lists_each_stable_release_newer_than_the_report(
     assert fp.call_count(CUTOFF) == asked
 
 
+def test_clearing_matches_a_python_package_across_its_spellings(lift: ModuleType):
+    """
+    Pins that a pip alert on `PyYAML` clears for a pin written `pyyaml`,
+    since PyPI reads both as one name.
+    """
+    alert = {
+        "number"                 : 3,
+        "dependency"             : {"package": {"ecosystem": "pip", "name": "PyYAML"}},
+        "security_vulnerability" : {"first_patched_version": {"identifier": "6.0.2"}}
+    }
+    lifted = row(
+        current = "6.0.1",
+        lift    = lift,
+        name    = "pyyaml",
+        newest  = "6.0.3",
+        pins    = (pin(
+            lift    = lift,
+            name    = "pyyaml",
+            source  = "uv",
+            written = "6.0.1"
+        ),)
+    )
+
+    assert lifted.clearing([alert]).alerts == (3,)
+
+
+@mark.parametrize(
+    ("source", "files", "newest"),
+    [
+        param(
+            "bun",
+            {"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"},
+            "1.2.0",
+            id = "bun"
+        ),
+        param(
+            "uv",
+            {"crate/pyproject.toml": '[tool.uv]\nexclude-newer = "3 days"\n'},
+            "1.2.0",
+            id = "uv"
+        )
+    ]
+)
+def test_held_lists_each_release_younger_than_the_manager_window(
+    files       : dict[str, str],
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    newest      : str,
+    source      : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `bun` or `uv` pin holds back each stable release newer than
+    the one its report gives that is younger than the window its manager's
+    setting names, clearing at its publication plus that window, and that
+    a release the window has cleared, a prerelease, and an older release
+    stay out.
+    """
+    workdir(files)
+    now   = datetime.now(UTC)
+    when  = lambda days: (now - timedelta(days=days)).isoformat()
+    times = {
+        "1.1.0"      : when(30),
+        "1.2.0"      : when(10),
+        "1.3.0"      : when(1),
+        "1.4.0"      : when(5),
+        "2.0.0-rc.1" : when(1)
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {
+            "time"     : {"created": when(90), "modified": when(0), **times},
+            "versions" : dict.fromkeys(times, {})
+        }
+    )
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {
+            "releases": {
+                version: [{
+                    "upload_time_iso_8601": time
+                }] for version, time in times.items()
+            } | {"1.5.0": []}
+        }
+    )
+
+    held = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    ).held(
+        lift.Reports({(source, "toml", "1.1.0"): newest})
+    )
+
+    assert held == [lift.Held(
+        lift.stamp(times["1.3.0"]) + timedelta(days=3),
+        "toml",
+        "1.3.0"
+    )]
+
+
 def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
     """
     Pins that a row carries an open alert on one of its packages whose first
@@ -542,6 +678,48 @@ def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
     assert lifted.clearing(alerts).alerts == (1, 5)
 
 
+def test_held_lists_each_young_prerelease_newer_than_a_prerelease_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a docs-site pin standing on a prerelease holds back each newer
+    prerelease still younger than the `minimumReleaseAge` window, clearing
+    at its publication plus that window, and lists no release its registry
+    unpublished.
+    """
+    workdir({"site/bunfig.toml": "[install]\nminimumReleaseAge = 259200\n"})
+    now   = datetime.now(UTC)
+    times = {
+        "2.0.0-alpha.21" : (now - timedelta(days=30)).isoformat(),
+        "2.0.0-alpha.22" : (now - timedelta(hours=2)).isoformat()
+    }
+    monkeypatch.setattr(
+        lift,
+        "packument",
+        lambda name: {
+            "time"     : times | {"2.0.0-alpha.23": now.isoformat()},
+            "versions" : dict.fromkeys(times, {})
+        }
+    )
+
+    held = pin(
+        lift    = lift,
+        name    = "vitepress",
+        source  = "bun",
+        written = "2.0.0-alpha.21"
+    ).held(
+        lift.Reports({})
+    )
+
+    assert held == [lift.Held(
+        lift.stamp(times["2.0.0-alpha.22"]) + timedelta(days=3),
+        "vitepress",
+        "2.0.0-alpha.22"
+    )]
+
+
 def test_held_lists_nothing_at_the_newest_stable_release(
     fp   : FakeProcess,
     lift : ModuleType
@@ -567,6 +745,88 @@ def test_held_lists_nothing_at_the_newest_stable_release(
     assert tool.held(lift.Reports({})) == []
 
 
+@mark.parametrize("source", ["bun", "uv"])
+def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    source      : str
+):
+    """
+    Pins that the held table reads the window of a `bun` or `uv` pin beside
+    those of mise and Cargo.
+    """
+    trailing = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    )
+    waiting = [lift.Held(None, "toml", "1.2.0")]
+    monkeypatch.setattr(lift, "pins", lambda: [trailing])
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
+    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
+
+    assert lift.table() == ([], waiting)
+
+
+def test_held_lists_nothing_for_a_task_script_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `uv` pin written in a task script holds nothing back, since
+    the script's block carries no window, though the registry lists a newer
+    release published a day ago.
+    """
+    workdir({"crate/pyproject.toml": '[tool.uv]\nexclude-newer = "3 days"\n'})
+    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
+    )
+    script = pin(
+        lift    = lift,
+        name    = "toml",
+        path    = ".mise/tasks/lock/lift.py",
+        source  = "uv",
+        written = "1.1.0"
+    )
+
+    assert script.held(lift.Reports({})) == []
+
+
+def test_held_lists_nothing_where_the_manager_sets_no_window(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `uv` pin holds nothing back where `crate/pyproject.toml`
+    sets no `exclude-newer`, though the registry lists a newer release
+    published a day ago.
+    """
+    workdir({"crate/pyproject.toml": '[project]\nname = "crate"\n'})
+    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
+    )
+
+    held = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = "uv",
+        written = "1.1.0"
+    ).held(
+        lift.Reports({})
+    )
+
+    assert held == []
+
+
 @mark.parametrize(
     ("source", "config", "withheld", "held"),
     [
@@ -585,7 +845,7 @@ def test_held_lists_nothing_at_the_newest_stable_release(
             id = "unset"
         ),
         param("cargo", "", {}, [], id = "clear"),
-        param("bun", "", {("cargo", "clap", "4.6.7"): "4.6.8"}, [], id = "other source")
+        param("npm", "", {("cargo", "clap", "4.6.7"): "4.6.8"}, [], id = "other source")
     ]
 )
 def test_held_lists_the_crate_release_cargo_holds_back(
@@ -1477,6 +1737,7 @@ def test_reports_read_the_newest_release_each_manager_prints(
             "|---------------------------------------|\n"
             "| Package    | Current | Update | Latest |\n"
             "| vite (dev) | 8.3.0   | 8.3.0  | 8.3.4  |\n"
+            "| knip (dev) | 6.45.1  | 6.45.1 | 6.48.0 * |\n"
         )
     )
     fp.register(
@@ -1510,6 +1771,7 @@ def test_reports_read_the_newest_release_each_manager_prints(
         ("cargo", "log", "0.4.3")      : "0.4.5"
     }
     assert reports.releases == {
+        ("bun", "knip", "6.45.1")             : "6.48.0",
         ("bun", "vite", "8.3.0")              : "8.3.4",
         ("cargo", "clap", "4.6.7")            : "5.0.0",
         ("cargo", "insta", "1.48.0")          : "1.49.0",
@@ -1664,6 +1926,7 @@ def test_table_groups_the_pins_and_reads_alerts_only_for_a_lift(
         )
     ]
     monkeypatch.setattr(lift, "pins", lambda: found)
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: [])
     monkeypatch.setattr(
         lift.Reports,
         "read",
@@ -1720,7 +1983,7 @@ def test_table_holds_back_each_tool_past_the_newest_its_report_gives(
         pin(
             lift    = lift,
             name    = "vite",
-            source  = "bun",
+            source  = "npm",
             written = "8.3.0"
         )
     ]
@@ -1916,10 +2179,10 @@ def test_tried_stops_where_the_failure_remains_with_every_major_lift_held_back(
     assert [log.stem for log in logs] == attempts
 
 
-def test_waiting_lists_each_held_release_under_both_cooldowns(lift: ModuleType):
+def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):
     """
-    Pins the sentence naming both cooldowns above the held table, and each
-    row beside the time its release clears, empty where no time is known.
+    Pins the sentence naming each window above the held table, and each row
+    beside the time its release clears, empty where no time is known.
     """
     held = [
         lift.Held(WHEN + timedelta(hours=24), "rust", "1.99.1"),
@@ -1927,7 +2190,8 @@ def test_waiting_lists_each_held_release_under_both_cooldowns(lift: ModuleType):
     ]
 
     assert lift.waiting(held).splitlines() == [
-        "mise's `minimum_release_age` and Cargo's `global-min-publish-age` hold "
+        "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
+        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
         "these releases back from every write until each clears:",
         "",
         "| **Pin**  | **Release** | **Clears**           |",

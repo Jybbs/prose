@@ -27,7 +27,6 @@ export function fixtureReloadPlugin(fixturesRoot: string): Plugin {
         // Setting `__dirty` rebuilds the stamp that VitePress mixes into its
         // markdown cache key, so the hook runs again for a source whose text is
         // unchanged.
-        // oxlint-disable-next-line no-underscore-dangle -- VitePress names this field
         if (site) site.__dirty = true
         const { hot, moduleGraph } = server.environments.client
         for (const node of moduleGraph.idToModuleMap.values()) {

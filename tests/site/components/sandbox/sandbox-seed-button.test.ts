@@ -31,7 +31,6 @@ describe('SandboxSeedButton', () => {
   })
 
   it('renders nothing where the platform lacks the compression codec', async () => {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- `null` clears the typeof guard
     vi.stubGlobal('CompressionStream', undefined)
     const wrapper = mount(SandboxSeedButton, { props })
     await flushPromises()
