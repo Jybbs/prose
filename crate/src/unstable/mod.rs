@@ -280,49 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn narrowed_probes_the_rewrite_under_the_files_own_path() {
-        let held = RuleId::from("held");
-        let plain = RuleId::from("plain");
-        let build = |rules: &[RuleId]| {
-            Pipeline::from_rules(
-                rules
-                    .iter()
-                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
-                        if rule == held {
-                            Box::new(HoldsBack {
-                                holds_back: |source| {
-                                    source.source_file().name().ends_with("__init__.py")
-                                },
-                                id: rule,
-                            })
-                        } else {
-                            Box::new(never_settles(rule.as_str()))
-                        }
-                    })
-                    .collect(),
-            )
-        };
-        let formatted = Source::read(
-            SOURCE.to_owned(),
-            "pkg/__init__.py",
-            PySourceType::Python,
-            crate::source::Target::Unset,
-        )
-        .expect("parses");
-
-        assert_eq!(
-            narrowed(
-                &build(&[held, plain]),
-                build,
-                &formatted,
-                SOURCE,
-                &[held, plain]
-            ),
-            Some(vec![plain]),
-        );
-    }
-
-    #[test]
     fn detect_narrowed_leaves_a_rule_silent_on_the_first_pass_to_the_full_walk() {
         let pipeline = Pipeline::from_rules(vec![
             Box::new(prefix_rule("edits-q", "q", "qq")),
@@ -566,6 +523,57 @@ mod tests {
         assert_eq!(
             UnstableRewrite::sample("align-equals").invocation(None),
             "prose format --select align-equals -",
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::an_init_path("pkg/__init__.py", PySourceType::Python, |source: &Source| {
+        source.source_file().name().ends_with("__init__.py")
+    })]
+    #[case::a_stub("pkg/mod.pyi", PySourceType::Stub, |source: &Source| {
+        source.entry_buffer().1.is_stub()
+    })]
+    fn narrowed_probes_the_rewrite_under_the_files_own_path_and_type(
+        #[case] name: &str,
+        #[case] source_type: PySourceType,
+        #[case] holds_back: fn(&Source) -> bool,
+    ) {
+        let held = RuleId::from("held");
+        let plain = RuleId::from("plain");
+        let build = |rules: &[RuleId]| {
+            Pipeline::from_rules(
+                rules
+                    .iter()
+                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
+                        if rule == held {
+                            Box::new(HoldsBack {
+                                holds_back,
+                                id: rule,
+                            })
+                        } else {
+                            Box::new(never_settles(rule.as_str()))
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let formatted = Source::read(
+            SOURCE.to_owned(),
+            name,
+            source_type,
+            crate::source::Target::Unset,
+        )
+        .expect("parses");
+
+        assert_eq!(
+            narrowed(
+                &build(&[held, plain]),
+                build,
+                &formatted,
+                SOURCE,
+                &[held, plain]
+            ),
+            Some(vec![plain]),
         );
     }
 }
