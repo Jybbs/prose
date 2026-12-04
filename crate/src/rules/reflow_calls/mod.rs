@@ -262,6 +262,7 @@ impl<'a> Reshaper<'a> {
             tail,
             targets: self.targets,
         };
+        eprintln!("DBG reshaped rows={rows} landing=({},{}) block={block:?}", landing.column, landing.indent);
         exploder.visit_expr(expr);
         if exploder.edits.is_empty() {
             return None;

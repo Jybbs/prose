@@ -255,6 +255,7 @@ impl<'a> Exploder<'a> {
             out.push_str(tail);
             return;
         };
+        eprintln!("DBG render_value rows={} ls={} indent={} head={head:?} tail={tail:?}", travel.rows, self.line_shift, slot.indent);
         let shift = self.line_shift + travel.rows;
         // The value opens on the argument's own row while the head holds
         // no break, and on a row the move carries otherwise.
@@ -362,6 +363,7 @@ impl<'a> Exploder<'a> {
             return is_fractured(self.source, arguments.range()).then_some(form);
         }
         let indent = self.indent_for(arguments.start());
+        eprintln!("DBG explode_args indent={indent} ls={} self.indent={:?} col={column}", self.line_shift, self.indent);
         match keyword_args(self.source, call, resolve_call_params(call, self.targets)) {
             Some(keywords) if !keywords.has_posonly_prefix => {
                 Some(self.explode_keywords(&keywords, call, indent))
