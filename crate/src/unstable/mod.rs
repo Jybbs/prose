@@ -20,7 +20,7 @@ mod form;
 mod narrow;
 
 pub(crate) use form::report_url;
-use narrow::{editing_subset, reproducing_subset};
+use narrow::{Reading, editing_subset, reproducing_subset};
 
 /// One file's rewrite that a second pass would change.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -196,9 +196,14 @@ fn narrowed(
     original: &str,
     editing: &[RuleId],
 ) -> Option<Vec<RuleId>> {
+    let (file, source_type) = formatted.entry_buffer();
     reproducing_subset(
         &candidates(pipeline, formatted, original, editing),
-        original,
+        Reading {
+            name: file.name(),
+            source_type,
+            text: original,
+        },
         filtered(config),
     )
 }
