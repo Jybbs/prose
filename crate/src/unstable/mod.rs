@@ -50,7 +50,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled(formatted);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, formatted, original, &editing)
+            narrowed(pipeline, filtered(config), formatted, original, &editing)
         })
     }
 
@@ -86,7 +86,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled_among(formatted, fired);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, formatted, original, &editing)
+            narrowed(pipeline, filtered(config), formatted, original, &editing)
         })
     }
 
@@ -191,7 +191,7 @@ fn filtered(config: &Config) -> impl Fn(&[RuleId]) -> Pipeline + '_ {
 /// where neither a rule alone nor a rule pair does.
 fn narrowed(
     pipeline: &Pipeline,
-    config: &Config,
+    build: impl Fn(&[RuleId]) -> Pipeline,
     formatted: &Source,
     original: &str,
     editing: &[RuleId],
@@ -204,7 +204,7 @@ fn narrowed(
             source_type,
             text: original,
         },
-        filtered(config),
+        build,
     )
 }
 
@@ -256,7 +256,7 @@ mod tests {
     use super::*;
     use crate::{
         diagnostics::fired_rules,
-        testing::{breaks_parse, never_settles, notebook, parse, prefix_rule},
+        testing::{HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule},
     };
 
     /// What `widening()` writes over `SOURCE`, standing in for the
@@ -277,6 +277,49 @@ mod tests {
 
     fn widening() -> Pipeline {
         Pipeline::from_rules(vec![Box::new(never_settles("widener"))])
+    }
+
+    #[test]
+    fn narrowed_probes_the_rewrite_under_the_files_own_path() {
+        let held = RuleId::from("held");
+        let plain = RuleId::from("plain");
+        let build = |rules: &[RuleId]| {
+            Pipeline::from_rules(
+                rules
+                    .iter()
+                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
+                        if rule == held {
+                            Box::new(HoldsBack {
+                                holds_back: |source| {
+                                    source.source_file().name().ends_with("__init__.py")
+                                },
+                                id: rule,
+                            })
+                        } else {
+                            Box::new(never_settles(rule.as_str()))
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let formatted = Source::read(
+            SOURCE.to_owned(),
+            "pkg/__init__.py",
+            PySourceType::Python,
+            crate::source::Target::Unset,
+        )
+        .expect("parses");
+
+        assert_eq!(
+            narrowed(
+                &build(&[held, plain]),
+                build,
+                &formatted,
+                SOURCE,
+                &[held, plain]
+            ),
+            Some(vec![plain]),
+        );
     }
 
     #[test]

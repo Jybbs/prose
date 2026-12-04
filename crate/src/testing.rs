@@ -108,6 +108,36 @@ impl Rule for GuardedRule {
     }
 }
 
+/// A rule that never settles except where `holds_back` reads the
+/// source it is given as one to leave alone.
+#[derive(Debug)]
+pub(crate) struct HoldsBack {
+    pub(crate) holds_back: fn(&Source) -> bool,
+    pub(crate) id: RuleId,
+}
+
+impl Rule for HoldsBack {
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        if (self.holds_back)(source) {
+            Vec::new()
+        } else {
+            vec![vec![replacement("yy", 0, 1)]]
+        }
+    }
+
+    fn id(&self) -> RuleId {
+        self.id
+    }
+
+    fn message(&self) -> &'static str {
+        "holding test rule"
+    }
+
+    fn preserves_bindings(&self) -> bool {
+        false
+    }
+}
+
 /// Builds an alignment `Member` whose pre-operator whitespace is `gap`,
 /// carrying no operator width and no post-operator gap, its baseline
 /// read off the ASCII columns between `line_start` and the gap. Layer

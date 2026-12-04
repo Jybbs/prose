@@ -104,45 +104,13 @@ fn smallest_subset(
 
 #[cfg(test)]
 mod tests {
-    use ruff_diagnostics::Edit;
-
     use super::*;
     use crate::{
         rules::Rule,
-        testing::{GroupSentinelRule, breaks_parse, never_settles, parse, replacement},
+        testing::{GroupSentinelRule, HoldsBack, breaks_parse, never_settles, parse},
     };
 
     const SOURCE: &str = "x = 1\n";
-
-    /// A rule that never settles except where `holds_back` reads the
-    /// source it is given as one to leave alone.
-    #[derive(Debug)]
-    struct HoldsBack {
-        holds_back: fn(&Source) -> bool,
-        id: RuleId,
-    }
-
-    impl Rule for HoldsBack {
-        fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-            if (self.holds_back)(source) {
-                Vec::new()
-            } else {
-                vec![vec![replacement("yy", 0, 1)]]
-            }
-        }
-
-        fn id(&self) -> RuleId {
-            self.id
-        }
-
-        fn message(&self) -> &'static str {
-            "holding test rule"
-        }
-
-        fn preserves_bindings(&self) -> bool {
-            false
-        }
-    }
 
     /// The subset `reproducing_subset` finds over `SOURCE` read as
     /// `reading`, where `held` holds back on what `holds_back` names and
