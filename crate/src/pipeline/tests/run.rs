@@ -228,11 +228,12 @@ fn run_keeps_one_diagnostic_where_the_per_batch_rerun_replaces_the_first_fold() 
     let pipeline = Pipeline::from_rules(vec![Box::new(BreaksOnce(AtomicBool::new(false)))]);
     let source = parse(FUTURE_LEAD);
 
-    let (result, diagnostics, _) = pipeline
-        .run(source)
-        .expect("the rerun's edit compiles");
+    let (result, diagnostics, _) = pipeline.run(source).expect("the rerun's edit compiles");
 
-    assert_eq!(result.text(), "from __future__ import annotations\nimport sys\n");
+    assert_eq!(
+        result.text(),
+        "from __future__ import annotations\nimport sys\n"
+    );
     assert_eq!(diagnostics.len(), 1);
 }
 
