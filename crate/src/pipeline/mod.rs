@@ -200,11 +200,15 @@ impl Pipeline {
             return self.fold_batches(source, diagnostics, seats, gate);
         };
         let entry = source.entry_buffer();
+        let kept = diagnostics.as_deref().map_or(0, Vec::len);
         if let Ok(folded) =
             self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
             && folded.semantic_error(target).is_none()
         {
             return Ok(folded);
+        }
+        if let Some(collected) = diagnostics.as_deref_mut() {
+            collected.truncate(kept);
         }
         self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target))
     }

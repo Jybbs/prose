@@ -1,5 +1,7 @@
 //! Run-surface tests over the fold, its reparse, and its compile gate.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 #[test]
@@ -222,6 +224,19 @@ fn run_keeps_the_check_after_every_batch_in_a_notebook() {
 }
 
 #[test]
+fn run_keeps_one_diagnostic_where_the_per_batch_rerun_replaces_the_first_fold() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(BreaksOnce(AtomicBool::new(false)))]);
+    let source = parse(FUTURE_LEAD);
+
+    let (result, diagnostics, _) = pipeline
+        .run(source)
+        .expect("the rerun's edit compiles");
+
+    assert_eq!(result.text(), "from __future__ import annotations\nimport sys\n");
+    assert_eq!(diagnostics.len(), 1);
+}
+
+#[test]
 fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(breaks_compile()),
@@ -373,4 +388,33 @@ fn repairs_compile() -> Box<dyn Rule> {
             TextRange::up_to(FUTURE_LEAD.trim_end().text_len()),
         )],
     )
+}
+
+/// A rule whose first fold breaks the compile and whose rerun emits an
+/// edit that compiles.
+#[derive(Debug)]
+struct BreaksOnce(AtomicBool);
+
+impl Rule for BreaksOnce {
+    fn apply(&self, _source: &Source) -> Vec<Vec<Edit>> {
+        let range = TextRange::up_to(FUTURE_LEAD.trim_end().text_len());
+        let text = if self.0.swap(true, Ordering::SeqCst) {
+            "from __future__ import annotations\nimport sys"
+        } else {
+            "import os\nfrom __future__ import annotations"
+        };
+        vec![vec![Edit::range_replacement(text.to_owned(), range)]]
+    }
+
+    fn id(&self) -> RuleId {
+        RuleId::from("breaks-once")
+    }
+
+    fn message(&self) -> &'static str {
+        "breaks-once test rule"
+    }
+
+    fn preserves_bindings(&self) -> bool {
+        false
+    }
 }
