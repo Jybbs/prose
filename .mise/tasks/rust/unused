@@ -1,10 +1,10 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "unused"
-#MISE description = "Detect unused or misplaced dependencies, and dependencies whose features differ by package selection"
+#MISE description = "Detect unused or misplaced dependencies, empty or unlinked source files, and dependencies whose features differ by package selection"
 
 features() {
   cargo tree --edges all,features --locked --prefix none "$@" \
-    | awk '/ feature "/ { print $1, $3 }' \
+    | awk '$2 == "feature" { print $1, $3; next } { print $1 }' \
     | sort -u
 }
 
