@@ -53,7 +53,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled(formatted);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, original, &editing)
+            narrowed(pipeline, config, formatted, original, &editing)
         })
     }
 
@@ -67,7 +67,7 @@ impl UnstableRewrite {
         original: &str,
         formatted: &Source,
     ) -> Option<Self> {
-        let source = original.parse::<Source>().ok()?;
+        let source = reread(pipeline, formatted, original)?;
         let editing = pipeline.unsettled(&source);
         Self::from_editing(pipeline, config, formatted, &editing, || {
             editing_subset(&editing, &source, filtered(config))
@@ -89,7 +89,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled_among(formatted, trips);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, original, &editing)
+            narrowed(pipeline, config, formatted, original, &editing)
         })
     }
 
@@ -169,9 +169,13 @@ pub(crate) fn headline(subject: &str) -> String {
 /// The rules editing `original` together with the `editing` rules still
 /// editing the output, the `editing` rules leading. Each block keeps
 /// registration order.
-fn candidates(pipeline: &Pipeline, original: &str, editing: &[RuleId]) -> Vec<RuleId> {
-    let touched = original
-        .parse::<Source>()
+fn candidates(
+    pipeline: &Pipeline,
+    formatted: &Source,
+    original: &str,
+    editing: &[RuleId],
+) -> Vec<RuleId> {
+    let touched = reread(pipeline, formatted, original)
         .map(|source| pipeline.unsettled(&source))
         .unwrap_or_default();
     pipeline
@@ -191,14 +195,29 @@ fn filtered(config: &Config) -> impl Fn(&[RuleId]) -> Pipeline + '_ {
 fn narrowed(
     pipeline: &Pipeline,
     config: &Config,
+    formatted: &Source,
     original: &str,
     editing: &[RuleId],
 ) -> Option<Vec<RuleId>> {
     reproducing_subset(
-        &candidates(pipeline, original, editing),
+        &candidates(pipeline, formatted, original, editing),
         original,
         filtered(config),
     )
+}
+
+/// `original` read the way the run read the file `formatted` came from,
+/// under its path, source type, and the pipeline's target, so a rule
+/// holding back on the file's name holds back here too.
+fn reread(pipeline: &Pipeline, formatted: &Source, original: &str) -> Option<Source> {
+    let (file, source_type) = formatted.entry_buffer();
+    Source::read(
+        original.to_owned(),
+        file.name(),
+        source_type,
+        pipeline.target(),
+    )
+    .ok()
 }
 
 /// What a further trip turns `formatted` into, its own text where the
@@ -229,6 +248,8 @@ fn subset(
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
+
+    use ruff_python_ast::PySourceType;
 
     use super::*;
     use crate::testing::{breaks_parse, never_settles, notebook, parse, prefix_rule};
@@ -293,7 +314,7 @@ mod tests {
         let editing = pipeline.unsettled(&formatted);
 
         assert_eq!(
-            candidates(&pipeline, SOURCE, &editing),
+            candidates(&pipeline, &formatted, SOURCE, &editing),
             vec![
                 RuleId::from("widens-downstream"),
                 RuleId::from("settles-once"),
@@ -385,6 +406,25 @@ mod tests {
                 &formatted
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn detect_marked_reads_the_marked_bytes_under_the_files_own_path() {
+        const INIT: &str = "import os\n\nx = 1\n";
+        let pipeline = Pipeline::with_defaults(&Config::default());
+        let formatted = Source::read(
+            INIT.to_owned(),
+            "pkg/__init__.py",
+            PySourceType::Python,
+            pipeline.target(),
+        )
+        .expect("parses");
+
+        assert!(
+            UnstableRewrite::detect_marked(&pipeline, &Config::default(), INIT, &formatted)
+                .is_none(),
+            "a package `__init__` keeps its unreferenced import, so the marked bytes settle",
         );
     }
 
