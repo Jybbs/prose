@@ -251,6 +251,7 @@ fn subset(
 mod tests {
     use std::num::NonZeroUsize;
 
+    use rstest::rstest;
     use ruff_python_ast::PySourceType;
 
     use super::*;
@@ -526,7 +527,36 @@ mod tests {
         );
     }
 
-    #[rstest::rstest]
+    #[test]
+    fn narrowed_probes_the_files_text_rather_than_the_output() {
+        let pipeline = downstream();
+        let (formatted, _, _) = pipeline.run(parse(SOURCE)).expect("runs");
+        let editing = pipeline.unsettled(&formatted);
+        let build = |rules: &[RuleId]| {
+            Pipeline::from_rules(
+                rules
+                    .iter()
+                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
+                        Box::new(match rule.as_str() {
+                            "settles-once" => prefix_rule("settles-once", "x", "q"),
+                            _ => prefix_rule("widens-downstream", "q", "qq"),
+                        })
+                    })
+                    .collect(),
+            )
+        };
+
+        assert_eq!(
+            narrowed(&pipeline, build, &formatted, SOURCE, &editing),
+            Some(vec![
+                RuleId::from("widens-downstream"),
+                RuleId::from("settles-once"),
+            ]),
+            "`widens-downstream` alone leaves `SOURCE` untouched, so only the pair reproduces",
+        );
+    }
+
+    #[rstest]
     #[case::an_init_path("pkg/__init__.py", PySourceType::Python, |source: &Source| {
         source.source_file().name().ends_with("__init__.py")
     })]
