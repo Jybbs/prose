@@ -104,7 +104,8 @@ from yaml            import AnchorToken, BaseLoader, load_all, scan
 
 CACHE_GUARD       = r"\$\{\{ github\.event_name != 'pull_request'(?: && [^|]+)? \}\}"
 CACHING: set[str] = {
-    "Swatinem/rust-cache", "actions/cache", "actions/cache/restore", "jdx/mise-action"
+    "actions/cache", "actions/cache/restore",
+    "jdx/mise-action", "jdx/mr-boxington-action"
 }
 DRAFT_GUARD = r"\$\{\{ (?:[^|]+ && )?!github\.event\.pull_request\.draft \}\}"
 ESCAPES: dict[int, str] = str.maketrans({"%": "%25", "\n": "%0A", "\r": "%0D"})
@@ -1123,15 +1124,6 @@ def parity_pairs() -> list[tuple[str, str | list[str], str | list[str]]]:
             "wasm:pack sources ↔ restore-wasm hashFiles paths",
             task_paths("wasm:pack", "sources"),
             sorted(hashed_paths("restore-wasm"))
-        ),
-        (
-            "provision-cargo hashFiles paths ↔ .github/workflows/warm.yml path filter",
-            sorted(hashed_paths("provision-cargo")),
-            sorted(
-                path
-                for path in workflow_paths("push", "warm")
-                if path.startswith((".mise/lib/", ".mise/tasks/"))
-            )
         ),
         (
             "PROOF_TARGETS ↔ the rust:proof binaries the workflows name",

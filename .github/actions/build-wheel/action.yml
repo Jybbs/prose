@@ -1,5 +1,5 @@
 name        : Build wheel
-description : Provision a Rust-only Cargo environment, run `maturin-action`, and upload the resulting artifact. Callers check out the repo first, and rewrite the README before shipping one.
+description : Provision a Rust-only Cargo environment with no `mbx` cache restored, run `maturin-action`, and upload the resulting artifact. Callers check out the repo first, and rewrite the README before shipping one.
 
 inputs:
   command:
@@ -16,19 +16,11 @@ inputs:
 
   name:
     default     : sdist
-    description : Tag suffix in the uploaded `wheels-{name}` artifact and the `provision-cargo` shared-key scope.
-
-  save:
-    default     : true
-    description : When `false` the caches restore but never save. `warm.yml` leaves it `true`, being the only caller that writes entries.
+    description : Tag suffix in the uploaded `wheels-{name}` artifact.
 
   target:
     default     : ''
     description : Cargo target triple (Linux/macOS/Windows wheel rows). Empty for sdist.
-
-  upload:
-    default     : true
-    description : When `false` the artifact upload is skipped, for warming runs that discard the wheel.
 
 runs:
   using: composite
@@ -38,12 +30,11 @@ runs:
       if   : ${{ inputs.command != 'sdist' }}
       uses : $/.github/actions/provision-cargo
       with:
-        save       : ${{ inputs.save }}
-        shared-key : prose-dist-${{ inputs.name }}
-        tools      : rust
+        shared-key : ''
+        tools      : rust mr-boxington
 
     - name : Run maturin
-      env  : { PIP_BREAK_SYSTEM_PACKAGES: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }
+      env  : { CARGO_TARGET_DIR: "${{ github.workspace }}/target", PIP_BREAK_SYSTEM_PACKAGES: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }
       uses : PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
       with:
         args              : ${{ inputs.command == 'build' && format('--release --locked {0}', inputs.args) || inputs.args }}
@@ -54,7 +45,6 @@ runs:
         working-directory : crate
 
     - name : Upload artifact
-      if   : ${{ inputs.upload != 'false' }}
       uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         if-no-files-found : error
