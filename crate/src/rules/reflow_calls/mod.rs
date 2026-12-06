@@ -274,7 +274,7 @@ impl<'a> Reshaper<'a> {
         // A move farther than the landing indent leaves no column to
         // write the exploded rows at before it, so they move by the
         // landing indent alone.
-        if rows.unsigned_abs() > landing.indent
+        if rows > 0 && rows.cast_unsigned() > landing.indent
             && let Some((text, written)) = self.woven(range, &exploder.edits)
         {
             return Some(shifted_beside_written(

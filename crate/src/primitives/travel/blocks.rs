@@ -181,9 +181,10 @@ pub(crate) fn shifted_block(block: &str, travel: Travel) -> Cow<'_, str> {
 }
 
 /// `text`'s continuation rows moved per `travel`, except each row that
-/// opens inside one of `written` (byte spans of text written at the
-/// landing, relative to indent zero, a row starting where one ends
-/// included since its text closes with the row's indent), which moves by `indent` alone.
+/// opens inside one of `written`, which moves by `indent` alone. A
+/// `written` span is text laid out relative to indent zero, and a row
+/// starting where one ends belongs to it, since the span closes with
+/// that row's indent.
 pub(crate) fn shifted_beside_written(
     text: &str,
     travel: Travel,
