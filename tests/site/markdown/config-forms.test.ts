@@ -1,11 +1,14 @@
-import { createMarkdownRenderer } from 'vitepress'
+import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
 
 import { configFormsPlugin, pyprojectForm } from '../../../site/.vitepress/lib/markdown/config-forms-plugin'
 import { pagesDir }                         from '../../../site/.vitepress/lib/shared/paths'
 
+disposeMdItInstance()
 const md = await createMarkdownRenderer(pagesDir(import.meta.url), {
   config: renderer => { renderer.use(configFormsPlugin) }
 })
+
+afterAll(disposeMdItInstance)
 
 describe('pyprojectForm', () => {
   it('opens root keys under `[tool.prose]` and prefixes every table header', () => {

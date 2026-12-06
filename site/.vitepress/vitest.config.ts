@@ -12,6 +12,8 @@ const TESTS  = paths.siteTestsDir(import.meta.url)
 const BUNDLE = {
   globalSetup : [path.join(TESTS, 'serve.ts')],
   hookTimeout : 120_000,
+  isolate     : false,
+  sequence    : { shuffle: true },
   testTimeout : 120_000
 }
 export const CRATE   = 'crate/src/**/*.rs'
@@ -101,7 +103,9 @@ export default defineConfig({
         test    : {
           exclude    : [...configDefaults.exclude, 'pages/**', 'render/**', 'wasm/**'],
           include    : ['**/*.test.ts'],
+          isolate    : false,
           name       : 'docs',
+          sequence   : { shuffle: true },
           setupFiles : [path.join(TESTS, 'setup.ts')]
         }
       },
@@ -127,7 +131,9 @@ export default defineConfig({
         test: {
           globalSetup : BUNDLE.globalSetup,
           include     : ['render/**/*.test.ts'],
+          isolate     : false,
           name        : 'render',
+          sequence    : { shuffle: true },
           testTimeout : 30_000
         }
       },

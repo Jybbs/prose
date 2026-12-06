@@ -1,5 +1,5 @@
 import markdownit, { type Env, type MarkdownIt }         from 'markdown-it'
-import { createMarkdownRenderer, type MarkdownRenderer } from 'vitepress'
+import { createMarkdownRenderer, disposeMdItInstance, type MarkdownRenderer } from 'vitepress'
 
 import { glossaryPlugin }                from '../../../site/.vitepress/lib/glossary/plugin'
 import { bodyLinkPlugin }                from '../../../site/.vitepress/lib/markdown/body-link-plugin'
@@ -25,6 +25,7 @@ const render = (configure: (md: MarkdownIt) => void, src: string, env: Env = {})
 
 describe('calloutPlugin', () => {
   const callout = async (src: string): Promise<string> => {
+    disposeMdItInstance()
     const md = await createMarkdownRenderer(pagesDir(import.meta.url), {
       config: renderer => { renderer.use(calloutPlugin) }
     })
