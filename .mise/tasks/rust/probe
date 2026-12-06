@@ -1,6 +1,8 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "probe"
 #MISE description = "Build the probe binary, the corpus binaries, and the harnesses the settle, subset, import, and delta sweeps run on"
+#MISE outputs     = ["target/probe/deps/*"]
+#MISE sources     = ["@group:rust", ".mise/lib/corpus.bash"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/corpus.bash"
 

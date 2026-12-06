@@ -54,6 +54,20 @@ manifests = [
   "site/package.json",
   "wasm/Cargo.toml"
 ]
+rust      = [
+  ".cargo/**/*",
+  ".mise/config.toml",
+  ".mise/lib/workspace.bash",
+  "Cargo.lock",
+  "Cargo.toml",
+  "corpus/**/*",
+  "crate/**/*",
+  "harness/**/*",
+  "site/**/*.md",
+  "tests/rust/**/*",
+  "wasm/**/*",
+  "!@gitignore"
+]
 site      = [
   ".github/scripts/platforms.toml",
   ".mise/bin/**",
@@ -62,6 +76,28 @@ site      = [
   "tests/site/**/*",
   "!@gitignore",
   "site/public/wasm/*"
+]
+tree      = [
+  ".cargo/**/*",
+  ".github/**/*",
+  ".mise/**/*",
+  "*",
+  "corpus/**/*",
+  "crate/**/*",
+  "harness/**/*",
+  "site/.vitepress/**/*",
+  "site/bun.lock",
+  "site/bunfig.toml",
+  "site/package.json",
+  "site/pages/**/*",
+  "site/public/*.svg",
+  "site/public/badges/*",
+  "site/public/readme/*",
+  "tests/rust/**/*",
+  "tests/scripts/**/*",
+  "tests/site/**/*",
+  "wasm/**/*",
+  "!@gitignore"
 ]
 wasm      = [
   ".mise/config.toml",

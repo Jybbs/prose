@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Run the task scripts' pytest suite under tests/scripts"
+#MISE sources     = ["@group:tree"]
 
 uv run \
   --locked \

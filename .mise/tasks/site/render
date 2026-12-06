@@ -3,5 +3,6 @@
 #MISE depends     = ["site:press", "site:provision"]
 #MISE description = "Read the values the browser computes on the pressed docs site with `vitest`"
 #MISE dir         = "site"
+#MISE sources     = ["@group:crate", "@group:site"]
 
 vitest run --config .vitepress/vitest.config.ts --project render "$@"

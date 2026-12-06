@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Run `clippy` over `prose_wasm` for the `wasm32-unknown-unknown` target"
+#MISE sources     = ["@group:wasm"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/wasm.bash"
 

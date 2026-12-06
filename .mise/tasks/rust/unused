@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "unused"
 #MISE description = "Detect unused or misplaced dependencies in `Cargo.toml` and empty or unlinked source files"
+#MISE sources     = ["@group:rust"]
 
 cargo shear --deny-warnings --locked

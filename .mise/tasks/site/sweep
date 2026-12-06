@@ -3,6 +3,7 @@
 #MISE depends     = ["site:press"]
 #MISE description = "Check every page of the static docs bundle in Chromium through `axe-core`, in both color schemes"
 #MISE dir         = "site"
+#MISE sources     = ["@group:crate", "@group:site"]
 
 playwright install --only-shell chromium
 vitest run --config .vitepress/vitest.config.ts --project pages "$@"
