@@ -32,7 +32,7 @@ use crate::{
     config::Config,
     primitives::{
         call_keywords::{CallTargets, module_call_params},
-        edit::{apply_inline_edits, singleton_groups},
+        edit::{apply_inline_edits, apply_inline_edits_mapped, singleton_groups},
         layout::is_collapsible,
         one_row, padding, reserve,
         slots::item_covering,
@@ -274,7 +274,8 @@ impl<'a> Reshaper<'a> {
         // A move farther than the landing indent leaves no column to
         // write the exploded rows at before it, so they move by the
         // landing indent alone.
-        if rows > 0 && rows.cast_unsigned() > landing.indent
+        if rows > 0
+            && rows.cast_unsigned() > landing.indent
             && let Some((text, written)) = self.woven(range, &exploder.edits)
         {
             return Some(shifted_beside_written(
@@ -291,20 +292,12 @@ impl<'a> Reshaper<'a> {
     /// `range`'s text with `edits` woven in and the span each edit's
     /// text takes, `None` where two edits overlap.
     fn woven(&self, range: TextRange, edits: &[Edit]) -> Option<(String, Vec<(usize, usize)>)> {
-        let mut text = String::new();
-        let mut written = Vec::new();
-        let mut cursor = range.start();
-        for edit in edits.iter().filter(|edit| edit.end() <= range.end()) {
-            if edit.start() < cursor {
-                return None;
-            }
-            text.push_str(self.source.slice(TextRange::new(cursor, edit.start())));
-            let lo = text.len();
-            text.push_str(edit.content().unwrap_or_default());
-            written.push((lo, text.len()));
-            cursor = edit.end();
-        }
-        text.push_str(self.source.slice(TextRange::new(cursor, range.end())));
+        let (text, map) = apply_inline_edits_mapped(self.source, range, edits)?;
+        let written = map
+            .markers()
+            .chunks_exact(2)
+            .map(|pair| (pair[0].dest().to_usize(), pair[1].dest().to_usize()))
+            .collect();
         Some((text, written))
     }
 }

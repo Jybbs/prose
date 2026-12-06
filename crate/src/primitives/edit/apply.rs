@@ -37,17 +37,36 @@ pub(crate) fn apply_inline_edits<'src>(
     range: TextRange,
     edits: &[Edit],
 ) -> Cow<'src, str> {
-    let lo = edits.partition_point(|e| e.start() < range.start());
-    let hi = lo + edits[lo..].partition_point(|e| e.start() <= range.end());
-    let mut inside = edits[lo..hi]
-        .iter()
-        .filter(|e| e.end() <= range.end())
-        .peekable();
+    let mut inside = inside(range, edits).peekable();
     if inside.peek().is_none() {
         return Cow::Borrowed(source.slice(range));
     }
     weave(source.text(), range, inside, None)
         .map_or_else(|| Cow::Borrowed(source.slice(range)), Cow::Owned)
+}
+
+/// [`apply_inline_edits`] with a [`SourceMap`] of the weave, `None`
+/// where the in-range edits overlap.
+pub(crate) fn apply_inline_edits_mapped(
+    source: &Source,
+    range: TextRange,
+    edits: &[Edit],
+) -> Option<(String, SourceMap)> {
+    let mut source_map = SourceMap::default();
+    let woven = weave(
+        source.text(),
+        range,
+        inside(range, edits),
+        Some(&mut source_map),
+    )?;
+    Some((woven, source_map))
+}
+
+/// The edits of the start-sorted `edits` that lie within `range`.
+fn inside(range: TextRange, edits: &[Edit]) -> impl Iterator<Item = &Edit> {
+    let lo = edits.partition_point(|e| e.start() < range.start());
+    let hi = lo + edits[lo..].partition_point(|e| e.start() <= range.end());
+    edits[lo..hi].iter().filter(move |e| e.end() <= range.end())
 }
 
 /// Splices `bodies` back into `block`, folding any leaf edits into the

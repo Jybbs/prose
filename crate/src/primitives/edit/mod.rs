@@ -24,7 +24,9 @@ mod apply;
 mod deletions;
 mod offsets;
 
-pub(crate) use apply::{apply_edits_mapped, apply_inline_edits, splice_bodies};
+pub(crate) use apply::{
+    apply_edits_mapped, apply_inline_edits, apply_inline_edits_mapped, splice_bodies,
+};
 pub(crate) use deletions::slot_deletions;
 pub(crate) use offsets::{
     forward_offsets, forward_range, forward_start, narrowed_replacement, shifted_past,
