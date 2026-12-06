@@ -56,8 +56,18 @@ fi
 rm -f "$mutations/.generated"
 printf 'target-version = "%s"\n' "$target" > "$mutations/prose.toml"
 
-while IFS= read -r variant; do
-  mutation_pass "$variant"
-done < <(find "$mutations" -mindepth 1 -maxdepth 1 -type d | sort)
+mapfile -t variants < <(find "$mutations" -mindepth 1 -maxdepth 1 -type d | sort)
+pids=()
+for variant in "${variants[@]}"; do
+  mutation_pass "$variant" > "$mutations/$(basename "$variant").report" &
+  pids+=("$!")
+done
+
+failed=0
+for i in "${!variants[@]}"; do
+  wait "${pids[i]}" || failed=1
+  cat "$mutations/$(basename "${variants[i]}").report"
+done
+(( ! failed )) || exit 1
 
 printf '\neach mutation survives as written under %s\n' "$mutations"

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bash -euo pipefail
-#MISE depends     = ["rust:build", "site:bake"]
+#MISE depends     = ["rust:binary", "site:bake"]
 #MISE description = "Run the docs-site `vitest` suite"
 #MISE dir         = "site"
 #MISE sources     = ["@group:crate", "@group:site"]

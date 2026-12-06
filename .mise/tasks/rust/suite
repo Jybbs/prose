@@ -4,4 +4,5 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
 forwarded=("$@")
-split_suite cargo_test
+split_suite nextest
+doc_test

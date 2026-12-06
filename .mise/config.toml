@@ -86,6 +86,7 @@ locked = true
 "aqua:mitsuhiko/insta"             = { version = "1.49.0", os = ["linux/x64", "macos", "windows"] }
 "aqua:taiki-e/cargo-llvm-cov"      = "0.9.1"
 bun                                = "1.4.4"
+cargo-nextest                      = "0.9.152"
 "cargo:cargo-bloat"                = { version = "0.12.1", lazy = true, lazy_bins = ["cargo-bloat"] }
 "cargo:cargo-llvm-lines"           = { version = "0.4.48", lazy = true, lazy_bins = ["cargo-llvm-lines"] }
 "cargo:twiggy"                     = { version = "0.8.0", lazy = true, lazy_bins = ["twiggy"] }

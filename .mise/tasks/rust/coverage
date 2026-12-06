@@ -4,5 +4,5 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
 cargo llvm-cov clean --workspace
-split_workspace cargo llvm-cov --no-report
+split_workspace cargo llvm-cov nextest --no-report
 cargo llvm-cov report --lcov --output-path target/lcov.info

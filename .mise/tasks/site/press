@@ -1,6 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "press"
-#MISE depends     = ["rust:build", "site:bake", "wasm:pack"]
+#MISE depends     = ["rust:binary", "site:bake", "wasm:pack"]
 #MISE description = "Produce the static docs bundle at `site/.vitepress/dist`"
 #MISE dir         = "site"
 #MISE sources     = ["@group:crate", "@group:site"]

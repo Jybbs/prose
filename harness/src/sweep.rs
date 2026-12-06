@@ -169,11 +169,11 @@ pub fn setting(var: &str) -> Option<String> {
     env::var(var).ok().filter(|value| !value.trim().is_empty())
 }
 
-/// Folds what `probe` reads off each of `files`, walked in parallel.
-pub fn swept<F: Absorbing>(files: &[PathBuf], probe: impl Fn(&Path) -> F + Send + Sync) -> F {
-    files
+/// Folds what `probe` reads off each of `items`, walked in parallel.
+pub fn swept<T: Sync, F: Absorbing>(items: &[T], probe: impl Fn(&T) -> F + Send + Sync) -> F {
+    items
         .par_iter()
-        .map(|path| probe(path))
+        .map(probe)
         .reduce(F::default, |mut held, next| {
             held.absorb(next);
             held

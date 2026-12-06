@@ -882,8 +882,12 @@ fn every_rule_subset_settles_declares_its_seating_and_keeps_its_declared_tree() 
     let lengths = lengths();
     let targets = targets_or(TARGETS);
     let fixtures = pointed_corpus().is_none();
-    let mut findings = Findings::default();
-    for (&target, &length) in targets.iter().cartesian_product(&lengths) {
+    let budgets = targets
+        .iter()
+        .cartesian_product(&lengths)
+        .map(|(&target, &length)| (target, length))
+        .collect_vec();
+    let findings = swept(&budgets, |&(target, length)| {
         let probes = Probes::build(length, target, fixtures);
         eprintln!(
             "{} single-rule pipelines serve {} solos and {} pairs at width {length} with \
@@ -893,8 +897,8 @@ fn every_rule_subset_settles_declares_its_seating_and_keeps_its_declared_tree() 
             probes.pairs.len(),
             target_name(target),
         );
-        findings.absorb(probes.sweep(&files));
-    }
+        probes.sweep(&files)
+    });
     report_verified("chained pairs against the two-rule fold");
     if !fixtures {
         eprintln!("{}", findings.render_sharing());
