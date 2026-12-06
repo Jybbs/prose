@@ -180,6 +180,29 @@ pub(crate) fn shifted_block(block: &str, travel: Travel) -> Cow<'_, str> {
     Cow::Owned(shifted_rows(block, travel, &[]))
 }
 
+/// `text`'s continuation rows moved per `travel`, except each row that
+/// opens inside one of `written` (byte spans of text written at the
+/// landing, relative to indent zero, a row starting where one ends
+/// included since its text closes with the row's indent), which moves by `indent` alone.
+pub(crate) fn shifted_beside_written(
+    text: &str,
+    travel: Travel,
+    written: &[(usize, usize)],
+    indent: usize,
+) -> String {
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+    let inside: Vec<bool> = starts
+        .map(|at| {
+            written
+                .iter()
+                .any(|&(lo, hi)| lo < hi && (lo..=hi).contains(&at))
+        })
+        .collect();
+    let outside: Vec<bool> = inside.iter().map(|row| !row).collect();
+    let moved = shifted_rows(text, travel, &inside);
+    shifted_rows(&moved, Travel::rigid(indent.cast_signed()), &outside)
+}
+
 /// True where a string part inside `expr` itself spans rows. A stacked
 /// run of single-line parts carries its break between parts and reads
 /// false.

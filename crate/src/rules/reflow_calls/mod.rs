@@ -36,7 +36,9 @@ use crate::{
         layout::is_collapsible,
         one_row, padding, reserve,
         slots::item_covering,
-        travel::{Landing, block_shift, shifted_block, spans_a_string_part},
+        travel::{
+            Landing, block_shift, shifted_beside_written, shifted_block, spans_a_string_part,
+        },
     },
     rules::{
         Rule, RuleId, alphabetize_siblings::Reorders, prefer_fstring::PreferFstring,
@@ -262,16 +264,48 @@ impl<'a> Reshaper<'a> {
             tail,
             targets: self.targets,
         };
-        eprintln!("DBG reshaped rows={rows} landing=({},{}) block={block:?}", landing.column, landing.indent);
         exploder.visit_expr(expr);
         if exploder.edits.is_empty() {
             return None;
         }
+        let Some(travel) = travel else {
+            return Some(apply_inline_edits(self.source, range, &exploder.edits).into_owned());
+        };
+        // A move farther than the landing indent leaves no column to
+        // write the exploded rows at before it, so they move by the
+        // landing indent alone.
+        if rows.unsigned_abs() > landing.indent
+            && let Some((text, written)) = self.woven(range, &exploder.edits)
+        {
+            return Some(shifted_beside_written(
+                &text,
+                travel,
+                &written,
+                landing.indent,
+            ));
+        }
         let text = apply_inline_edits(self.source, range, &exploder.edits);
-        Some(match travel {
-            Some(travel) => shifted_block(&text, travel).into_owned(),
-            None => text.into_owned(),
-        })
+        Some(shifted_block(&text, travel).into_owned())
+    }
+
+    /// `range`'s text with `edits` woven in and the span each edit's
+    /// text takes, `None` where two edits overlap.
+    fn woven(&self, range: TextRange, edits: &[Edit]) -> Option<(String, Vec<(usize, usize)>)> {
+        let mut text = String::new();
+        let mut written = Vec::new();
+        let mut cursor = range.start();
+        for edit in edits.iter().filter(|edit| edit.end() <= range.end()) {
+            if edit.start() < cursor {
+                return None;
+            }
+            text.push_str(self.source.slice(TextRange::new(cursor, edit.start())));
+            let lo = text.len();
+            text.push_str(edit.content().unwrap_or_default());
+            written.push((lo, text.len()));
+            cursor = edit.end();
+        }
+        text.push_str(self.source.slice(TextRange::new(cursor, range.end())));
+        Some((text, written))
     }
 }
 
