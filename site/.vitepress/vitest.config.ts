@@ -9,11 +9,11 @@ import { VUE_JSX }            from './lib/shared/constants.ts'
 import * as paths             from './lib/shared/paths.ts'
 
 const TESTS  = paths.siteTestsDir(import.meta.url)
+const SHARED = { isolate: false, sequence: { shuffle: true } }
 const BUNDLE = {
+  ...SHARED,
   globalSetup : [path.join(TESTS, 'serve.ts')],
   hookTimeout : 120_000,
-  isolate     : false,
-  sequence    : { shuffle: true },
   testTimeout : 120_000
 }
 export const CRATE   = 'crate/src/**/*.rs'
@@ -101,11 +101,10 @@ export default defineConfig({
         oxc     : { jsx: VUE_JSX },
         plugins : [groupIconVitePlugin(), readFromDiskPlugin(READERS, ROOT)],
         test    : {
+          ...SHARED,
           exclude    : [...configDefaults.exclude, 'pages/**', 'render/**', 'wasm/**'],
           include    : ['**/*.test.ts'],
-          isolate    : false,
           name       : 'docs',
-          sequence   : { shuffle: true },
           setupFiles : [path.join(TESTS, 'setup.ts')]
         }
       },
@@ -129,11 +128,10 @@ export default defineConfig({
 
       {
         test: {
+          ...SHARED,
           globalSetup : BUNDLE.globalSetup,
           include     : ['render/**/*.test.ts'],
-          isolate     : false,
           name        : 'render',
-          sequence    : { shuffle: true },
           testTimeout : 30_000
         }
       },

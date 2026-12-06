@@ -1,4 +1,4 @@
-import markdownit, { type Env, type MarkdownIt }         from 'markdown-it'
+import markdownit, { type Env, type MarkdownIt }                              from 'markdown-it'
 import { createMarkdownRenderer, disposeMdItInstance, type MarkdownRenderer } from 'vitepress'
 
 import { glossaryPlugin }                from '../../../site/.vitepress/lib/glossary/plugin'
