@@ -19,9 +19,10 @@ Subcommands:
               defaults. Exits 0 when every job that ran succeeded, the delta
               reporting without gating.
     deploy  : Renders the Deploy gate summary. Reads the `checks`, `press`,
-              `render`, `sweep`, `fit`, and `deploy` results, the `deploy`
-              job's `url` output, and the GitHub-runner defaults. Exits 0
-              when all of them succeeded.
+              `render`, `sweep`, and `fit` results, the `deploy` and
+              `preview` results and `url` outputs, and the GitHub-runner
+              defaults. Exits 0 when the checks succeeded and the one
+              publishing job that ran did too.
     draft   : Renders the Draft summary. Reads `DRAFT_STATE`, `DRAFT_URL`,
               and `VERSION`, plus the GitHub-runner defaults.
     release : Renders the Release gate summary. Reads the `build`, `sdist`,
@@ -174,16 +175,20 @@ class Summary:
             "press"  : "Press",
             "render" : "Render",
             "sweep"  : "Axe",
-            "fit"    : "Squeeze",
-            "deploy" : "Publish"
+            "fit"    : "Squeeze"
         }
+        publishers = ("deploy", "preview")
+        results    = [self._result(job) for job in publishers]
+        published  = "success" in results and not {"cancelled", "failure"} & set(results)
+        stage      = next((s for job, s in stages.items() if self._failed(job)), "")
 
-        self._gate(
+        self._emit(
             "deploy",
-            *stages,
-            stage = next((s for job, s in stages.items() if self._failed(job)), ""),
-            url   = self._output("deploy", "url")
+            check_mark = "✅" if published and not stage else "❌",
+            stage      = stage or ("" if published else "Publish"),
+            url        = next((u for job in publishers if (u := self._output(job, "url"))), "")
         )
+        raise SystemExit(bool(stage) or not published)
 
     def draft(self):
         """

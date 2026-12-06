@@ -350,7 +350,6 @@ The table lists each row beside the task that runs the same check locally:
 | `🪓 Unused` | `🪻 CI` | `mise run rust:unused` | `cargo-shear` reports no unused or misplaced dependency and no empty or unlinked source file |
 | `🛂 Crates` | `🪻 CI` | `mise run rust:deny` | `cargo-deny` finds no vulnerable or yanked crate, no unmaintained crate a workspace member lists directly, no license outside the allow list, no source but crates.io, no wildcard requirement, and no second version of a crate unless `.cargo/deny.toml` skips it |
 | `📎 Clippy` | `🪻 CI` | `mise run rust:lint` | `clippy` reports nothing across every target or in the build without the `native` feature |
-| `🗜️ Build` | `🪻 CI` | `mise run rust:build` | The workspace builds in debug |
 | `🪚 Suite` | `🪻 CI` | `mise run rust:suite` | Every Rust suite passes apart from the `corpus` and `settle` targets, which the `🥃 Proof` rows run, and the `prose_wasm` tests, which `☂️ Coverage` runs against `prose` built without `native` |
 | `🥃 Proof · Corpus` | `🪻 CI` | `mise run rust:proof corpus` | The fixture tree settles in one pass at every line length and budget axis under both `target-version` settings, with every reported fix applied |
 | `🥃 Proof · Settle` | `🪻 CI` | `PROSE_PROOF_PROFILE=probe mise run rust:proof settle` | Each rule alone and each ordered rule pair settles the fixture tree in one pass at every line length under both `target-version` settings, every seating that result rests on is declared in the registry, and each rule declaring `PRESERVES_TREE` keeps its input's tree |
