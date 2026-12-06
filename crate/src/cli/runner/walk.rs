@@ -1,14 +1,13 @@
-//! The parallel walk over the input paths, its outcomes returned in
-//! walker order and its rendered blocks drained to the stream in that
-//! order as each lands.
+//! The parallel walk over the input paths, each file started as the walk
+//! yields it, its outcomes returned in walker order and its rendered
+//! blocks drained to the stream in that order as each lands.
 
 use std::{
-    convert,
     path::{Path, PathBuf},
     sync::mpsc,
 };
 
-use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
+use rayon::iter::{ParallelBridge, ParallelIterator};
 use ruff_python_ast::PySourceType;
 use rustc_hash::FxHashMap;
 
@@ -29,20 +28,24 @@ pub(super) fn process_paths<F>(paths: &[PathBuf], pass: Pass, handle: F) -> Vec<
 where
     F: Fn(&Path, PySourceType) -> FileOutcome + Send + Sync,
 {
-    // Collecting the walk before the fan-out keeps the outcomes in the
-    // order the walker yielded.
-    walker::walk(paths)
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .filter_map(|entry| handled(entry, pass, &handle, convert::identity))
-        .collect()
+    let streamed = stream_paths(
+        paths,
+        pass,
+        |path, source_type| Ok((handle(path, source_type), Vec::new())),
+        |_| Ok(()),
+    );
+    let Ok(outcomes) = streamed else {
+        unreachable!("invariant: neither the handler nor the writer fails");
+    };
+    outcomes
 }
 
-/// Runs `handle` over the walk on the rayon pool and hands each file's
-/// rendered block to `write` in walker order, releasing a block as soon
-/// as every entry ahead of it has landed. Rendering happens in the
-/// worker that produced the outcome. Returns the outcomes in walker
-/// order, the same order [`process_paths`] returns.
+/// Runs `handle` over the walk on the rayon pool, starting each file as
+/// the walk yields it, and hands each file's rendered block to `write`
+/// in walker order, releasing a block as soon as every entry ahead of it
+/// has landed. Rendering happens in the worker that produced the
+/// outcome. Returns the outcomes in walker order, the same order
+/// [`process_paths`] returns.
 pub(super) fn stream_paths<F, W>(
     paths: &[PathBuf],
     pass: Pass,
@@ -53,34 +56,32 @@ where
     F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)> + Send + Sync,
     W: FnMut(&[u8]) -> anyhow::Result<()>,
 {
-    let entries: Vec<_> = walker::walk(paths).collect();
-    let total = entries.len();
     let (sender, receiver) = mpsc::channel();
-    let mut outcomes = Vec::with_capacity(total);
+    let mut outcomes = Vec::new();
     let mut drained = Ok(());
     // The producer takes a thread of its own, because a rayon scope
     // holds its closure to `Send` and `write` borrows the caller's
-    // stream. It fans out across the pool from there while this thread
-    // drains.
+    // stream. It bridges the walk onto the pool from there while this
+    // thread drains, and drops the sender once the walk is spent.
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            entries
-                .into_par_iter()
-                .enumerate()
-                .for_each_with(sender, |sender, (slot, entry)| {
+            walker::walk(paths).enumerate().par_bridge().for_each_with(
+                sender,
+                |sender, (slot, entry)| {
                     sender.send((slot, landed(&handle, entry, pass))).ok();
-                });
+                },
+            );
         });
-        drained = drain_in_order(&receiver, total, &mut outcomes, &mut write);
+        drained = drain_in_order(&receiver, &mut outcomes, &mut write);
     });
     drained.map(|()| outcomes)
 }
 
 /// Writes each landed block through `write` in slot order, holding a
-/// block that arrives ahead of its predecessors until they land.
+/// block that arrives ahead of its predecessors until they land, and
+/// returns once every sender has dropped.
 fn drain_in_order<W>(
     receiver: &mpsc::Receiver<(usize, Landed)>,
-    total: usize,
     outcomes: &mut Vec<FileOutcome>,
     write: &mut W,
 ) -> anyhow::Result<()>
@@ -89,10 +90,7 @@ where
 {
     let mut held: FxHashMap<usize, Landed> = FxHashMap::default();
     let mut next = 0;
-    while next < total {
-        let Ok((slot, landed)) = receiver.recv() else {
-            break;
-        };
+    for (slot, landed) in receiver {
         held.insert(slot, landed);
         while let Some(landed) = held.remove(&next) {
             next += 1;
@@ -199,9 +197,10 @@ mod tests {
                 ))
                 .expect("queues the block");
         }
+        drop(sender);
         let (mut outcomes, mut written) = (Vec::new(), Vec::new());
 
-        drain_in_order(&receiver, 4, &mut outcomes, &mut |block: &[u8]| {
+        drain_in_order(&receiver, &mut outcomes, &mut |block: &[u8]| {
             written.push(String::from_utf8(block.to_vec()).expect("the block is UTF-8"));
             Ok(())
         })
@@ -209,6 +208,28 @@ mod tests {
 
         assert_eq!(written, ["0", "1", "2", "3"]);
         assert_eq!(outcomes.len(), 4);
+    }
+
+    #[test]
+    fn process_paths_handles_every_file_of_a_long_walk() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let names: Vec<String> = (0..64).map(|n| format!("m{n:02}.py")).collect();
+        let order = seeded(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        let seen = std::sync::Mutex::new(Vec::new());
+
+        let outcomes = process_paths(&[dir.path().to_path_buf()], CHECK, |path, _| {
+            seen.lock()
+                .expect("the lock holds")
+                .push(path.to_path_buf());
+            FileOutcome::Failed(ExitStatus::Clean)
+        });
+
+        let mut handled = seen.into_inner().expect("the lock holds");
+        handled.sort();
+        let mut expected = order;
+        expected.sort();
+        assert_eq!(outcomes.len(), expected.len());
+        assert_eq!(handled, expected);
     }
 
     #[test]

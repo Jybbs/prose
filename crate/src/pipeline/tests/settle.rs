@@ -144,3 +144,20 @@ fn unsettled_skips_a_rule_whose_edits_splice_back_to_the_same_text() {
 
     assert!(pipeline.unsettled(&source).is_empty());
 }
+
+#[test]
+fn settle_report_keeps_registration_order_across_many_rules() {
+    let slugs = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let pipeline = Pipeline::from_rules(
+        slugs
+            .iter()
+            .map(|slug| Box::new(never_settles(slug)) as Box<dyn Rule>)
+            .collect(),
+    );
+    let source = parse("x = 1\n");
+
+    let report = pipeline.settle_report(&source);
+
+    assert_eq!(report.editing, slugs.map(RuleId::from));
+    assert_matches!(report.witness, Some((id, _)) if id == RuleId::from("a"));
+}

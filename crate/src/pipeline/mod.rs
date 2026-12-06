@@ -103,8 +103,8 @@ impl Pipeline {
         }
         let mut diagnostics = Vec::new();
         let mut edits_at = None;
-        for (seat, rule) in self.rules.iter().enumerate() {
-            let groups = prepared_groups(&**rule, source);
+        let read = read_each(&self.rules, |rule| prepared_groups(&**rule, source));
+        for (seat, (rule, groups)) in self.rules.iter().zip(read).enumerate() {
             if !groups.is_empty() {
                 edits_at.get_or_insert(seat);
             }
@@ -202,13 +202,19 @@ impl Pipeline {
         if source.suppression_map().file_is_suppressed() {
             return report;
         }
-        for rule in &self.rules {
+        let kept: Vec<&dyn Rule> = self
+            .rules
+            .iter()
+            .map(|rule| &**rule)
+            .filter(|rule| keep(rule.id()))
+            .collect();
+        for rule in &kept {
+            crate::source::trace::reapplied(pass, rule.id());
+        }
+        let probed = read_each(&kept, |rule| Spliceable::of(*rule, source));
+        for (rule, spliceable) in kept.iter().zip(probed) {
             let rule_id = rule.id();
-            if !keep(rule_id) {
-                continue;
-            }
-            crate::source::trace::reapplied(pass, rule_id);
-            let Some(spliceable) = Spliceable::of(&**rule, source) else {
+            let Some(spliceable) = spliceable else {
                 continue;
             };
             if !spliceable.lands() || !spliceable.rewrites(source) {
@@ -484,6 +490,20 @@ fn format_diagnostics(rule: &dyn Rule, groups: Vec<Vec<Edit>>) -> impl Iterator<
     groups
         .into_iter()
         .map(move |group| Diagnostic::format(rule_id, group, message.to_owned()))
+}
+
+/// `read` over each of `items`, concurrently on the rayon pool where
+/// the `native` feature carries it, returned in the order of `items`.
+#[cfg(feature = "native")]
+fn read_each<R: Sync, T: Send>(items: &[R], read: impl Fn(&R) -> T + Sync + Send) -> Vec<T> {
+    use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+    items.par_iter().map(read).collect()
+}
+
+/// `read` over each of `items` in order.
+#[cfg(not(feature = "native"))]
+fn read_each<R, T>(items: &[R], read: impl Fn(&R) -> T) -> Vec<T> {
+    items.iter().map(read).collect()
 }
 
 #[cfg(test)]
