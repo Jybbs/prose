@@ -8,7 +8,7 @@ inputs:
 
   args:
     default     : ''
-    description : Per-platform flags appended to the fixed `--profile --locked` build flags
+    description : Per-platform flags appended to the fixed `--profile <profile> --locked` build flags
 
   manylinux:
     default     : ''

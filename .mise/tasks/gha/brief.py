@@ -178,15 +178,20 @@ class Summary:
             "fit"    : "Squeeze"
         }
         publishers = ("deploy", "preview")
-        results    = [self._result(job) for job in publishers]
-        published  = "success" in results and not {"cancelled", "failure"} & set(results)
+        results    = {self._result(job) for job in publishers}
+        published  = "success" in results and not {"cancelled", "failure"} & results
         stage      = next((s for job, s in stages.items() if self._failed(job)), "")
+
+        url = next(
+            (u for job in publishers if (u := self._output(job, "url"))),
+            ""
+        )
 
         self._emit(
             "deploy",
             check_mark = "✅" if published and not stage else "❌",
             stage      = stage or ("" if published else "Publish"),
-            url        = next((u for job in publishers if (u := self._output(job, "url"))), "")
+            url        = url
         )
         raise SystemExit(bool(stage) or not published)
 
