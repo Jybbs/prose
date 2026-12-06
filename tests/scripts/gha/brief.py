@@ -107,6 +107,20 @@ def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str
     assert "Publish failed" in summary
 
 
+@mark.parametrize("result", ["cancelled", "failure"])
+def test_a_failed_publish_fails_the_gate_beside_a_published_one(
+    gate   : Callable[..., tuple[int, str]],
+    result : str
+):
+    """
+    Asserts that a publishing job that failed or was cancelled fails the
+    gate even where the other publishing job succeeded.
+    """
+    code, summary = gate(deploy="success", preview=result)
+    assert code == 1
+    assert summary.count("❌") == 1
+
+
 def test_a_tools_row_installs_uv_for_its_summary():
     """
     Asserts that `provision-cargo` installs uv beside the tools a row names,
