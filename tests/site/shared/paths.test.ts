@@ -40,7 +40,6 @@ describe('proseBinaryPath', () => {
   supportTest('sets `CARGO_TARGET_DIR` from cargo where it is unset', ({ tmpDir }) => {
     crateAt(tmpDir)
     vi.stubEnv('CARGO_TARGET_DIR', undefined)
-    onTestFinished(() => { delete process.env.CARGO_TARGET_DIR })
     const target = path.join(fs.realpathSync(tmpDir), 'target')
     expect(paths.proseBinaryPath(tmpDir)).toBe(path.join(target, 'debug', 'prose'))
     expect(process.env.CARGO_TARGET_DIR).toBe(target)

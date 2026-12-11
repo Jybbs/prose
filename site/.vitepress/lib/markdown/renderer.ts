@@ -20,7 +20,7 @@ let renderer: Promise<MarkdownRenderer> | undefined
 
 // VitePress keeps one renderer per process and returns it to any later caller
 // whatever options that caller passes, so a site build renders every loader's
-// fields with the page renderer, and every caller in this module shares one result.
+// fields with the page renderer, and every `getRenderer` call shares one result.
 export function getRenderer(): Promise<MarkdownRenderer> {
   renderer ??= buildRenderer()
   return renderer
