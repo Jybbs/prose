@@ -45,7 +45,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  cancel-in-progress : ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
   group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
 
 jobs:
@@ -177,7 +177,7 @@ jobs:
           key  : *mutations-key
           path : *mutations-dir
 
-      - name : Format every mutation of the corpus
+      - name : Sweep every mutation of the corpus
         env:
           CORPUS                 : ${{ steps.python.outputs.corpus }}
           PROSE_SETTLE_MUTATIONS : *mutations-dir

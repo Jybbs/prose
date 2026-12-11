@@ -45,7 +45,6 @@ export async function pointAt(target: Locator): Promise<void> {
 // motion preference, color scheme, and viewport width, and resolves once the
 // page's root has hydrated.
 export const renderTest = base
-  // oxlint-disable-next-line no-empty-pattern -- vitest fixtures require object destructuring
   .extend('browsers', { scope: 'file' }, ({}, { onCleanup }) => {
     const launched = {} as Partial<Record<Engine, Promise<Browser>>>
     onCleanup(async () => {
