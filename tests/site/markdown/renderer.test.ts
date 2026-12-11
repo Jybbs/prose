@@ -1,11 +1,9 @@
 import * as renderer from '../../../site/.vitepress/lib/markdown/renderer'
 
 describe('renderer', () => {
-  it('resolves the one renderer VitePress holds across calls', async () => {
-    // VitePress assigns its renderer after an await, so two concurrent calls
-    // each build one and only sequential calls share the instance.
-    const first = await renderer.getRenderer()
-    await expect(renderer.getRenderer()).resolves.toBe(first)
+  it('resolves one renderer across concurrent calls', async () => {
+    const [first, second] = await Promise.all([renderer.getRenderer(), renderer.getRenderer()])
+    expect(second).toBe(first)
   })
 
   it('renders a fenced code block to highlighted HTML', async () => {
