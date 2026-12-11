@@ -1,5 +1,5 @@
 baseline_binary() {
-  (cd "$1" && CARGO_TARGET_DIR="$PWD/target" built_binary)
+  (cd "$1" && unset CARGO_TARGET_DIR && built_binary)
 }
 
 baseline_label() {

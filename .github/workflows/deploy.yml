@@ -82,7 +82,7 @@ jobs:
             name       : 🧶 Lint
           - task       : site:upload
             name       : ☂️ Coverage
-            shared-key : &debug-key prose-debug
+            shared-key : prose-debug
           - task       : site:cruft
             name       : 🧹 Cruft
 
@@ -122,18 +122,11 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: *debug-key }
+        with : { save: *no-save, shared-key: '' }
 
       - name : Restore the wasm module
         id   : wasm-module
         uses : $/.github/actions/restore-wasm
-
-      - name : Restore the wasm build cache
-        if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          save-if    : 'false'
-          shared-key : prose-wasm
 
       - name : Restore the OG card cache
         id   : og-cards
