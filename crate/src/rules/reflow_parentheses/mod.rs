@@ -225,7 +225,7 @@ impl ReflowSpanningParentheses {
     /// `align-equals` has padded it, matched by the row each opens on, so
     /// a pair the next trip reads at its padded width and keeps stays.
     fn held_as_padded(&self, source: &Source, pairs: Vec<Vec<Edit>>) -> Vec<Vec<Edit>> {
-        let Some(padding) = &self.padding else {
+        let Some(padding) = self.padding.as_ref().filter(|_| !pairs.is_empty()) else {
             return pairs;
         };
         let padded = outermost(
