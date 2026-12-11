@@ -78,6 +78,10 @@ mod tests {
         "value = ([x.name for x in fetch(\n)].count(key))\n",
         "value = [x.name for x in fetch()].count(key)\n"
     )]
+    #[case::pair_hanging_a_call_on_a_comprehension(
+        "value = (\n    [x.name for x in fetch(\n    )].count(key)\n)\n",
+        "value = [x.name for x in fetch()].count(key)\n"
+    )]
     fn empty_brackets_across_rows_join_under_either_line_ending(
         #[case] src: &str,
         #[case] expected: &str,
