@@ -177,7 +177,7 @@ fn the_default_rules_settle_a_later_join_in_one_run(#[case] src: &str, #[case] e
 #[case::the_rule_off("third = (\n    compute(a,\n        b)\n)\n", true, false)]
 #[case::the_rule_ignored("third = (\n    compute(a,\n        b)\n)\n", false, true)]
 #[case::a_skip_directive(
-    "third = (  # prose: skip[reflow-parentheses]\n    compute(a,\n        b)\n)\n",
+    "third = (\n    compute(a,\n        b)\n)  # prose: skip[reflow-parentheses]\n",
     false,
     false
 )]
