@@ -49,25 +49,26 @@ import { TOOL_SEEDS }                                 from './lib/shared/tools.t
 import * as version                                   from './lib/shared/version.ts'
 
 const crate                = paths.crateDir(import.meta.url)
+const repoDirectory        = paths.repoRoot(import.meta.url)
 const rulesDirectory       = paths.rulesDir(import.meta.url)
 const siteDirectory        = paths.siteDir(import.meta.url)
 const pagesDirectory       = paths.pagesDir(import.meta.url)
 const publicDirectory      = paths.publicDir(import.meta.url)
 const tailwindEntry        = path.join(siteDirectory, '.vitepress/theme/styles/tailwind.css')
-const proseVersion         = await readPublishedVersion(crate, paths.fetchCacheDir(import.meta.url))
+const proseVersion         = await readPublishedVersion(paths.fetchCacheDir(import.meta.url))
 const requiresPython       = version.readRequiresPython(crate)
 const ruffRelease          = version.readRuffRelease(crate)
 const ruleDiscovery        = discoverRules(rulesDirectory)
 const ruleIndex            = discoverRuleIndex(rulesDirectory)
 const discoveredRules      = ruleDiscovery.rules
 const discoveredPrimitives = discoverPrimitives(paths.architectureDir(import.meta.url))
-const emblems              = emblemsOf(readPlatforms(paths.repoRoot(import.meta.url)))
+const emblems              = emblemsOf(readPlatforms(repoDirectory))
 const primitiveIndex       = discoverPrimitiveIndex(paths.architectureDir(import.meta.url))
 const glossaryPhraseToSlug = buildPhraseToSlug(glossary)
 const themeColor           = PALETTE.ube
-const fixturesRoot         = paths.fixturesDirFrom(crate)
+const fixturesRoot         = paths.fixturesDir(import.meta.url)
 const tokenClasses         = await TokenClasses.read()
-const lintFindings         = corpusLintFindings(crate)
+const lintFindings         = corpusLintFindings(fixturesRoot)
 const highlightOptions     = {
   codeTransformers  : codeTransformers(lintFindings, tokenClasses),
   colorReplacements : constants.SHIKI_COLOR_REPLACEMENTS,
@@ -84,8 +85,8 @@ const virtualSheets        = new Map([
   ['virtual:prose-tokens.css',  () => tokenClasses.css()]
 ])
 const fixtureSets          = {
-  composition  : readCompositionData(compositionDir(crate)),
-  ruleFixtures : await readRuleFixtures(crate)
+  composition  : readCompositionData(compositionDir(fixturesRoot)),
+  ruleFixtures : await readRuleFixtures(fixturesRoot)
 }
 
 assertCorpusIntegrity(ruleDiscovery, discoveredPrimitives)
@@ -130,7 +131,7 @@ export default defineConfig({
     nav: [
       ...SECTIONS.map(({ label, slug }) =>
         ({ activeMatch: sectionRoute(slug), link: sectionRoute(slug), text: label })),
-      { link: `${constants.REPO_URL}/releases`, text: `v${proseVersion}` }
+      { link: `${constants.REPO_URL}/releases`, text: proseVersion === null ? 'Releases' : `v${proseVersion}` }
     ],
     outline   : { level: [2, 3] },
     search    : { provider: 'local' },
@@ -155,7 +156,7 @@ export default defineConfig({
   },
   async transformPageData(pageData, { siteConfig }) {
     pageData.frontmatter ||= {}
-    pageData.frontmatter.proseVersion   = proseVersion
+    pageData.frontmatter.proseTag       = proseVersion === null ? '' : `, tag = "${proseVersion}"`
     pageData.frontmatter.requiresPython = requiresPython
     pageData.frontmatter.ruffVersion    = ruffRelease
     pageData.frontmatter.head ??= []
@@ -167,7 +168,7 @@ export default defineConfig({
     if (pageData.relativePath.startsWith('rules/')) {
       pageData.frontmatter.name ??= ruleIndex.get(path.basename(pageData.relativePath, '.md'))?.name
     }
-    await injectFixtures(pageData, crate, fixtureSets, siteConfig.srcDir)
+    await injectFixtures(pageData, fixturesRoot, fixtureSets, siteConfig.srcDir)
   },
   vite: {
     build: { chunkSizeWarningLimit: 5000 },

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-# MISE alias="audit"
+# MISE alias="invariants"
 # MISE depends=["repo:test"]
 # MISE description="Audit the CI invariants no other gate covers"
 # /// script
@@ -40,6 +40,9 @@ them fails.
     patterns   Every `sources` pattern a task declares, short of one naming a
                task's `outputs`, and every `paths` entry a workflow trigger
                filters on selects a tracked file.
+    inputs     Every task whose sources leave out git-ignored files adds back
+               each ignored task output its earlier entries select, short of
+               one written by a task with sources that it depends on.
     stamps     Every cache restore bringing back a task's `outputs` is
                followed by a step touching the restored files on a hit, so
                mise reads them as current.
@@ -52,14 +55,17 @@ them fails.
                jobs the pull-request workflows end on.
     drafts     Every `pull_request` trigger runs on the `READY_TYPES`, and
                every job of its workflow ends its `if` on the `DRAFT_GUARD`,
-               so a draft runs no job until it is marked ready.
+               so a draft runs no job until it is marked ready, and no
+               `cancel-in-progress` there cancels a run for a draft.
     checks     Every row of the checks table in `CONTRIBUTING.md` names a
                check its workflows run, every task a row names is one
                `mise tasks` lists, every task outside the `gha` group a
                check runs matches its row by name, alias, or `depends`
                entry, and every matrix check has a row.
     tasks      Every task passes `mise tasks validate`, so no alias is shared
-               and no dependency names a task that does not exist.
+               and no dependency names a task that does not exist, and no
+               alias matches a command or a command's own alias in
+               `mise --help`, since mise runs that command ahead of the task.
     scripts    Every tool in `.mise/bin` resolves on the path from `site/` to
                its script, none of those scripts is a symlink, each docs-site
                script passes its arguments to `site/node_modules/.bin/<tool>`
@@ -111,6 +117,7 @@ READ             : set[str]       = set()
 READY_TYPES      : set[str]       = {
     "opened", "ready_for_review", "reopened", "synchronize"
 }
+RUN          = r"\bmise run (?:-c --report-file \S+ )?"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?:^#(?:| .*)$\s)+^# ///$"
 STEP_LINE  = r"(?m)^[ \t]+(?:- )?(?:name|uses)[ \t]*:[ \t]*(?:&[\w-]+[ \t]+)?{}[ \t]*$"
 USES       = r"uses\s*:\s*(?:&[\w-]+\s+)?([\w.-]+/[\w./-]+)@(\S+)"
@@ -285,6 +292,19 @@ def caches() -> int:
     )
 
 
+def cancel_in_progress(flow: dict) -> str:
+    """
+    Reads the `cancel-in-progress` of the `concurrency` mapping of `flow`,
+    `false` where the workflow sets none.
+    """
+    concurrency = flow.get("concurrency")
+    return (
+        concurrency.get("cancel-in-progress", "false")
+        if isinstance(concurrency, dict)
+        else "false"
+    )
+
+
 def cargo_lock_version(name: str) -> str:
     """
     Reads the version `Cargo.lock` resolves for the `name` package.
@@ -385,9 +405,11 @@ def dependencies(task: str) -> list[str]:
 def drafts() -> int:
     """
     Reports every `pull_request` trigger omitting one of the `READY_TYPES`,
-    and every job of a pull-request workflow whose `if` does not fully match
-    the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending on
-    `&&` and the guard, locating each to the line its key opens on.
+    and every job of a pull-request workflow whose `if` does not fully
+    match the `DRAFT_GUARD`, the guard alone or a `||`-free condition ending
+    on `&&` and the guard, and every `cancel-in-progress` that is neither
+    `false` nor ending on the guard, since a skipped draft run would cancel
+    a ready one, locating each to the line its key opens on.
     """
     flows = pull_request_workflows()
     return located(
@@ -401,7 +423,7 @@ def drafts() -> int:
                 for path, flow in flows
                 if (
                     missing := READY_TYPES - set(
-                        pull_request_trigger(flow).get("types", [])
+                        events(flow)["pull_request"].get("types", [])
                     )
                 )
             ),
@@ -414,9 +436,36 @@ def drafts() -> int:
                 for path, flow in flows
                 for name, job in flow["jobs"].items()
                 if not fullmatch(DRAFT_GUARD, job.get("if", ""))
+            ),
+            *(
+                (
+                    "the concurrency lets a draft run cancel a run in progress", path,
+                    lined(
+                        path,
+                        r"(?m)^  cancel-in-progress\s*:",
+                        r"(?m)^concurrency\s*:"
+                    )
+                )
+                for path, flow in flows
+                if (cancel := cancel_in_progress(flow)) != "false"
+                if not fullmatch(DRAFT_GUARD, cancel)
             )
         ]
     )
+
+
+def events(flow: dict) -> dict[str, dict]:
+    """
+    Maps each trigger key of `flow` to the mapping under it, empty where
+    `on` is a scalar or a list or the key carries no mapping.
+    """
+    triggers = flow["on"]
+    if not isinstance(triggers, dict):
+        triggers = dict.fromkeys([triggers] if isinstance(triggers, str) else triggers)
+    return {
+        event: settings if isinstance(settings, dict) else {}
+        for event, settings in triggers.items()
+    }
 
 
 def exact() -> int:
@@ -565,9 +614,9 @@ def filters() -> int:
     """
     every, audited = [], []
     for path, flow in pull_request_workflows():
-        paths = pull_request_trigger(flow).get("paths", ["**"])
+        paths = events(flow)["pull_request"].get("paths", ["**"])
         every.append(paths)
-        if "repo:audit" in invoked(read(path)):
+        if any("repo:audit" in report.runs for report in reported(path)):
             audited.append(paths)
 
     return flagged(
@@ -669,11 +718,56 @@ def hashed_paths(action: str) -> list[str]:
     )
 
 
+def ignored(path: str) -> bool:
+    """
+    Checks whether git ignores the untracked `path`, reading the rules mise
+    reads for `!@gitignore`, which leave out `core.excludesFile`.
+    """
+    command = ["git", "-c", "core.excludesFile=", "check-ignore", "--quiet", path]
+    return run(command).returncode == 0
+
+
+def inputs() -> int:
+    """
+    Reports every git-ignored task output that a task's `sources`, each
+    `@group:` reference expanded in place by mise, leave out through
+    `!@gitignore` after selecting, which leaves that task fresh after the
+    output changes. An output is left out of the report where its writing
+    task declares sources and is one the reading task depends on, since mise
+    runs every task depending on a task with sources that ran.
+    """
+    listed  = tasks_listed()
+    outputs = task_outputs()
+    return flagged(
+        findings = [
+            (
+                {
+                    f"{name}: {output}"
+                    for name, task in listed.items()
+                    if isinstance(sources := task.get("sources"), list)
+                    if "!@gitignore" in sources
+                    for entries in [
+                        [
+                            each if each == "!@gitignore" else rooted(task["dir"], each)
+                            for each in sources
+                        ]
+                    ]
+                    for output, writer in outputs.items()
+                    if leaves_out(entries, output)
+                    if writer not in swept([name]) or not listed[writer].get("sources")
+                    if ignored(output)
+                },
+                "tasks whose sources leave out a git-ignored task output they select"
+            )
+        ]
+    )
+
+
 def invoked(text: str) -> list[str]:
     """
     Collects every task a `mise run` in `text` names.
     """
-    return findall(r"\bmise run ([\w:-]+)", text)
+    return findall(RUN + r"([\w:-]+)", text)
 
 
 def labels() -> int:
@@ -747,6 +841,25 @@ def labels() -> int:
     )
 
 
+def leaves_out(entries: list[str], output: str) -> bool:
+    """
+    Checks whether the `sources` patterns `entries` select files the
+    `output` glob names, through an entry selecting it or a narrower
+    one ahead of the last `!@gitignore`, while the entries after that
+    `!@gitignore` leave part of it unselected.
+    """
+    cut  = len(entries) - entries[::-1].index("!@gitignore")
+    kept = ["!**" if each == "!@gitignore" else each for each in entries]
+    return not filtered(output, kept) and (
+        filtered(output, entries)
+        or any(
+            filtered(entry, [output])
+            for entry in entries[:cut]
+            if not entry.startswith("!")
+        )
+    )
+
+
 def lined(path: Path, *patterns: str) -> int:
     """
     Finds the line on which the first of `patterns` to match the file at
@@ -765,6 +878,33 @@ def located(findings: list[tuple[str, Path, int]]) -> int:
     for message, path, line in findings:
         annotate(message, file = path, line = line)
     return int(bool(findings))
+
+
+def main() -> int:
+    """
+    Runs every check, each whether or not an earlier one fails, and returns
+    1 when any fails.
+    """
+    return (
+        parity()
+        | exact()
+        | labels()
+        | forms()
+        | manifests()
+        | privileges()
+        | triggers()
+        | patterns()
+        | inputs()
+        | stamps()
+        | caches()
+        | gates()
+        | drafts()
+        | checks()
+        | tasks()
+        | scripts()
+        | suffixes()
+        | filters()
+    )
 
 
 def major_minor(value: str) -> str:
@@ -1079,8 +1219,7 @@ def patterns() -> int:
                 {
                     f"{path.name} {event}: {entry}"
                     for path, flow in workflows()
-                    for event, trigger in flow["on"].items()
-                    if isinstance(trigger, dict)
+                    for event, trigger in events(flow).items()
                     for entry in trigger.get("paths", [])
                     if not entry.startswith("!")
                     if not any(filtered(file, [entry]) for file in files)
@@ -1158,7 +1297,7 @@ def proof_rows() -> list[tuple[str, list[str]]]:
             binaries := [
                 binary
                 for named in findall(
-                    r"\bmise run rust:proof((?:[ \t]+\w+)+)",
+                    RUN + r"rust:proof((?:[ \t]+\w+)+)",
                     report.script
                 )
                 for binary in named.split()
@@ -1167,20 +1306,16 @@ def proof_rows() -> list[tuple[str, list[str]]]:
     ]
 
 
-def pull_request_trigger(flow: dict) -> dict:
-    """
-    Reads the mapping under the `pull_request` trigger of `flow`, empty
-    where the trigger is a bare name or carries no settings.
-    """
-    return (flow["on"]["pull_request"] if isinstance(flow["on"], dict) else None) or {}
-
-
 def pull_request_workflows() -> list[tuple[Path, dict]]:
     """
     Collects every workflow a `pull_request` event triggers beside its
     parsed mapping.
     """
-    return [(path, flow) for path, flow in workflows() if "pull_request" in flow["on"]]
+    return [
+        (path, flow)
+        for path, flow in workflows()
+        if "pull_request" in events(flow)
+    ]
 
 
 def quoted(cell: str) -> list[str]:
@@ -1278,6 +1413,23 @@ def reported(path: Path) -> list[Report]:
                 )
             )
     return reports
+
+
+def reserved() -> set[str]:
+    """
+    Reads every command and command alias in the `Commands` section of `mise
+    --help`, failing when the help lists none.
+    """
+    text = run(["mise", "--help"], capture_output=True, text=True).stdout
+    if not (listed := search(r"(?ms)^Commands:\n(.*?)^\S", text)):
+        fail("mise --help lists no commands")
+    return {
+        *findall(r"(?m)^  (\S+)", listed[1]),
+        *chain.from_iterable(
+            names.split(", ")
+            for names in findall(r"\[aliases: ([^\]]+)\]", sub(r"\s+", " ", listed[1]))
+        )
+    }
 
 
 def restores(step: dict, uncached: bool = False) -> bool:
@@ -1540,17 +1692,17 @@ def table(header: str) -> list[list[str]]:
     ]
 
 
-def task_outputs() -> list[str]:
+def task_outputs() -> dict[str, str]:
     """
-    Collects every `outputs` entry a task declares as a list, relative to
-    the project root.
+    Maps every `outputs` entry a task declares as a list, relative to the
+    project root, to the name of that task.
     """
-    return [
-        rooted(task["dir"], entry)
-        for task in tasks_listed().values()
+    return {
+        rooted(task["dir"], entry): name
+        for name, task in tasks_listed().items()
         if isinstance(task.get("outputs"), list)
         for entry in task["outputs"]
-    ]
+    }
 
 
 def task_paths(task: str, *keys: str) -> list[str]:
@@ -1569,7 +1721,8 @@ def tasks() -> int:
     """
     Reports every issue `mise tasks validate` finds across the task tree,
     such as an alias two tasks share or a dependency naming a task that does
-    not exist, as an annotation at the issue's own severity. Returns 1 when
+    not exist, as an annotation at the issue's own severity, and every task
+    alias matching a command `mise --help` lists as an error. Returns 1 when
     any issue is an error.
     """
     failed = 0
@@ -1579,6 +1732,12 @@ def tasks() -> int:
             message = f"{message} ({details})"
         annotate(message, level = issue["severity"])
         failed |= issue["severity"] == "error"
+    commands = reserved()
+    for task in mise_json("tasks", "ls", "--hidden"):
+        name = task["name"]
+        for alias in sorted(commands & {*task["aliases"]}):
+            annotate(f"{name}: alias {alias!r} matches a command `mise --help` lists")
+            failed = 1
     return failed
 
 
@@ -1633,9 +1792,9 @@ def triggers() -> int:
         if entry["tools"]
         if (path := Path(entry["path"]).resolve()).is_relative_to(root)
     }
-    draft_push = {"branches": None} | (
-        yaml(".github/workflows/draft.yml")["on"].get("push") or {}
-    )
+    draft_push = {"branches": None} | events(
+        yaml(".github/workflows/draft.yml")
+    ).get("push", {})
     return flagged(
         findings = [
             *(
@@ -1688,7 +1847,7 @@ def workflow_paths(event: str, name: str) -> list[str]:
     Reads the paths the `name` workflow's `event` trigger filters on.
     """
     flow = yaml(f".github/workflows/{name}.yml")
-    if (paths := (flow["on"].get(event) or {}).get("paths")) is None:
+    if (paths := events(flow).get(event, {}).get("paths")) is None:
         fail(f"no {event} paths filter in {name}.yml")
     return paths
 
@@ -1720,22 +1879,4 @@ def yaml(path: str | Path) -> dict:
 
 if __name__ == "__main__":
 
-    raise SystemExit(
-        parity()
-        | exact()
-        | labels()
-        | forms()
-        | manifests()
-        | privileges()
-        | triggers()
-        | patterns()
-        | stamps()
-        | caches()
-        | gates()
-        | drafts()
-        | checks()
-        | tasks()
-        | scripts()
-        | suffixes()
-        | filters()
-    )
+    raise SystemExit(main())
