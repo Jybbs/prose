@@ -278,6 +278,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn shifted_beside_written_reads_the_rows_a_lone_carriage_return_splits() {
+        assert_eq!(
+            shifted_beside_written("f(\r  a,\r)", Travel::rigid(3), &[(2, 3)], 2),
+            "f(\r    a,\r   )"
+        );
+    }
+
     #[rstest]
     #[case("f(a,\n  b)", 0, "f(a,\n  b)")]
     #[case("f(a,\n  b)", 3, "f(a,\n     b)")]

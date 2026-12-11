@@ -321,6 +321,7 @@ impl<'a> Exploder<'a> {
             indent,
             line_shift,
             opening: Vec::new(),
+            opening_shift: None,
             origin_column: column,
             region: value.range(),
             tail,
@@ -409,6 +410,7 @@ impl<'a> Exploder<'a> {
         Self {
             indent: Some(seat.indent),
             line_shift: seat.line_shift,
+            opening_shift: None,
             origin_column: seat.column,
             region,
             seats_elements: true,
@@ -435,6 +437,7 @@ impl<'a> Exploder<'a> {
                 edits: Vec::new(),
                 indent: Some(indent),
                 opening: Vec::new(),
+                opening_shift: None,
                 origin_column: indent.saturating_add_signed(self.line_shift),
                 region: element.range(),
                 tail: 0,
@@ -450,8 +453,19 @@ impl<'a> Exploder<'a> {
         let column = self.open_paren_column(call);
         // The rendered list already carries every nested reshape, so the
         // arguments go unwalked.
-        if let Some(text) = self.explode_args(call, column) {
-            if self.opens_region_row(call.arguments.start()) {
+        let opens_region_row = self.opens_region_row(call.arguments.start());
+        let text = match self.opening_shift {
+            Some(line_shift) if opens_region_row => Exploder {
+                edits: self.edits.clone(),
+                line_shift,
+                opening: Vec::new(),
+                ..*self
+            }
+            .explode_args(call, column),
+            _ => self.explode_args(call, column),
+        };
+        if let Some(text) = text {
+            if opens_region_row {
                 self.opening.push(call.arguments.range());
             }
             self.replace(call.arguments.range(), text);

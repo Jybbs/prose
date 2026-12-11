@@ -180,9 +180,10 @@ pub(crate) fn shifted_beside_written(
     written: &[(usize, usize)],
     indent: usize,
 ) -> String {
-    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
-    let inside: Vec<bool> = starts
-        .map(|at| {
+    let inside: Vec<bool> = text
+        .universal_newlines()
+        .map(|line| {
+            let at = line.start().to_usize();
             written
                 .iter()
                 .any(|&(lo, hi)| lo < hi && (lo..=hi).contains(&at))

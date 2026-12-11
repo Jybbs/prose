@@ -126,6 +126,7 @@ impl ReflowCalls {
             line_shift: 0,
             one_row: self.one_row.against(&targets).forecasting(&rewrites),
             opening: Vec::new(),
+            opening_shift: None,
             origin_column: 0,
             padding: &padding,
             region: source.module_range(),
@@ -247,6 +248,10 @@ impl<'a> Reshaper<'a> {
         // opening row renders one move short of the landing indent and
         // the shift below carries it there.
         let rows = travel.map_or(0, |travel| travel.rows);
+        // A move farther than the landing indent leaves no column to
+        // write the exploded rows at before it, so they move by the
+        // landing indent alone.
+        let past = rows > 0 && rows.cast_unsigned() > landing.indent;
         let mut exploder = Exploder {
             edits: Vec::new(),
             held: &[],
@@ -255,6 +260,7 @@ impl<'a> Reshaper<'a> {
             line_shift: rows,
             one_row: self.one_row,
             opening: Vec::new(),
+            opening_shift: past.then(|| landing.indent.cast_signed()),
             origin_column: landing.column,
             padding: self.padding,
             region: range,
@@ -273,11 +279,7 @@ impl<'a> Reshaper<'a> {
         let Some(travel) = travel else {
             return Some(apply_inline_edits(self.source, range, &exploder.edits).into_owned());
         };
-        // A move farther than the landing indent leaves no column to
-        // write the exploded rows at before it, so they move by the
-        // landing indent alone.
-        if rows > 0
-            && rows.cast_unsigned() > landing.indent
+        if past
             && let Some((text, written)) =
                 woven(self.source, range, &exploder.edits, &exploder.opening)
         {
@@ -365,7 +367,10 @@ impl Seating {
 /// the columns every later line moves by, `tail` the columns the text
 /// assembling the region writes after its last row, and `indent` is the
 /// indent an exploded closing bracket drops to, unset where each call
-/// answers to its own source line. `padding` is every edit
+/// answers to its own source line. `opening_shift`, where set, is the
+/// columns the rows of a call opening on the region's first row move
+/// by in place of `line_shift`, and `opening` the argument lists the
+/// walk wrote there. `padding` is every edit
 /// `strip-stranded-padding` emits over the source merged with the
 /// forecast `prefer-fstring` rewrites, `held` the start of
 /// each parameter list `reflow-signatures` lays out one per line,
@@ -383,6 +388,7 @@ struct Exploder<'a> {
     line_shift: isize,
     one_row: one_row::Settings<'a>,
     opening: Vec<TextRange>,
+    opening_shift: Option<isize>,
     origin_column: usize,
     padding: &'a [Edit],
     region: TextRange,
