@@ -1,5 +1,7 @@
 //! Run-surface tests over the fold, its reparse, and its compile gate.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 #[test]
@@ -59,6 +61,17 @@ fn rules_run_in_registration_order() {
         *log.lock().expect("log mutex"),
         ["first", "second", "third"]
     );
+}
+
+#[test]
+fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    let (result, _, _) = pipeline
+        .run(parse(FUTURE_LEAD))
+        .expect("the text the last batch leaves compiles");
+
+    assert_eq!(result.text(), FUTURE_LEAD);
 }
 
 #[test]
@@ -201,6 +214,65 @@ fn run_flags_a_byte_identical_duplicate_edit() {
 }
 
 #[test]
+fn run_keeps_the_check_after_every_batch_in_a_notebook() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    assert_matches!(
+        pipeline.run(notebook(&[FUTURE_LEAD])),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_keeps_one_diagnostic_where_the_per_batch_rerun_replaces_the_first_fold() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(BreaksOnce(AtomicBool::new(false)))]);
+    let source = parse(FUTURE_LEAD);
+
+    let (result, diagnostics, _) = pipeline.run(source).expect("the rerun's edit compiles");
+
+    assert_eq!(
+        result.text(),
+        "from __future__ import annotations\nimport sys\n"
+    );
+    assert_eq!(diagnostics.len(), 1);
+}
+
+#[test]
+fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        sentinel(
+            "appends-line",
+            vec![Edit::insertion(
+                "\nx = 1".to_owned(),
+                FUTURE_LEAD.trim_end().text_len(),
+            )],
+        ),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_names_the_compile_error_ahead_of_a_later_parse_failure() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        Box::new(GroupSentinelRule {
+            groups: vec![vec![replacement("def foo(", 0, 5)]],
+            id: RuleId::from("breaks-parse"),
+        }),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
 fn run_rejects_output_that_breaks_a_nested_scope() {
     let pipeline = Pipeline::from_rules(vec![sentinel(
         "breaks-a-loop",
@@ -305,4 +377,49 @@ fn run_skips_the_compile_gate_when_the_input_does_not_compile() {
         result.text(),
         "import sys\nfrom __future__ import annotations\n"
     );
+}
+
+/// Returns a rule that rewrites the leading `import os` and `__future__`
+/// lines back to [`FUTURE_LEAD`]'s order, the repair of [`breaks_compile`].
+fn repairs_compile() -> Box<dyn Rule> {
+    sentinel(
+        "repairs-compile",
+        vec![Edit::range_replacement(
+            "from __future__ import annotations\nimport os".to_owned(),
+            TextRange::up_to(FUTURE_LEAD.trim_end().text_len()),
+        )],
+    )
+}
+
+/// A rule whose first fold breaks the compile and whose rerun emits an
+/// edit that compiles.
+#[derive(Debug)]
+struct BreaksOnce(AtomicBool);
+
+impl Rule for BreaksOnce {
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        let trimmed = source.text().trim_end();
+        let text = if self.0.swap(true, Ordering::SeqCst) {
+            "from __future__ import annotations\nimport sys"
+        } else {
+            "import os\nfrom __future__ import annotations"
+        };
+        if trimmed == text {
+            return Vec::new();
+        }
+        let range = TextRange::up_to(trimmed.text_len());
+        vec![vec![Edit::range_replacement(text.to_owned(), range)]]
+    }
+
+    fn id(&self) -> RuleId {
+        RuleId::from("breaks-once")
+    }
+
+    fn message(&self) -> &'static str {
+        "breaks-once test rule"
+    }
+
+    fn preserves_bindings(&self) -> bool {
+        false
+    }
 }
