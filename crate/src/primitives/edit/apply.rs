@@ -62,13 +62,6 @@ pub(crate) fn apply_inline_edits_mapped(
     Some((woven, source_map))
 }
 
-/// The edits of the start-sorted `edits` that lie within `range`.
-fn inside(range: TextRange, edits: &[Edit]) -> impl Iterator<Item = &Edit> {
-    let lo = edits.partition_point(|e| e.start() < range.start());
-    let hi = lo + edits[lo..].partition_point(|e| e.start() <= range.end());
-    edits[lo..hi].iter().filter(move |e| e.end() <= range.end())
-}
-
 /// Splices `bodies` back into `block`, folding any leaf edits into the
 /// pre-, inter-, and post-body gaps. `bodies` must be in source order. A
 /// caller with no leaf edits passes an empty slice, leaving each gap a
@@ -114,6 +107,13 @@ fn concat_or_borrow<'src>(
     } else {
         Cow::Borrowed(source.slice(span))
     }
+}
+
+/// The edits of the start-sorted `edits` that lie within `range`.
+fn inside(range: TextRange, edits: &[Edit]) -> impl Iterator<Item = &Edit> {
+    let lo = edits.partition_point(|e| e.start() < range.start());
+    let hi = lo + edits[lo..].partition_point(|e| e.start() <= range.end());
+    edits[lo..hi].iter().filter(move |e| e.end() <= range.end())
 }
 
 /// Weaves `edits` into the `span` slice of `text` and returns the

@@ -169,17 +169,6 @@ pub(crate) fn placed_block(source: &Source, range: TextRange, landing: Landing) 
     }
 }
 
-/// `block`'s continuation rows moved per `travel`, every blank row
-/// passing through as written and the block borrowed where no row
-/// moves. A caller screens the block through [`spans_a_string_part`]
-/// first.
-pub(crate) fn shifted_block(block: &str, travel: Travel) -> Cow<'_, str> {
-    if travel.is_still() {
-        return Cow::Borrowed(block);
-    }
-    Cow::Owned(shifted_rows(block, travel, &[]))
-}
-
 /// `text`'s continuation rows moved per `travel`, except each row that
 /// opens inside one of `written`, which moves by `indent` alone. A
 /// `written` span is text laid out relative to indent zero, and a row
@@ -202,6 +191,17 @@ pub(crate) fn shifted_beside_written(
     let outside: Vec<bool> = inside.iter().map(|row| !row).collect();
     let moved = shifted_rows(text, travel, &inside);
     shifted_rows(&moved, Travel::rigid(indent.cast_signed()), &outside)
+}
+
+/// `block`'s continuation rows moved per `travel`, every blank row
+/// passing through as written and the block borrowed where no row
+/// moves. A caller screens the block through [`spans_a_string_part`]
+/// first.
+pub(crate) fn shifted_block(block: &str, travel: Travel) -> Cow<'_, str> {
+    if travel.is_still() {
+        return Cow::Borrowed(block);
+    }
+    Cow::Owned(shifted_rows(block, travel, &[]))
 }
 
 /// True where a string part inside `expr` itself spans rows. A stacked

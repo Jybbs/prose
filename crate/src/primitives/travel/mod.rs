@@ -264,6 +264,21 @@ mod tests {
     }
 
     #[rstest]
+    #[case::no_written_span(&[], "f(\n     a,\n   )")]
+    #[case::empty_written_span(&[(3, 3)], "f(\n     a,\n   )")]
+    #[case::row_opening_inside_the_span(&[(2, 3)], "f(\n    a,\n   )")]
+    #[case::row_opening_where_the_span_ends(&[(3, 8)], "f(\n    a,\n  )")]
+    fn shifted_beside_written_moves_a_written_row_by_the_indent_alone(
+        #[case] written: &[(usize, usize)],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            shifted_beside_written("f(\n  a,\n)", Travel::rigid(3), written, 2),
+            expected
+        );
+    }
+
+    #[rstest]
     #[case("f(a,\n  b)", 0, "f(a,\n  b)")]
     #[case("f(a,\n  b)", 3, "f(a,\n     b)")]
     #[case("f(a,\n    b)", -2, "f(a,\n  b)")]

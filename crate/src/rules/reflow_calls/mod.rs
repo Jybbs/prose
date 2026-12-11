@@ -218,6 +218,20 @@ pub(crate) struct Reshaper<'a> {
 }
 
 impl<'a> Reshaper<'a> {
+    /// `range`'s text with `edits` woven in and the span each edit's
+    /// text takes, `None` where two edits overlap.
+    fn woven(&self, range: TextRange, edits: &[Edit]) -> Option<(String, Vec<(usize, usize)>)> {
+        let (text, map) = apply_inline_edits_mapped(self.source, range, edits)?;
+        let written = map
+            .markers()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[open, close]| (open.dest().to_usize(), close.dest().to_usize()))
+            .collect();
+        Some((text, written))
+    }
+
     /// `expr`'s text once it lands per `landing`, with every call inside it
     /// exploded and, where `layout` is set, every collapsible construct laid
     /// out. `range` covers any grouping pair, an exploded closing bracket
@@ -287,18 +301,6 @@ impl<'a> Reshaper<'a> {
         }
         let text = apply_inline_edits(self.source, range, &exploder.edits);
         Some(shifted_block(&text, travel).into_owned())
-    }
-
-    /// `range`'s text with `edits` woven in and the span each edit's
-    /// text takes, `None` where two edits overlap.
-    fn woven(&self, range: TextRange, edits: &[Edit]) -> Option<(String, Vec<(usize, usize)>)> {
-        let (text, map) = apply_inline_edits_mapped(self.source, range, edits)?;
-        let written = map
-            .markers()
-            .chunks_exact(2)
-            .map(|pair| (pair[0].dest().to_usize(), pair[1].dest().to_usize()))
-            .collect();
-        Some((text, written))
     }
 }
 
