@@ -137,3 +137,4 @@ prose_harness         = { path = "../harness" }
 rand                  = "0.10.4"
 regex                 = "1.13.1"
 rstest                = { workspace = true }
+wait-timeout          = "0.2.1"
