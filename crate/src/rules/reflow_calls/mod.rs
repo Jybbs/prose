@@ -219,33 +219,6 @@ pub(crate) struct Reshaper<'a> {
 }
 
 impl<'a> Reshaper<'a> {
-    /// `range`'s text with `edits` woven in and the span each of
-    /// `opening` takes there, `None` where two edits overlap.
-    fn woven(
-        &self,
-        range: TextRange,
-        edits: &[Edit],
-        opening: &[TextRange],
-    ) -> Option<(String, Vec<(usize, usize)>)> {
-        let (text, map) = apply_inline_edits_mapped(self.source, range, edits)?;
-        let markers = map.markers();
-        let at = |offset: TextSize| {
-            if markers
-                .first()
-                .is_some_and(|marker| marker.source() <= offset)
-            {
-                shifted_past(offset, markers).to_usize()
-            } else {
-                (offset - range.start()).to_usize()
-            }
-        };
-        let written = opening
-            .iter()
-            .map(|span| (at(span.start()), at(span.end())))
-            .collect();
-        Some((text, written))
-    }
-
     /// `expr`'s text once it lands per `landing`, with every call inside it
     /// exploded and, where `layout` is set, every collapsible construct laid
     /// out. `range` covers any grouping pair, an exploded closing bracket
@@ -305,7 +278,8 @@ impl<'a> Reshaper<'a> {
         // landing indent alone.
         if rows > 0
             && rows.cast_unsigned() > landing.indent
-            && let Some((text, written)) = self.woven(range, &exploder.edits, &exploder.opening)
+            && let Some((text, written)) =
+                woven(self.source, range, &exploder.edits, &exploder.opening)
         {
             return Some(shifted_beside_written(
                 &text,
@@ -317,6 +291,33 @@ impl<'a> Reshaper<'a> {
         let text = apply_inline_edits(self.source, range, &exploder.edits);
         Some(shifted_block(&text, travel).into_owned())
     }
+}
+
+/// `range`'s text in `source` with `edits` woven in and the span each of
+/// `opening` takes there, `None` where two edits overlap.
+fn woven(
+    source: &Source,
+    range: TextRange,
+    edits: &[Edit],
+    opening: &[TextRange],
+) -> Option<(String, Vec<(usize, usize)>)> {
+    let (text, map) = apply_inline_edits_mapped(source, range, edits)?;
+    let markers = map.markers();
+    let at = |offset: TextSize| {
+        if markers
+            .first()
+            .is_some_and(|marker| marker.source() <= offset)
+        {
+            shifted_past(offset, markers).to_usize()
+        } else {
+            (offset - range.start()).to_usize()
+        }
+    };
+    let written = opening
+        .iter()
+        .map(|span| (at(span.start()), at(span.end())))
+        .collect();
+    Some((text, written))
 }
 
 /// The position a call or attribute access takes once the walk
