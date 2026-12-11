@@ -236,7 +236,7 @@ jobs:
 
   deploy:
     name            : 🪁 Deploy
-    if              : ${{ github.event_name != 'pull_request' }}
+    if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
     needs           : [checks, fit, press, render, sweep]
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu

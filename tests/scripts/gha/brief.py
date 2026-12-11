@@ -11,6 +11,7 @@ from collections.abc import Callable
 from json            import dumps
 from pathlib         import Path
 from pytest          import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
+from tomllib         import loads
 from types           import ModuleType
 from yaml            import safe_load
 
@@ -87,6 +88,18 @@ def test_a_failed_browser_row_names_its_stage(
     assert f"{stage} failed" in summary
 
 
+def test_a_failed_check_beside_a_live_preview_names_its_stage(
+    gate: Callable[..., tuple[int, str]]
+):
+    """
+    Asserts that a pull request run whose preview published and whose Render
+    row failed exits 1 and names the failed stage.
+    """
+    code, summary = gate(deploy="skipped", preview="success", render="failure")
+    assert code == 1
+    assert "Render failed" in summary
+
+
 def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     """
     Asserts that a pull request run, whose `deploy` is skipped and whose
@@ -133,6 +146,17 @@ def test_a_tools_row_installs_uv_for_its_summary():
     )
 
 
+def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
+    """
+    Asserts that `build-wheel` hands maturin the profile it was given, and
+    that the `wheel` profile turns link-time optimization off.
+    """
+    steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
+    args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
+    assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] is False
+
+
 def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
     """
     Asserts that the wheel build takes the `release` profile on a tag and
@@ -168,6 +192,15 @@ def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: 
     Asserts that each job the gate waits on fails it alone.
     """
     assert gate(**{job: "failure"})[0] == 1
+
+
+def test_no_ci_row_runs_the_debug_build():
+    """
+    Asserts that no `ci.yml` row runs `rust:build`, whose targets the suite,
+    proof, and coverage rows already compile.
+    """
+    matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
+    assert "rust:build" not in {row["task"] for row in matrix["include"]}
 
 
 def test_the_draft_summary_runs_after_a_failed_cut():
@@ -241,6 +274,17 @@ def test_the_draft_summary_names_each_outcome(
     task("gha/brief").Summary().draft()
 
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
+
+
+def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
+    """
+    Asserts that the preview publishes on a pull request alone and the
+    deploy, which waits on every check, on any other event.
+    """
+    assert JOBS["preview"]["if"].startswith(
+        "${{ github.event_name == 'pull_request' && "
+    )
+    assert JOBS["deploy"]["if"].startswith("${{ github.event_name != 'pull_request'")
 
 
 def test_the_preview_waits_on_press_alone():

@@ -191,7 +191,7 @@ class Summary:
             "deploy",
             check_mark = "✅" if published and not stage else "❌",
             stage      = stage or ("" if published else "Publish"),
-            url        = url
+            url        = url if published and not stage else ""
         )
         raise SystemExit(bool(stage) or not published)
 
