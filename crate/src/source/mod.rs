@@ -290,6 +290,12 @@ impl Source {
         Some((copy, map))
     }
 
+    /// This source reparsed with the disjoint `edits` applied, or `None`
+    /// where they overlap or the edited text does not parse.
+    pub(crate) fn edited(&self, edits: Vec<Edit>) -> Option<Self> {
+        self.editing(edits).map(|(copy, _)| copy)
+    }
+
     /// This source's buffer beside its parse mode, the pair
     /// [`build_module`](Self::build_module) rebuilds an equal source
     /// from. `SourceFile` is `Arc`-backed, so the clone is a refcount

@@ -143,17 +143,21 @@ fn zero_trips_leave_the_source_as_written_and_capped() {
     assert!(trips.fired.is_empty());
 }
 
-/// Each source settles in one run whose first trip leaves a row a later
-/// one joins.
+/// Each source settles in the one trip whose late seats judge the row a
+/// layout rule joined.
 #[rstest]
 #[case::a_chain_on_a_joined_comprehension(
     "value = [x.name\n for x in items].a(key).b(alpha).c(beta).d(e).f(g).h(i)\n",
-    2
+    1
 )]
-#[case::a_pair_around_a_joined_call("third = (\n    compute(a,\n        b)\n)\n", 2)]
+#[case::a_pair_around_a_joined_call("third = (\n    compute(a,\n        b)\n)\n", 1)]
+#[case::two_pairs_around_joined_calls(
+    "third = (\n    compute(a,\n        b)\n)\n\n\nfourth = (\n    compute(c,\n        d)\n)\n",
+    1
+)]
 #[case::a_pair_ahead_of_a_joined_statement(
     "value = (\n    compute(a,\n        b)\n); other = 1\n",
-    2
+    1
 )]
 fn the_default_rules_settle_a_later_join_in_one_run(#[case] src: &str, #[case] editing: usize) {
     let pipeline = Pipeline::with_defaults(&Config::default());
@@ -169,4 +173,70 @@ fn the_default_rules_settle_a_later_join_in_one_run(#[case] src: &str, #[case] e
     assert_eq!(settled.text(), trip.text());
     assert!(pipeline.unsettled(&settled).is_empty());
     assert!(!trips.capped);
+}
+
+/// Each way of keeping `reflow-parentheses` from a pair leaves the late
+/// seat holding it too.
+#[rstest]
+#[case::the_rule_off("third = (\n    compute(a,\n        b)\n)\n", true, false)]
+#[case::the_rule_ignored("third = (\n    compute(a,\n        b)\n)\n", false, true)]
+#[case::a_skip_directive(
+    "third = (\n    compute(a,\n        b)\n)  # prose: skip[reflow-parentheses]\n",
+    false,
+    false
+)]
+fn the_late_seat_keeps_a_pair_the_first_seat_is_kept_from(
+    #[case] src: &str,
+    #[case] disabled: bool,
+    #[case] ignored: bool,
+) {
+    let mut config = Config::default();
+    config.rules.reflow_parentheses.enabled = !disabled;
+    let ignore: Vec<RuleId> = if ignored {
+        vec![RuleId::from("reflow-parentheses")]
+    } else {
+        Vec::new()
+    };
+    let pipeline = Pipeline::with_filters(&config, &[], &ignore);
+
+    let (formatted, _, _) = pipeline.run(parse(src)).expect("the run succeeds");
+
+    assert!(
+        formatted.text().starts_with("third = ("),
+        "{}",
+        formatted.text()
+    );
+}
+
+/// Each source main settles in one trip prints as that trip prints it.
+#[rstest]
+#[case::a_pair_whose_joined_row_runs_past_the_budget(
+    "result = compute(alpha, key=(\n    (compute(beta_value, k1=beta_value, **{\"z\": a}) or (\n    a\n))\n))\n",
+    62,
+    "result = compute(\n    alpha,\n    key = (\n        (compute(\n             beta_value,\n             k1 = beta_value,\n             **{\"z\": a}\n         ) or a)\n    )\n)\n"
+)]
+#[case::a_stacked_chain_closing_under_its_pair(
+    "def f():\n    return (\n        table[alpha, a].run((\n  fetch(gamma_value_name).first(a,\n  a).second(gamma_value_name).third(alpha, k1=\"text\", **{\"z\": alpha}).fourth().fifth(\n    a, alpha, 0)\n).run(\n    [item.name for item in fetch(key)][item.name, beta_value],\n    {gamma_value_name for item in \"text\" if key},\n    (a)\n),\n k1=a, **{\"z\": (fetch(\"text\", k1=key, **{\"z\": beta_value})[\n  gamma_value_name, 0] or [item.name for item in fetch(gamma_value_name)].first(a,\n    k1=gamma_value_name).second(\"text\",\n  beta_value\n ))})\n    )\n",
+    76,
+    "def f():\n    return table[alpha, a].run(\n        fetch(gamma_value_name).first(a, a).second(gamma_value_name).third(\n            alpha,\n            k1 = \"text\",\n            **{\"z\": alpha}\n        ).fourth().fifth(a, alpha, 0).run(\n            [item.name for item in fetch(key)][item.name, beta_value],\n            {gamma_value_name for item in \"text\" if key},\n            a\n        ),\n        k1 = a,\n        **{\n            \"z\": fetch(\"text\", k1=key, **{\"z\": beta_value})[\n                gamma_value_name, 0] or (\n                    [item.name for item in fetch(gamma_value_name)]\n                    .first(a, k1=gamma_value_name)\n                    .second(\"text\", beta_value)\n            )\n        }\n    )\n"
+)]
+fn the_default_rules_print_what_one_trip_settles_as_it_prints_it(
+    #[case] src: &str,
+    #[case] width: usize,
+    #[case] expected: &str,
+) {
+    let config = Config {
+        code_line_length: std::num::NonZeroUsize::new(width),
+        ..Config::default()
+    };
+    let pipeline = Pipeline::with_defaults(&config);
+
+    for newline in ["\n", "\r\n"] {
+        let (settled, _, trips) = pipeline
+            .run(parse(&src.replace('\n', newline)))
+            .expect("the run succeeds");
+
+        assert_eq!(settled.text(), expected.replace('\n', newline));
+        assert!(!trips.capped);
+    }
 }

@@ -123,11 +123,17 @@ impl Pipeline {
         let mut diagnostics = Vec::new();
         let mut edits_at = None;
         for (seat, rule) in self.rules.iter().enumerate() {
+            let reports = rule.reports_as_written();
+            if !reports && edits_at.is_some() {
+                continue;
+            }
             let groups = prepared_groups(&**rule, source);
             if !groups.is_empty() {
                 edits_at.get_or_insert(seat);
             }
-            diagnostics.extend(format_diagnostics(&**rule, groups));
+            if reports {
+                diagnostics.extend(format_diagnostics(&**rule, groups));
+            }
         }
         diagnostics.extend(settled_lints(&self.rules, source));
         (diagnostics, edits_at)

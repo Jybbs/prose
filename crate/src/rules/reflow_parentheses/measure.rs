@@ -73,7 +73,20 @@ impl Shedder<'_> {
     /// [`narrowing_edits_within`] take off it. `None` for an interior no
     /// fold joins.
     fn joined_width(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<usize> {
-        let bare = candidate.bare.as_ref()?;
+        let Some(bare) = candidate.bare.as_ref() else {
+            let expr = candidate.expr;
+            return (self.one_row.closes() && matches!(expr, Expr::Call(_)))
+                .then(|| self.one_row.condensed(self.source, expr, expr.into()))
+                .flatten()
+                .map(|form| {
+                    settled_width(
+                        self.source,
+                        self.padding,
+                        candidate.inner,
+                        display_width(&form) + candidate.flush.spaces(),
+                    ) - shed_columns(candidate.inner, candidates)
+                });
+        };
         let narrowed: usize = if candidate.sheds {
             narrowing_edits_within(self.source, candidate.expr, self.padding)
                 .iter()
