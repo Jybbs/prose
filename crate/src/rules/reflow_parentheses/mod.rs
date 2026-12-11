@@ -38,9 +38,9 @@ use crate::{
     },
     rules::{
         Rule, RuleId, align_equals::AlignEquals, prefer_fstring::PreferFstring,
-        reflow_calls::ReflowCalls,
-        reflow_collections::ReflowCollections, shed_super_args::ShedSuperArgs,
-        simplify_comprehensions::SimplifyComprehensions, stack_method_chains::StackMethodChains,
+        reflow_calls::ReflowCalls, reflow_collections::ReflowCollections,
+        shed_super_args::ShedSuperArgs, simplify_comprehensions::SimplifyComprehensions,
+        stack_method_chains::StackMethodChains,
     },
     source::Source,
 };
@@ -228,7 +228,12 @@ impl ReflowSpanningParentheses {
         let Some(padding) = &self.padding else {
             return pairs;
         };
-        let padded = outermost(prepared_groups(padding, source).into_iter().flatten().collect());
+        let padded = outermost(
+            prepared_groups(padding, source)
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
         let Some(landed) = source.edited(padded) else {
             return pairs;
         };
