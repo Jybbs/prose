@@ -97,7 +97,7 @@ impl ReflowSpanningParentheses {
 
     pub(crate) const PRESERVES_BINDINGS: bool = false;
 
-    pub(crate) const PRESERVES_TREE: bool = false;
+    pub(crate) const PRESERVES_TREE: bool = true;
 
     pub(crate) fn from_config(config: &Config) -> Self {
         let rules = &config.rules;
@@ -822,7 +822,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::fractured_call_rejoining_inside("value = (\n    compute(a,\n        b)\n)\n", true)]
     #[case::fractured_dict_rejoining_inside(
         &format!("value_{} = (\n    {{\"alpha\": 1,\n     \"delta\": 2}}\n)\n", "k".repeat(60)),
         true
@@ -1271,6 +1270,10 @@ mod tests {
     #[case::call_on_a_fractured_dict(
         "value = (\n    {\"alpha\": 1,\n     \"delta\": 2}.get(key)\n)\n",
         "value = {\"alpha\": 1, \"delta\": 2}.get(key)\n"
+    )]
+    #[case::fractured_call_rejoining_inside(
+        "value = (\n    compute(a,\n        b)\n)\n",
+        "value = compute(a, b)\n"
     )]
     #[case::fractured_call_holding_a_call_ahead_of_its_break(
         "value = (\n    compute(inner(a),\n        b)\n)\n",
