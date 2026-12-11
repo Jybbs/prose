@@ -1,4 +1,4 @@
-import { createMarkdownRenderer, disposeMdItInstance, type MarkdownRenderer } from 'vitepress'
+import { createMarkdownRenderer, type MarkdownRenderer } from 'vitepress'
 
 import { codeUnitPlugin }                         from './code-operators.ts'
 import { inlineNodes, type InlineNode }           from './inline-nodes.ts'
@@ -19,15 +19,14 @@ type Walked<T, K extends string & keyof T> = Suffixed<T, K, 'Nodes', InlineNode[
 let renderer: Promise<MarkdownRenderer> | undefined
 
 // VitePress keeps one renderer per process and returns it to any later caller
-// whatever options that caller passes, so the build starts from a disposed
-// instance and every caller shares this one result.
+// whatever options that caller passes, so a site build renders every loader's
+// fields with the page renderer, and every caller in this module shares one result.
 export function getRenderer(): Promise<MarkdownRenderer> {
   renderer ??= buildRenderer()
   return renderer
 }
 
 async function buildRenderer(): Promise<MarkdownRenderer> {
-  disposeMdItInstance()
   const md = await createMarkdownRenderer(pagesDir(import.meta.url), {
     codeTransformers  : [(await TokenClasses.read()).transformer()],
     colorReplacements : SHIKI_COLOR_REPLACEMENTS,

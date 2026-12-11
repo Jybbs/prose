@@ -93,6 +93,7 @@ export default defineConfig({
     resolveSnapshotPath : (testPath, extension) => testPath + extension,
     restoreMocks        : true,
     root                : path.dirname(import.meta.dirname),
+    sequence            : { shuffle: { files: true, tests: false } },
     unstubEnvs          : true,
     unstubGlobals       : true,
 
