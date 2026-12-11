@@ -151,6 +151,10 @@ fn zero_trips_leave_the_source_as_written_and_capped() {
     1
 )]
 #[case::a_pair_around_a_joined_call("third = (\n    compute(a,\n        b)\n)\n", 1)]
+#[case::two_pairs_around_joined_calls(
+    "third = (\n    compute(a,\n        b)\n)\n\n\nfourth = (\n    compute(c,\n        d)\n)\n",
+    1
+)]
 #[case::a_pair_ahead_of_a_joined_statement(
     "value = (\n    compute(a,\n        b)\n); other = 1\n",
     1

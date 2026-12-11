@@ -574,6 +574,29 @@ mod tests {
         testing::{applied_text, parse},
     };
 
+    /// Every spanning pair landed beside the others prints as it prints
+    /// alone.
+    #[rstest]
+    #[case::exploded_calls(
+        "third = (\n    compute(\n        alpha,\n        beta\n    )\n)\n\n\nfourth = (\n    compute(\n        gamma,\n        delta\n    )\n)\n"
+    )]
+    #[case::lists(
+        "third = (\n    [\n        alpha,\n        beta\n    ]\n)\n\n\nfourth = (\n    [\n        gamma,\n        delta\n    ]\n)\n"
+    )]
+    fn the_pairs_land_together_as_each_alone(#[case] src: &str) {
+        let rule = ReflowSpanningParentheses::from_config(&Config::default());
+        let source = parse(src);
+        let pairs = prepared_groups(&rule.pairs, &source);
+        let mut alone: Vec<Vec<Edit>> = pairs
+            .iter()
+            .cloned()
+            .map(|group| rule.printed(&source, group))
+            .collect();
+        alone.sort_by_key(|group| group.first().map(Edit::start));
+
+        assert_eq!(rule.printed_together(&source, pairs), Some(alone));
+    }
+
     /// The paired `dict(...)` values the cost test generates.
     const PAIRED_DICT_CALLS: usize = 500;
 
