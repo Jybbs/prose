@@ -190,7 +190,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
     ],
     "imperative": "open a grouping pair standing across rows onto the row of its statement",
     "position": 21,
-    "preserves_tree": false,
+    "preserves_tree": true,
     "slug": "reflow-spanning-parentheses"
   },
   {
