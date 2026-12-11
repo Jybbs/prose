@@ -153,7 +153,7 @@ mod tests {
         let mut config = Config::default();
         config.rules.reflow_spanning_parentheses.enabled = late_seat;
         let pipeline = build_pipeline(directory, &config, &harness);
-        let src = "third = (\n    compute(a,\n        b)\n)\n";
+        let src = "third = (\n    compute(a,\n        b).attr\n)\n";
 
         let (formatted, _, trips) = pipeline
             .run(src.parse().expect("it parses"))
