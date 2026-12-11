@@ -79,3 +79,7 @@ codegen-units = 1
 inherits      = "release"
 lto           = false
 strip         = "debuginfo"
+
+[profile.wheel]
+inherits = "release"
+lto      = false

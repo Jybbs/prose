@@ -212,15 +212,15 @@ jobs:
           mise run site:provision
           mise run site:render
 
-  deploy:
-    name            : 🪁 Deploy
-    if              : *ready
-    needs           : [checks, fit, press, render, sweep]
+  preview:
+    name            : 🪁 Preview
+    if              : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    needs           : press
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
-    steps:
+    steps: &publish
       - name : Download the site bundle
         uses : *download
         with : { name: *bundle, path: *dist }
@@ -233,6 +233,16 @@ jobs:
           apiToken        : ${{ secrets.CLOUDFLARE_TOKEN }}
           command         : pages deploy site/.vitepress/dist --project-name=prose --branch=${{ env.REF }} --commit-dirty=true
           wranglerVersion : "4.164.0"
+
+  deploy:
+    name            : 🪁 Deploy
+    if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
+    needs           : [checks, fit, press, render, sweep]
+    outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps: *publish
 
   prune:
     name            : 🍂 Prune
@@ -299,7 +309,7 @@ jobs:
   gate:
     name            : 🗞️ Brief
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [checks, deploy, fit, press, render, sweep]
+    needs           : [checks, deploy, fit, preview, press, render, sweep]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 

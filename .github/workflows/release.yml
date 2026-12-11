@@ -85,6 +85,7 @@ jobs:
           command   : build
           manylinux : ${{ matrix.manylinux }}
           name      : ${{ matrix.name }}
+          profile   : ${{ github.ref_type == 'tag' && 'release' || 'wheel' }}
           save      : *no-save
           target    : ${{ matrix.target }}
 
@@ -109,7 +110,7 @@ jobs:
   validate:
     name            : 🕯️ Validate
     if              : *ready
-    needs           : [build, plan, sdist]
+    needs           : [build, plan]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
@@ -128,7 +129,7 @@ jobs:
   publish:
     name            : 📯 Publish to PyPI
     if              : ${{ github.ref_type == 'tag' && !github.event.pull_request.draft }}
-    needs           : validate
+    needs           : [build, sdist, validate]
     permissions     : { attestations: write, id-token: write }
     runs-on         : *ubuntu
     timeout-minutes : *timeout

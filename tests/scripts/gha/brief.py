@@ -2,24 +2,34 @@
 Pins the Deploy and Warm gates `gha:brief` renders, reading the jobs each
 judges from the `gate` job's `needs` in `deploy.yml` and `warm.yml`, so a
 row the workflow waits on and the verdict leaves out fails here, the line
-the Draft summary renders for each outcome `gha:cut` emits, and the workflow
-token the Deploy site build reads GitHub with.
+the Draft summary renders for each outcome `gha:cut` emits, the workflow
+token the Deploy site build reads GitHub with, and the job dependencies and
+build profile the Deploy, Release, and CI workflows declare.
 """
 
 from collections.abc import Callable
 from json            import dumps
 from pathlib         import Path
 from pytest          import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
+from tomllib         import loads
 from types           import ModuleType
 from yaml            import safe_load
 
-ROOT   = Path(__file__).resolve().parents[3]
-COMMIT = "[`abcdef0`](https://example.test/owner/repo/commit/abcdef012345)"
-CUT    = safe_load((ROOT / ".github/workflows/draft.yml").read_text())["jobs"]["cut"]
-DRAFT  = "https://example.test/owner/repo/releases/tag/untagged-1"
-JOBS   = safe_load((ROOT / ".github/workflows/deploy.yml").read_text())["jobs"]
-URL    = "https://preview.example.test"
-WARM   = safe_load((ROOT / ".github/workflows/warm.yml").read_text())["jobs"]
+ROOT    = Path(__file__).resolve().parents[3]
+COMMIT  = "[`abcdef0`](https://example.test/owner/repo/commit/abcdef012345)"
+CUT     = safe_load((ROOT / ".github/workflows/draft.yml").read_text())["jobs"]["cut"]
+DRAFT   = "https://example.test/owner/repo/releases/tag/untagged-1"
+JOBS    = safe_load((ROOT / ".github/workflows/deploy.yml").read_text())["jobs"]
+RELEASE = safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+URL     = "https://preview.example.test"
+WARM    = safe_load((ROOT / ".github/workflows/warm.yml").read_text())["jobs"]
+
+
+def load(path: str) -> dict:
+    """
+    Parses the YAML file at `path` under the repository root.
+    """
+    return safe_load((ROOT / path).read_text())
 
 
 @fixture
@@ -30,8 +40,9 @@ def gate(
 ) -> Callable[..., tuple[int, str]]:
     """
     Builds a function running the Deploy gate with each job the workflow's
-    gate needs passing unless named, and returning the exit code and the
-    summary it printed.
+    gate needs passing unless named, the pull request's `preview` skipped
+    as on a push to `main`, and returning the exit code and the summary
+    it printed.
     """
     monkeypatch.chdir(ROOT)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
@@ -46,10 +57,11 @@ def gate(
         Runs the gate over `results`, a job's result by its name.
         """
         needs = {job: {
-            "result": results.get(job, "success")
+            "result": results.get(job, "skipped" if job == "preview" else "success")
         } for job in JOBS["gate"]["needs"]}
-        if needs["deploy"]["result"] == "success":
-            needs["deploy"]["outputs"] = {"url": URL}
+        for job in ("deploy", "preview"):
+            if needs[job]["result"] == "success":
+                needs[job]["outputs"] = {"url": URL}
         monkeypatch.setenv("NEEDS", dumps(needs))
         with raises(SystemExit) as stopped:
             brief.Summary().deploy()
@@ -76,6 +88,95 @@ def test_a_failed_browser_row_names_its_stage(
     assert f"{stage} failed" in summary
 
 
+def test_a_failed_check_beside_a_live_preview_names_its_stage(
+    gate: Callable[..., tuple[int, str]]
+):
+    """
+    Asserts that a pull request run whose preview published and whose Render
+    row failed exits 1 and names the failed stage.
+    """
+    code, summary = gate(deploy="skipped", preview="success", render="failure")
+    assert code == 1
+    assert "Render failed" in summary
+
+
+def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a pull request run, whose `deploy` is skipped and whose
+    `preview` published, exits 0 on the preview's URL.
+    """
+    code, summary = gate(deploy="skipped", preview="success")
+    assert code == 0
+    assert URL in summary
+
+
+def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run where neither publishing job succeeded fails at the
+    Publish stage.
+    """
+    code, summary = gate(deploy="skipped", preview="skipped")
+    assert code == 1
+    assert "Publish failed" in summary
+
+
+@mark.parametrize("result", ["cancelled", "failure"])
+def test_a_failed_publish_fails_the_gate_beside_a_published_one(
+    gate   : Callable[..., tuple[int, str]],
+    result : str
+):
+    """
+    Asserts that a publishing job that failed or was cancelled fails the
+    gate even where the other publishing job succeeded.
+    """
+    code, summary = gate(deploy="success", preview=result)
+    assert code == 1
+    assert summary.count("❌") == 1
+
+
+def test_a_tools_row_installs_uv_for_its_summary():
+    """
+    Asserts that `provision-cargo` installs uv beside the tools a row names,
+    since the row's summary step runs `gha:brief` through `uv run --script`.
+    """
+    steps   = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
+    install = next(step for step in steps if step["name"] == "Install mise tools")
+    assert install["with"]["install_args"] == (
+        "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
+    )
+
+
+def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
+    """
+    Asserts that `build-wheel` hands maturin the profile it was given, and
+    that the `wheel` profile turns link-time optimization off.
+    """
+    steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
+    args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
+    assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] is False
+
+
+def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
+    """
+    Asserts that the wheel build takes the `release` profile on a tag and
+    the `wheel` profile, which skips fat link-time optimization, elsewhere.
+    """
+    step = next(s for s in RELEASE["build"]["steps"] if "profile" in s.get("with", {}))
+    assert step["with"]["profile"] == (
+        "${{ github.ref_type == 'tag' && 'release' || 'wheel' }}"
+    )
+
+
+def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run whose every row passed exits 0 on the live preview.
+    """
+    code, summary = gate()
+    assert code == 0
+    assert URL in summary
+
+
 @mark.parametrize("job", ["fit", "render", "sweep"])
 def test_a_failed_browser_row_withholds_the_publish(job: str):
     """
@@ -93,18 +194,22 @@ def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: 
     assert gate(**{job: "failure"})[0] == 1
 
 
-def test_a_tools_row_installs_uv_for_its_summary():
+def test_no_ci_row_runs_the_debug_build():
     """
-    Asserts that `provision-cargo` installs uv beside the tools a row names,
-    since the row's summary step runs `gha:brief` through `uv run --script`.
+    Asserts that no `ci.yml` row runs `rust:build`, whose targets the suite,
+    proof, and coverage rows already compile.
     """
-    steps = safe_load(
-        (ROOT / ".github/actions/provision-cargo/action.yml").read_text()
-    )["runs"]["steps"]
-    install = next(step for step in steps if step["name"] == "Install mise tools")
-    assert install["with"]["install_args"] == (
-        "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
-    )
+    matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
+    assert "rust:build" not in {row["task"] for row in matrix["include"]}
+
+
+def test_the_draft_summary_runs_after_a_failed_cut():
+    """
+    Asserts that the Draft summary step runs unless the run was cancelled,
+    so a cut that failed still renders its line.
+    """
+    steps = {step["name"]: step for step in CUT["steps"]}
+    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -171,22 +276,36 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
-def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
+def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
     """
-    Asserts that a run whose every row passed exits 0 on the live preview.
+    Asserts that the preview publishes on a pull request alone and the
+    deploy, which waits on every check, on any other event.
     """
-    code, summary = gate()
-    assert code == 0
-    assert URL in summary
+    assert JOBS["preview"]["if"].startswith(
+        "${{ github.event_name == 'pull_request' && "
+    )
+    assert JOBS["deploy"]["if"].startswith("${{ github.event_name != 'pull_request'")
 
 
-def test_the_draft_summary_runs_after_a_failed_cut():
+def test_the_preview_waits_on_press_alone():
     """
-    Asserts that the Draft summary step runs unless the run was cancelled,
-    so a cut that failed still renders its line.
+    Asserts that the pull request preview reads only the pressed bundle.
     """
-    steps = {step["name"]: step for step in CUT["steps"]}
-    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
+    assert JOBS["preview"]["needs"] == "press"
+
+
+def test_the_settle_row_proves_under_the_probe_profile():
+    """
+    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
+    for a row carrying `probe`, and that the settle row carries it.
+    """
+    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
+    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
+    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
+    assert run["env"]["PROSE_PROOF_PROFILE"] == (
+        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    )
+    assert rows["rust:proof settle"]["probe"] == "true"
 
 
 @mark.usefixtures("gate")
@@ -262,7 +381,7 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     with `-c --report-file`, so sibling tasks all report, and that a step
     after it lists them even once the task failed.
     """
-    flow  = safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())
+    flow  = load(f".github/workflows/{workflow}.yml")
     steps = flow["jobs"]["check" if workflow == "ci" else "checks"]["steps"]
     run   = next(step for step in steps if "--report-file" in step.get("run", ""))
     after = steps[steps.index(run) + 1]
@@ -276,33 +395,6 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
-def test_the_settle_row_proves_under_the_probe_profile():
-    """
-    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
-    for a row carrying `probe`, and that the settle row carries it.
-    """
-    job  = safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["check"]
-    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
-    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
-    assert run["env"]["PROSE_PROOF_PROFILE"] == (
-        "${{ matrix.probe == 'true' && 'probe' || '' }}"
-    )
-    assert rows["rust:proof settle"]["probe"] == "true"
-
-
-@mark.parametrize("action", ["provision-cargo", "provision-uv"])
-def test_each_provision_action_checks_the_projects_conditions(action: str):
-    """
-    Asserts that each provision action runs `mise doctor project` as a step
-    off Windows, where the doctor checks hold no shell.
-    """
-    steps = safe_load(
-        (ROOT / f".github/actions/{action}/action.yml").read_text()
-    )["runs"]["steps"]
-    doctor = [step for step in steps if step.get("run") == "mise doctor project"]
-    assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
-
-
 def test_the_site_build_reads_github_with_the_workflow_token():
     """
     Asserts that the Deploy step building the site passes the workflow token
@@ -312,3 +404,23 @@ def test_the_site_build_reads_github_with_the_workflow_token():
     assert steps["Build the site and check internal links"]["env"] == {
         "GITHUB_TOKEN": "${{ github.token }}"
     }
+
+
+@mark.parametrize("action", ["provision-cargo", "provision-uv"])
+def test_each_provision_action_checks_the_projects_conditions(action: str):
+    """
+    Asserts that each provision action runs `mise doctor project` as a step
+    off Windows, where the doctor checks hold no shell.
+    """
+    steps  = load(f".github/actions/{action}/action.yml")["runs"]["steps"]
+    doctor = [step for step in steps if step.get("run") == "mise doctor project"]
+    assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
+
+
+def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact():
+    """
+    Asserts that the smoke test waits on the wheels alone while the publish
+    job still waits on every wheel, the sdist, and the smoke test.
+    """
+    assert "sdist" not in RELEASE["validate"]["needs"]
+    assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
