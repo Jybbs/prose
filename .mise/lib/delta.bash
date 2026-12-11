@@ -34,18 +34,17 @@ fail_width() {
   exit 1
 }
 
-format_tagged() {
-  local side="$1" binary="$2" width="$3" target="$4" status=0
+format_side() {
+  local side="$1" binary="$2" width="$3" target="$4" work="$5" status=0
   local record="$stage/.git/$side-$width"
-  staged reset --hard -q pristine
   printf '%s\n' \
     "code-line-length = $width" \
     'report-unstable-output = false' \
     "target-version = \"$target\"" \
-    > "$stage/prose.toml"
-  "$binary" format --no-cache --output-format json "$stage" \
+    > "$work/prose.toml"
+  "$binary" format --no-cache --output-format json "$work" \
     2> "$record.log" \
-    | jq --arg stage "$stage/" -c '
+    | jq --arg stage "$work/" -c '
         if .kind == "summary" then select(.schema_version == 1)
         else {code, filename: (.filename | ltrimstr($stage))} end' \
     > "$record.ndjson" || status=$?
@@ -53,16 +52,39 @@ format_tagged() {
   jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
     "$record.ndjson" > /dev/null \
     || fail_width "$binary visited no file" "$width" "$record"
-  staged commit --allow-empty -am "$side at width $width" -q
-  staged tag -f "$side-$width" > /dev/null
+  git_in "$work" commit --allow-empty -am "$side at width $width" -q
+  staged tag -f "$side-$width" "$(git_in "$work" rev-parse HEAD)" > /dev/null
+  staged worktree remove --force "$work"
 }
 
 format_widths() {
-  local width
+  local target="$1" pair pid pids=() width work failed=0
+  shift
   for width in $(delta_widths); do
-    printf '%s at width %s\n' "$1" "$width"
-    format_tagged "$1" "$2" "$width" "$3"
+    for pair in "$@"; do
+      printf '%s at width %s\n' "${pair%%=*}" "$width"
+      work=$(scratch_dir "delta-${pair%%=*}-$width")
+      staged worktree add -q --detach "$work" pristine
+      format_side "${pair%%=*}" "${pair#*=}" "$width" "$target" "$work" &
+      pids+=("$!")
+    done
   done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  (( ! failed ))
+}
+
+git_in() {
+  local dir="$1"
+  shift
+  git -C "$dir" \
+    -c commit.gpgsign=false \
+    -c gc.auto=0 \
+    -c tag.gpgsign=false \
+    -c user.email=delta@prose.fyi \
+    -c user.name=prose-delta \
+    "$@"
 }
 
 stage_corpus() {
@@ -81,11 +103,5 @@ stage_corpus() {
 }
 
 staged() {
-  git -C "$stage" \
-    -c commit.gpgsign=false \
-    -c gc.auto=0 \
-    -c tag.gpgsign=false \
-    -c user.email=delta@prose.fyi \
-    -c user.name=prose-delta \
-    "$@"
+  git_in "$stage" "$@"
 }

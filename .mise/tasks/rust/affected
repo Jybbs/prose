@@ -21,9 +21,10 @@ changed=$(
 if [[ -z $changed ]]; then
   echo "No Rust file changed since origin/main"
 else
-  split_suite cargo_test
+  split_suite nextest
+  doc_test
 fi
 
 if [[ -n $(changed_paths Cargo.lock Cargo.toml $reach) ]]; then
-  cargo_test --locked --package prose_wasm
+  nextest --locked --package prose_wasm
 fi

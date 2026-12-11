@@ -1,5 +1,6 @@
 """
-Pins the `cargo test` runs of `rust:test` and the arguments it hands them.
+Pins the `cargo nextest` and doctest runs of `rust:test` and the arguments
+they take.
 """
 
 from collections.abc import Callable
@@ -7,8 +8,9 @@ from pytest          import mark, param
 from shlex           import join
 
 RUNS = [
-    "cargo test --exclude prose_wasm --locked --workspace",
-    "cargo test --locked --package prose_wasm"
+    "cargo nextest run --no-tests=pass --exclude prose_wasm --locked --workspace",
+    "cargo nextest run --no-tests=pass --locked --package prose_wasm",
+    "cargo test --doc --exclude prose_wasm --locked --workspace"
 ]
 
 

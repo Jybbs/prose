@@ -1,0 +1,4 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE description = "Build the `prose` binary in debug mode"
+
+cargo build --bin prose --locked --package prose

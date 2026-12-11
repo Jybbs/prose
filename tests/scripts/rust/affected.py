@@ -7,8 +7,12 @@ from collections.abc import Callable
 from pytest          import mark, param
 from subprocess      import CompletedProcess
 
-SUITE = ["cargo test --bins --exclude prose_wasm --lib --locked --workspace"]
-WASM  = [*SUITE, "cargo test --locked --package prose_wasm"]
+SUITE = [
+    "cargo nextest run --no-tests=pass --bins --exclude prose_wasm --lib --locked"
+    " --workspace",
+    "cargo test --doc --exclude prose_wasm --locked --workspace"
+]
+WASM  = [*SUITE, "cargo nextest run --no-tests=pass --locked --package prose_wasm"]
 
 
 @mark.parametrize(
