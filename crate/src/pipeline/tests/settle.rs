@@ -12,6 +12,22 @@ fn run_opens_the_last_trips_diagnostics_after_every_earlier_trips() {
 }
 
 #[test]
+fn run_opens_a_last_trip_that_restores_its_text_after_the_earlier_trips() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(prefix_rule("a-to-x", "a", "x")),
+        Box::new(prefix_rule("x-to-y", "x", "y")),
+        Box::new(prefix_rule("y-to-x", "y", "x")),
+    ]);
+
+    let (source, diagnostics, trips) = pipeline.run(parse("a = 1\n")).expect("the run settles");
+
+    assert_eq!(source.text(), "x = 1\n");
+    assert!(!trips.capped);
+    assert_eq!(diagnostics.len(), 5);
+    assert_eq!(trips.last_trip_at, 3);
+}
+
+#[test]
 fn settle_report_holds_the_first_editing_rule_as_its_witness() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(never_settles("first")),

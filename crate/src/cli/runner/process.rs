@@ -155,8 +155,8 @@ pub(super) fn process_path(
         // A write-back module run marks the bytes it is about to land, so
         // the next run holding them re-keys to this entry and, where its
         // last trip still edits, names the rules editing the marked bytes.
-        // A run that settled stores those bytes' own entry as well, so the
-        // next run reads it instead of running every rule to the same end.
+        // A run that settled stores an unchanged entry for those bytes as
+        // well, holding the diagnostics a run over them reports.
         if let Rewrite::Changed(kind) = rewrite
             && pass.write_back()
             && !source_type.is_ipynb()
@@ -433,26 +433,8 @@ mod tests {
 
     #[test]
     fn a_marked_output_the_next_run_rewrites_proves_the_defect() {
-        let tmp = TempDir::new().expect("tempdir");
-        let path = tmp.path().join("a.py");
-        fs_err::write(&path, "x = 1\n").expect("writes the seed");
-        // Each run opens the cache afresh, as the CLI does, so the second
-        // reads the ledger the first appended to.
-        let run = || {
-            let resolver =
-                ConfigResolver::over(Resolved::over(Pipeline::from_rules(vec![Box::new(
-                    never_settles("widener"),
-                )])));
-            let setup = RunSetup {
-                cache: Some(Cache::in_store(tmp.path().join("cache"))),
-                cwd: resolver.seed(&Config::default()),
-                resolver,
-                verbose: false,
-            };
-            process_path(&path, PySourceType::Python, &setup, Pass::Rewrite)
-        };
+        let [first, second] = landed_twice(endless, "x = 1\n");
 
-        let first = run();
         assert_matches!(
             &first,
             FileOutcome::Done {
@@ -462,9 +444,6 @@ mod tests {
             } if kind.written() == "yyyyyyyyy = 1\n" && report.first == kind.written(),
             "the run whose every trip edits marks its output and reports it",
         );
-
-        fs_err::write(&path, "yyyyyyyyy = 1\n").expect("lands the rewrite");
-        let second = run();
         assert_matches!(
             &second,
             FileOutcome::Done {
@@ -475,9 +454,16 @@ mod tests {
         );
     }
 
-    /// Writes `seed`, runs `pipeline` over it under `pass` twice, the
-    /// landed bytes between the runs, and returns each run's outcome.
-    fn landed_twice(pipeline: impl Fn() -> Pipeline, seed: &str, pass: Pass) -> [FileOutcome; 2] {
+    /// A pipeline whose rule edits on every trip, so no run settles.
+    fn endless() -> Pipeline {
+        Pipeline::from_rules(vec![Box::new(never_settles("widener"))])
+    }
+
+    /// Writes `seed`, runs `pipeline` over it as a `format` run twice, the
+    /// landed bytes between the runs, and returns each run's outcome. Each
+    /// run opens the cache afresh, as the CLI does, so the second reads the
+    /// ledger the first appended to.
+    fn landed_twice(pipeline: impl Fn() -> Pipeline, seed: &str) -> [FileOutcome; 2] {
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("a.py");
         fs_err::write(&path, seed).expect("writes the seed");
@@ -489,7 +475,7 @@ mod tests {
                 resolver,
                 verbose: false,
             };
-            process_path(&path, PySourceType::Python, &setup, pass)
+            process_path(&path, PySourceType::Python, &setup, Pass::Rewrite)
         };
         let first = run();
         if let FileOutcome::Done {
@@ -504,7 +490,7 @@ mod tests {
 
     #[test]
     fn a_settled_rewrite_stores_the_entry_its_output_reads() {
-        let [first, second] = landed_twice(|| stepping(2), "a = 1\n", Pass::Rewrite);
+        let [first, second] = landed_twice(|| stepping(2), "a = 1\n");
 
         assert_matches!(
             &first,
@@ -526,11 +512,7 @@ mod tests {
 
     #[test]
     fn a_capped_rewrite_stores_no_entry_for_its_output() {
-        let [_, second] = landed_twice(
-            || Pipeline::from_rules(vec![Box::new(never_settles("widener"))]),
-            "a = 1\n",
-            Pass::Rewrite,
-        );
+        let [_, second] = landed_twice(endless, "a = 1\n");
 
         assert_matches!(&second, FileOutcome::Done { cached: false, .. });
     }
