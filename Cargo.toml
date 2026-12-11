@@ -8,6 +8,7 @@ fs-err                = "3.3.2"
 ignore                = "0.4.34"
 insta                 = { version = "1.49.0", features = ["glob", "yaml"] }
 itertools             = "0.15.0"
+rand                  = "0.10.4"
 rayon                 = "1.12.0"
 rstest                = "0.28.0"
 ruff_diagnostics      = "=0.0.22"
