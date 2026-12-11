@@ -122,6 +122,7 @@ mod tests {
     #[case("(\n    alpha,\n    beta,\n)", true)]
     #[case("[1,\n 2]", false)]
     #[case("[1,\r 2]", false)]
+    #[case("[1,\n    2,\n]", false)]
     #[case("(\n    value,)", false)]
     #[case("(1,\n    2,\n    3)", false)]
     #[case("{\n}", false)]
