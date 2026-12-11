@@ -132,6 +132,13 @@ impl<'a> Exploder<'a> {
             )
     }
 
+    /// True where [`Self::indent_for`] reads this walk's own indent for
+    /// `offset`, the row it settles on being the one the region opens on.
+    pub(super) fn opens_region_row(&self, offset: TextSize) -> bool {
+        let anchor = self.settled_row_anchor(offset).max(self.region.start());
+        self.indent.is_some() && self.source.same_line(self.region.start(), anchor)
+    }
+
     /// The indent of the row `offset` settles on, which an exploded
     /// closing bracket drops to where `offset` opens a construct: this
     /// walk's own indent where that row is the one the region opens on,

@@ -293,6 +293,7 @@ impl<'a> Exploder<'a> {
             edits: Vec::new(),
             indent,
             line_shift,
+            opening: Vec::new(),
             origin_column: column,
             region: value.range(),
             tail,
@@ -406,6 +407,7 @@ impl<'a> Exploder<'a> {
             let mut walk = Exploder {
                 edits: Vec::new(),
                 indent: Some(indent),
+                opening: Vec::new(),
                 origin_column: indent.saturating_add_signed(self.line_shift),
                 region: element.range(),
                 tail: 0,
@@ -422,6 +424,9 @@ impl<'a> Exploder<'a> {
         // The rendered list already carries every nested reshape, so the
         // arguments go unwalked.
         if let Some(text) = self.explode_args(call, column) {
+            if self.opens_region_row(call.arguments.start()) {
+                self.opening.push(call.arguments.range());
+            }
             self.replace(call.arguments.range(), text);
             return;
         }

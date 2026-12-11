@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_calls/exploded_call_seats_after_an_indented_opener/input.py
+---
+reflow-collections@5..56

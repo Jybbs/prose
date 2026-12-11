@@ -32,7 +32,7 @@ use crate::{
     config::Config,
     primitives::{
         call_keywords::{CallTargets, module_call_params},
-        edit::{apply_inline_edits, apply_inline_edits_mapped, singleton_groups},
+        edit::{apply_inline_edits, apply_inline_edits_mapped, shifted_past, singleton_groups},
         layout::is_collapsible,
         one_row, padding, reserve,
         slots::item_covering,
@@ -125,6 +125,7 @@ impl ReflowCalls {
             layout: None,
             line_shift: 0,
             one_row: self.one_row.against(&targets).forecasting(&rewrites),
+            opening: Vec::new(),
             origin_column: 0,
             padding: &padding,
             region: source.module_range(),
@@ -218,16 +219,29 @@ pub(crate) struct Reshaper<'a> {
 }
 
 impl<'a> Reshaper<'a> {
-    /// `range`'s text with `edits` woven in and the span each edit's
-    /// text takes, `None` where two edits overlap.
-    fn woven(&self, range: TextRange, edits: &[Edit]) -> Option<(String, Vec<(usize, usize)>)> {
+    /// `range`'s text with `edits` woven in and the span each of
+    /// `opening` takes there, `None` where two edits overlap.
+    fn woven(
+        &self,
+        range: TextRange,
+        edits: &[Edit],
+        opening: &[TextRange],
+    ) -> Option<(String, Vec<(usize, usize)>)> {
         let (text, map) = apply_inline_edits_mapped(self.source, range, edits)?;
-        let written = map
-            .markers()
-            .as_chunks::<2>()
-            .0
+        let markers = map.markers();
+        let at = |offset: TextSize| {
+            if markers
+                .first()
+                .is_some_and(|marker| marker.source() <= offset)
+            {
+                shifted_past(offset, markers).to_usize()
+            } else {
+                (offset - range.start()).to_usize()
+            }
+        };
+        let written = opening
             .iter()
-            .map(|[open, close]| (open.dest().to_usize(), close.dest().to_usize()))
+            .map(|span| (at(span.start()), at(span.end())))
             .collect();
         Some((text, written))
     }
@@ -267,6 +281,7 @@ impl<'a> Reshaper<'a> {
             layout: self.layout,
             line_shift: rows,
             one_row: self.one_row,
+            opening: Vec::new(),
             origin_column: landing.column,
             padding: self.padding,
             region: range,
@@ -290,7 +305,7 @@ impl<'a> Reshaper<'a> {
         // landing indent alone.
         if rows > 0
             && rows.cast_unsigned() > landing.indent
-            && let Some((text, written)) = self.woven(range, &exploder.edits)
+            && let Some((text, written)) = self.woven(range, &exploder.edits, &exploder.opening)
         {
             return Some(shifted_beside_written(
                 &text,
@@ -366,6 +381,7 @@ struct Exploder<'a> {
     layout: Option<&'a dyn CollectionLayout>,
     line_shift: isize,
     one_row: one_row::Settings<'a>,
+    opening: Vec<TextRange>,
     origin_column: usize,
     padding: &'a [Edit],
     region: TextRange,

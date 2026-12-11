@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "An Exploded Call Seats a Nested Call After a Broken Opener"
+
+description = '''
+`fetch(` breaks after its opener in the source and holds a nested call that explodes with it inside a list under `code-line-length = 34`. **Every row of the outer call sits one indent step past the row it opens on**, so a second run finds nothing to change.
+'''
