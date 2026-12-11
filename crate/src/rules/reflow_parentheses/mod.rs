@@ -75,12 +75,15 @@ pub(crate) struct ReflowParentheses {
 }
 
 /// The seat of `reflow-parentheses` behind `stack-adjacent-strings`,
-/// which opens each pair still standing across rows once the layout
+/// which judges each pair still standing across rows once the layout
 /// rules have printed its interior, then prints that interior again
 /// through `stack-method-chains`, `reflow-calls`, and
-/// `reflow-collections` from the column it opens at.
+/// `reflow-collections` from the column the pair's decision leaves it
+/// at, and stacks each chain outside those pairs the layout rules left
+/// for it.
 #[derive(Debug)]
 pub(crate) struct ReflowSpanningParentheses {
+    chains: Option<StackMethodChains>,
     layout: Vec<Box<dyn Rule>>,
     pairs: ReflowParentheses,
     pairs_enabled: bool,
@@ -107,6 +110,10 @@ impl ReflowSpanningParentheses {
             layout.push(Box::new(ReflowCollections::from_config(config)));
         }
         Self {
+            chains: rules
+                .stack_method_chains
+                .enabled
+                .then(|| StackMethodChains::from_config(config)),
             layout,
             pairs: ReflowParentheses {
                 seat: Seat::Second,
@@ -121,23 +128,36 @@ impl ReflowSpanningParentheses {
     #[cfg(test)]
     fn opening(config: &Config) -> Self {
         Self {
+            chains: None,
             layout: Vec::new(),
             ..Self::from_config(config)
         }
     }
 
-    /// `group`, the opening of one pair, with its replacement text laid
-    /// out again by each layout rule over the rows it lands as, every
-    /// edit of theirs inside that replacement taken in turn.
+    /// `group`, the edits of one pair's decisions, with the text it lands
+    /// as laid out again by each layout rule over the rows it covers,
+    /// every edit of theirs inside that text taken in turn, as one
+    /// replacement of the range the group spans.
     fn printed(&self, source: &Source, group: Vec<Edit>) -> Vec<Edit> {
-        let [opened] = group.as_slice() else {
-            return group;
+        let delta = |edit: &Edit| {
+            edit.content().unwrap_or_default().text_len().to_usize() as isize
+                - edit.range().len().to_usize() as isize
         };
-        let content = opened.content().unwrap_or_default();
-        let mut region = TextRange::at(opened.start(), content.text_len());
+        let resized = |len: TextSize, grown: isize| {
+            TextSize::try_from(len.to_usize().saturating_add_signed(grown)).unwrap_or(len)
+        };
+        let span = group
+            .iter()
+            .map(Edit::range)
+            .reduce(TextRange::cover)
+            .unwrap_or_default();
         let Some((mut landed, _)) = source.editing(group.clone()) else {
             return group;
         };
+        let mut region = TextRange::at(
+            span.start(),
+            resized(span.len(), group.iter().map(delta).sum()),
+        );
         for rule in &self.layout {
             let kept = outermost(
                 prepared_groups(&**rule, &landed)
@@ -149,24 +169,16 @@ impl ReflowSpanningParentheses {
             if kept.is_empty() {
                 continue;
             }
-            let delta = |edit: &Edit| {
-                edit.content().unwrap_or_default().text_len().to_usize() as isize
-                    - edit.range().len().to_usize() as isize
-            };
             let grown: isize = kept.iter().map(delta).sum();
             let Some((next, _)) = landed.editing(kept) else {
                 continue;
             };
-            region = TextRange::at(
-                region.start(),
-                TextSize::try_from(region.len().to_usize().saturating_add_signed(grown))
-                    .unwrap_or(region.len()),
-            );
+            region = TextRange::at(region.start(), resized(region.len(), grown));
             landed = next;
         }
         vec![Edit::range_replacement(
             landed.slice(region).to_owned(),
-            opened.range(),
+            span,
         )]
     }
 }
@@ -180,10 +192,21 @@ impl Rule for ReflowSpanningParentheses {
         if !self.pairs_enabled {
             return Vec::new();
         }
-        prepared_groups(&self.pairs, source)
+        let mut groups: Vec<Vec<Edit>> = prepared_groups(&self.pairs, source)
             .into_iter()
             .map(|group| self.printed(source, group))
-            .collect()
+            .collect();
+        let spans: Vec<TextRange> = groups.iter().flatten().map(Edit::range).collect();
+        if let Some(chains) = &self.chains {
+            groups.extend(prepared_groups(chains, source).into_iter().filter(|group| {
+                group.iter().all(|edit| {
+                    spans
+                        .iter()
+                        .all(|span| span.intersect(edit.range()).is_none())
+                })
+            }));
+        }
+        groups
     }
 
     fn id(&self) -> RuleId {
@@ -242,7 +265,6 @@ impl ReflowParentheses {
             edits: Vec::new(),
             folds: Vec::new(),
             landed,
-            opened: Vec::new(),
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
             padding: &padding,
             reservations: &reservations,
@@ -278,14 +300,17 @@ impl ReflowParentheses {
 impl Rule for ReflowParentheses {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
         let candidates = candidates(source);
-        if candidates.is_empty()
-            || self.seat == Seat::Second
-                && !candidates.iter().any(|candidate| {
-                    candidate.value
-                        && !candidate.adds()
-                        && source.contains_line_break(candidate.pair)
-                })
-        {
+        let spanning: Vec<TextRange> = candidates
+            .iter()
+            .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
+            .map(|candidate| {
+                TextRange::new(
+                    source.logical_line_start(candidate.pair.start()).start(),
+                    source.logical_line_tail(candidate.pair.end()).end(),
+                )
+            })
+            .collect();
+        if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
             return Vec::new();
         }
         let simplified = if self.simplifies_comprehensions {
@@ -296,10 +321,11 @@ impl Rule for ReflowParentheses {
         let shed = |landed: Option<Landed<'_>>| {
             self.measuring(source, &simplified, landed, |shedder| {
                 shedder.shed(&candidates);
-                singleton_groups(outermost(match self.seat {
-                    Seat::First => mem::take(&mut shedder.edits),
-                    Seat::Second => mem::take(&mut shedder.opened),
-                }))
+                let edits = outermost(mem::take(&mut shedder.edits));
+                match self.seat {
+                    Seat::First => singleton_groups(edits),
+                    Seat::Second => lines_grouped(&spanning, edits),
+                }
             })
         };
         let Some((text, map)) = (!simplified.is_empty())
@@ -323,6 +349,29 @@ impl Rule for ReflowParentheses {
     }
 }
 
+/// `edits` filed into one group per merged range of `lines` that holds
+/// them, an edit outside every range dropped.
+fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let mut merged: Vec<TextRange> = Vec::new();
+    for line in outermost(lines.to_vec()) {
+        match merged.last_mut() {
+            Some(last) if last.end() >= line.start() => *last = last.cover(line),
+            _ => merged.push(line),
+        }
+    }
+    let mut groups = vec![Vec::new(); merged.len()];
+    for edit in edits {
+        if let Some(at) = merged
+            .iter()
+            .position(|line| line.contains_range(edit.range()))
+        {
+            groups[at].push(edit);
+        }
+    }
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
 /// Turns a candidate list into edits, walking it in source order so each
 /// budget test reads the columns the preceding edits produce. `calls`
 /// holds the outermost call ranges `reflow-calls` explodes where their
@@ -335,8 +384,6 @@ impl Rule for ReflowParentheses {
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
 /// the module those groups rewrite, and `breaks` holds, for the
 /// candidate under test, whether each later pair on its row breaks.
-/// `opened` holds the replacements that open a pair on its statement's
-/// row, which also stand in `edits` for the measures reading them.
 struct Shedder<'a> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
     calls: Vec<TextRange>,
@@ -345,7 +392,6 @@ struct Shedder<'a> {
     folds: Vec<TextRange>,
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
-    opened: Vec<Edit>,
     padding: &'a [Edit],
     reservations: &'a reserve::Columns,
     simplified: &'a [Vec<Edit>],
@@ -1264,7 +1310,8 @@ mod tests {
                 ..Config::default()
             };
             let pipeline = Pipeline::with_defaults(&config);
-            let rewritten = pipeline
+            config.rules.reflow_spanning_parentheses.enabled = false;
+            let rewritten = Pipeline::with_defaults(&config)
                 .format_once(parse(&written))
                 .expect("the rewritten value formats");
             config.rules.simplify_comprehensions.enabled = false;
@@ -1276,7 +1323,7 @@ mod tests {
                 .format(parse(&written))
                 .expect("the settled value formats");
             let again = pipeline
-                .format_once(rewritten)
+                .format_once(parse(settled.text()))
                 .expect("the second trip formats");
             assert_eq!(settled.text(), again.text(), "width {width}");
             assert!(pipeline.unsettled(&settled).is_empty(), "width {width}");

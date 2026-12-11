@@ -218,22 +218,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::inner_closer_opening_a_row("f(\n    [\n        1,\n    ],\n)", &[24])]
-    #[case::head_closer_only("f(\n    1,\n)", &[])]
-    #[case::inner_bracket_on_one_row("f(\n    [1],\n)", &[])]
-    #[case::closer_before_code("f(\n    [\n        1,\n    ].x,\n)", &[])]
-    fn interior_closers_lists_each_row_leading_closer_of_an_inner_bracket(
-        #[case] block: &str,
-        #[case] expected: &[u32],
-    ) {
-        let offsets: Vec<u32> = rows::interior_closers(block)
-            .into_iter()
-            .map(u32::from)
-            .collect();
-        assert_eq!(offsets, expected);
-    }
-
-    #[rstest]
     #[case("(\n        a,\n        )", &[], Some((0, Some(4))))]
     #[case("(\n  a,\n  )", &[], Some((6, Some(4))))]
     #[case("[\n  a,\n\n  b,\n  ]", &[], Some((6, Some(4))))]

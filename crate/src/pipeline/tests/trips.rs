@@ -143,17 +143,17 @@ fn zero_trips_leave_the_source_as_written_and_capped() {
     assert!(trips.fired.is_empty());
 }
 
-/// Each source settles in one run whose first trip leaves a row a later
-/// one joins.
+/// Each source settles in the one trip whose late seats judge the row a
+/// layout rule joined.
 #[rstest]
 #[case::a_chain_on_a_joined_comprehension(
     "value = [x.name\n for x in items].a(key).b(alpha).c(beta).d(e).f(g).h(i)\n",
-    2
+    1
 )]
-#[case::a_pair_around_a_joined_call("third = (\n    compute(a,\n        b)\n)\n", 2)]
+#[case::a_pair_around_a_joined_call("third = (\n    compute(a,\n        b)\n)\n", 1)]
 #[case::a_pair_ahead_of_a_joined_statement(
     "value = (\n    compute(a,\n        b)\n); other = 1\n",
-    2
+    1
 )]
 fn the_default_rules_settle_a_later_join_in_one_run(#[case] src: &str, #[case] editing: usize) {
     let pipeline = Pipeline::with_defaults(&Config::default());

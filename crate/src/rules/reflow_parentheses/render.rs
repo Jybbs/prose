@@ -259,9 +259,10 @@ impl Shedder<'_> {
     /// `candidate`'s pair, where it writes one.
     pub(super) fn push_opened_edits(&mut self, candidate: &Candidate, candidates: &[Candidate]) {
         if let Some(text) = self.opened_form(candidate, candidates) {
-            let edit = Edit::range_replacement(text, candidate.pair);
-            insert_edit(&mut self.edits, edit.clone());
-            self.opened.push(edit);
+            insert_edit(
+                &mut self.edits,
+                Edit::range_replacement(text, candidate.pair),
+            );
         }
     }
 }

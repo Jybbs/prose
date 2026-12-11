@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Pair Around a Call Written Across Rows Folds Once `reflow-calls` Joins the Call"
+
+description = '''
+`third = (` wraps a `compute` call whose arguments break across rows. `reflow-calls` joins the call onto one row inside the pair, and **the pair then folds, leaving `third = compute(alpha, beta)`** in the same run.
+'''

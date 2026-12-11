@@ -28,14 +28,7 @@ pub(super) fn hanging_travel(block: &str, frozen: &[bool], landing: Landing) -> 
         return None;
     }
     let rows: Vec<Line> = movable_rows(block, frozen).collect();
-    let interior_closers = interior_closers(block);
-    let opens_with_closer = |line: &Line| {
-        let trimmed = line.trim_start();
-        let lead = line.len() - trimmed.len();
-        trimmed.starts_with(CLOSERS)
-            && !interior_closers
-                .contains(&(line.start() + TextSize::try_from(lead).unwrap_or_default()))
-    };
+    let opens_with_closer = |line: &Line| line.trim_start().starts_with(CLOSERS);
     let close = rows
         .last()
         .filter(|line| opens_with_closer(line) && closes_the_head(line.trim_start()))
@@ -196,47 +189,6 @@ pub(super) fn shifted_rows(block: &str, travel: Travel, frozen: &[bool]) -> Stri
         out.push_str(line.as_full_str().trim_whitespace_start());
     }
     out
-}
-
-/// The offset of each closer that opens a row of `block` and closes a
-/// bracket a later row than the first opened, so a block printed with
-/// its inner brackets exploded moves rigidly beside its head's own
-/// closer.
-pub(super) fn interior_closers(block: &str) -> Vec<TextSize> {
-    let mut lexer = lex(block, Mode::Expression);
-    let (mut opened, mut found) = (Vec::new(), Vec::new());
-    let (mut row, mut leading) = (0_usize, true);
-    let mut pending: Option<TextSize> = None;
-    loop {
-        let kind = lexer.next_token();
-        let start = lexer.current_range().start();
-        match kind {
-            TokenKind::EndOfFile | TokenKind::NonLogicalNewline | TokenKind::Newline => {
-                found.extend(pending.take());
-                row += 1;
-                leading = true;
-                if kind == TokenKind::EndOfFile {
-                    break;
-                }
-                continue;
-            }
-            TokenKind::Comment => continue,
-            _ => {}
-        }
-        if is_opener(kind) {
-            opened.push(row);
-            pending = None;
-        } else if is_closer(kind) {
-            let interior = opened.pop().is_some_and(|at| at > 0);
-            if leading && interior {
-                pending = Some(start);
-            }
-        } else if kind != TokenKind::Comma {
-            pending = None;
-        }
-        leading = false;
-    }
-    found
 }
 
 /// True where the closer `row` opens with closes the bracket the block's

@@ -1,8 +1,0 @@
----
-source: crate/tests/integration.rs
-expression: render(diagnostics)
-input_file: crate/tests/fixtures/reflow_parentheses/spanning_pair_opens_after_the_layout_rules/input.py
----
-reflow-calls@140..161
-reflow-collections@65..98
-reflow-parentheses@8..192
