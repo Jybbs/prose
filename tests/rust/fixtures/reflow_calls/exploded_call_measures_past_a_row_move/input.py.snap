@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/exploded_call_measures_past_a_row_move/input.py
+---
+x = [
+    fetch(
+        [aaaa, bbbbbbbbbbbbbbb],
+        another_value
+    ).a(b),
+    other_long
+]

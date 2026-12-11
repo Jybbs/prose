@@ -34,7 +34,7 @@ mod rows;
 
 pub(crate) use blocks::{
     block_shift, carried_rows, frozen_rows, hanging_block_through, hung_block_through,
-    placed_block, shifted_block, spans_a_string_part,
+    placed_block, shifted_beside_written, shifted_block, spans_a_string_part,
 };
 pub(crate) use rows::{Seat, is_movable, seat};
 use rows::{hanging_travel, movable_floor, movable_rows, rows_beneath, shifted_rows};
@@ -261,6 +261,29 @@ mod tests {
         #[case] expected: Option<usize>,
     ) {
         assert_eq!(movable_floor(block, frozen), expected);
+    }
+
+    #[rstest]
+    #[case::no_written_span(&[], "f(\n     a,\n   )")]
+    #[case::empty_written_span(&[(3, 3)], "f(\n     a,\n   )")]
+    #[case::row_opening_inside_the_span(&[(2, 3)], "f(\n    a,\n   )")]
+    #[case::row_opening_where_the_span_ends(&[(3, 8)], "f(\n    a,\n  )")]
+    fn shifted_beside_written_moves_a_written_row_by_the_indent_alone(
+        #[case] written: &[(usize, usize)],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            shifted_beside_written("f(\n  a,\n)", Travel::rigid(3), written, 2),
+            expected
+        );
+    }
+
+    #[test]
+    fn shifted_beside_written_reads_the_rows_a_lone_carriage_return_splits() {
+        assert_eq!(
+            shifted_beside_written("f(\r  a,\r)", Travel::rigid(3), &[(2, 3)], 2),
+            "f(\r    a,\r   )"
+        );
     }
 
     #[rstest]

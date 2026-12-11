@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "An Exploded Call Measures Its Arguments Where They Land Past a Row Move"
+
+description = '''
+`fetch([aaaa, bbbbbbbbbbbbbbb], another_value).a(b)` explodes inside a list under `code-line-length = 34`, its `b` on a row the source wrote one column in. **The list argument holds one row where it lands, at the column the move leaves it**, so a second run finds nothing to change.
+'''

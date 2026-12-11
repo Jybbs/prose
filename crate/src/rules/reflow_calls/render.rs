@@ -3,15 +3,13 @@
 //! reshaped and a value the source wrote across rows re-indented to the
 //! keyword column in the same pass.
 
-use std::borrow::Cow;
-
 use ruff_python_ast::{
     ArgOrKeyword, Arguments, Expr, ExprCall, visitor::source_order::SourceOrderVisitor,
 };
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-use super::{Exploder, Seat};
+use super::{Exploder, Seat, woven};
 use crate::primitives::{
     binding::sequence_elts,
     call_keywords::{CallKeywords, keyword_args, resolve_call_params},
@@ -21,7 +19,9 @@ use crate::primitives::{
     },
     layout::{Separator, explode_parens, is_fractured, item_indent},
     slots::starting_within,
-    travel::{Landing, Travel, block_shift, shifted_block, spans_a_string_part},
+    travel::{
+        Landing, Travel, block_shift, shifted_beside_written, shifted_block, spans_a_string_part,
+    },
 };
 
 /// Where an exploded argument's value lands: the column a later
@@ -245,12 +245,17 @@ impl<'a> Exploder<'a> {
         let Some(travel) = self.argument_shift(value, rendered, head, start, slot.indent) else {
             let column = settled.saturating_add_signed(self.line_shift);
             out.push_str(head);
-            out.push_str(&self.reshape_value(
+            let nested = self.nested_walk(
                 value,
                 Some(opening_indent),
                 column,
                 self.line_shift,
                 appended,
+            );
+            out.push_str(&apply_inline_edits(
+                self.source,
+                value.range(),
+                &nested.edits,
             ));
             out.push_str(tail);
             return;
@@ -272,34 +277,58 @@ impl<'a> Exploder<'a> {
         } else {
             opening_indent.saturating_add_signed(-travel.rows)
         };
-        let reshaped = self.reshape_value(value, Some(landing), column, shift, appended);
+        let nested = self.nested_walk(value, Some(landing), column, shift, appended);
+        // A move farther than the indent the value lands at leaves no
+        // column to write the calls opening on its row at before it, so
+        // their rows move by that indent alone.
+        if !opens_own_row
+            && travel.rows > 0
+            && travel.rows.cast_unsigned() > opening_indent
+            && let Some((reshaped, written)) =
+                woven(self.source, value.range(), &nested.edits, &nested.opening)
+        {
+            let written: Vec<_> = written
+                .iter()
+                .map(|&(lo, hi)| (lo + head.len(), hi + head.len()))
+                .collect();
+            out.push_str(&shifted_beside_written(
+                &format!("{head}{reshaped}{tail}"),
+                travel,
+                &written,
+                opening_indent,
+            ));
+            return;
+        }
+        let reshaped = apply_inline_edits(self.source, value.range(), &nested.edits);
         out.push_str(&shifted_block(&format!("{head}{reshaped}{tail}"), travel));
     }
 
-    /// `value`'s text with every call inside it exploded, its opening
-    /// line placed at `column`, every later line moving by `line_shift`,
-    /// `tail` columns following its last row, and an exploded closing
-    /// `)` dropping to `indent` or to its own source line where `indent`
-    /// is `None`. Borrowed where none reshapes.
-    fn reshape_value(
+    /// The walk over `value` with every call inside it exploded, its
+    /// opening line placed at `column`, every later line moving by
+    /// `line_shift`, `tail` columns following its last row, and an
+    /// exploded closing `)` dropping to `indent` or to its own source line
+    /// where `indent` is `None`.
+    fn nested_walk(
         &self,
         value: &'a Expr,
         indent: Option<usize>,
         column: usize,
         line_shift: isize,
         tail: usize,
-    ) -> Cow<'a, str> {
+    ) -> Self {
         let mut nested = Exploder {
             edits: Vec::new(),
             indent,
             line_shift,
+            opening: Vec::new(),
+            opening_shift: None,
             origin_column: column,
             region: value.range(),
             tail,
             ..*self
         };
         nested.visit_expr(value);
-        apply_inline_edits(self.source, value.range(), &nested.edits)
+        nested
     }
 
     /// The slot an argument lands in at `indent` with `tail` columns
@@ -381,6 +410,7 @@ impl<'a> Exploder<'a> {
         Self {
             indent: Some(seat.indent),
             line_shift: seat.line_shift,
+            opening_shift: None,
             origin_column: seat.column,
             region,
             seats_elements: true,
@@ -406,6 +436,8 @@ impl<'a> Exploder<'a> {
             let mut walk = Exploder {
                 edits: Vec::new(),
                 indent: Some(indent),
+                opening: Vec::new(),
+                opening_shift: None,
                 origin_column: indent.saturating_add_signed(self.line_shift),
                 region: element.range(),
                 tail: 0,
@@ -421,7 +453,21 @@ impl<'a> Exploder<'a> {
         let column = self.open_paren_column(call);
         // The rendered list already carries every nested reshape, so the
         // arguments go unwalked.
-        if let Some(text) = self.explode_args(call, column) {
+        let opens_region_row = self.opens_region_row(call.arguments.start());
+        let text = match self.opening_shift {
+            Some(line_shift) if opens_region_row => Exploder {
+                edits: self.edits.clone(),
+                line_shift,
+                opening: Vec::new(),
+                ..*self
+            }
+            .explode_args(call, column),
+            _ => self.explode_args(call, column),
+        };
+        if let Some(text) = text {
+            if opens_region_row {
+                self.opening.push(call.arguments.range());
+            }
             self.replace(call.arguments.range(), text);
             return;
         }

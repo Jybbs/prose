@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/exploded_call_seats_in_a_keyword_value_past_a_row_move/input.py
+---
+call_it(
+    a=fetch(
+        list(items),
+        another_value
+    ).a(b),
+    c=other_long
+)

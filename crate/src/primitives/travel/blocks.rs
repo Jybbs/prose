@@ -169,6 +169,31 @@ pub(crate) fn placed_block(source: &Source, range: TextRange, landing: Landing) 
     }
 }
 
+/// `text`'s continuation rows moved per `travel`, except each row that
+/// opens inside one of `written`, which moves by `indent` alone. A
+/// `written` span is text laid out relative to indent zero, and a row
+/// starting where one ends belongs to it, since the span closes with
+/// that row's indent.
+pub(crate) fn shifted_beside_written(
+    text: &str,
+    travel: Travel,
+    written: &[(usize, usize)],
+    indent: usize,
+) -> String {
+    let inside: Vec<bool> = text
+        .universal_newlines()
+        .map(|line| {
+            let at = line.start().to_usize();
+            written
+                .iter()
+                .any(|&(lo, hi)| lo < hi && (lo..=hi).contains(&at))
+        })
+        .collect();
+    let outside: Vec<bool> = inside.iter().map(|row| !row).collect();
+    let moved = shifted_rows(text, travel, &inside);
+    shifted_rows(&moved, Travel::rigid(indent.cast_signed()), &outside)
+}
+
 /// `block`'s continuation rows moved per `travel`, every blank row
 /// passing through as written and the block borrowed where no row
 /// moves. A caller screens the block through [`spans_a_string_part`]
