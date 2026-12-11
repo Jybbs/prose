@@ -14,7 +14,7 @@ export interface ProseFormat {
 }
 
 // The part of the `--target web` glue the sandbox calls. Passing `settle` as
-// false skips the second pass over the output and leaves `unstable_rules`
+// false skips the check for a rule still editing and leaves `unstable_rules`
 // empty, and `__wbg_reset_state` rebuilds a trapped instance in place.
 export interface ProseWasm {
   __wbg_reset_state : () => void
@@ -25,6 +25,5 @@ export interface ProseWasm {
 // The glue loads once per page, since a trapped instance recovers in place
 // through `__wbg_reset_state`.
 export function loadModule(): Promise<ProseWasm> {
-  // oxlint-disable-next-line no-inline-comments -- @vite-ignore must sit inside import()
   return import(/* @vite-ignore */ MODULE_URL) as Promise<ProseWasm>
 }

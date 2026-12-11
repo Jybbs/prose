@@ -65,13 +65,11 @@ export function vitepressVar(prop: string, selector: string): string {
 // Supplies a temporary directory removed after the test, and a `console.warn`
 // spy the suite's `restoreMocks` default restores.
 export const supportTest = base.extend<SupportFixtures>({
-  // oxlint-disable-next-line no-empty-pattern -- vitest fixtures require object destructuring
   tmpDir: async ({}, use) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prose-test-'))
     await use(dir)
     fs.rmSync(dir, { force: true, recursive: true })
   },
-  // oxlint-disable-next-line no-empty-pattern -- vitest fixtures require object destructuring
   warn: async ({}, use) => {
     await use(vi.spyOn(console, 'warn').mockImplementation(() => {}))
   }

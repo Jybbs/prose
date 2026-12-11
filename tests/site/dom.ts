@@ -1,4 +1,3 @@
-// oxlint-disable no-empty-pattern -- vitest fixtures require object destructuring
 import { mount }                   from '@vue/test-utils'
 import { test as base }            from 'vitest'
 import { defineComponent, h, ref } from 'vue'
