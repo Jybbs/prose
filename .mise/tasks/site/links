@@ -3,6 +3,7 @@
 #MISE depends     = ["site:press"]
 #MISE description = "Check the built site for broken internal links with `lychee`"
 #MISE dir         = "site"
+#MISE sources     = ["@group:crate", "@group:site"]
 
 lychee \
   --fallback-extensions html \

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE depends     = ["site:bake"]
 #MISE description = "Lint the docs-site TypeScript with `oxlint`"
+#MISE sources     = ["@group:site"]
 
 oxlint -c site/.vitepress/.oxlintrc.json site/.vitepress tests/site "$@"
 

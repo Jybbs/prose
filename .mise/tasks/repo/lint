@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Audit the workflows and composite actions with `zizmor`"
+#MISE sources     = [".github/**/*", ".mise/config.toml"]
 
 zizmor ${GITHUB_ACTIONS:+--format github} --offline .
