@@ -108,3 +108,31 @@ fn diagnosed_stops_at_the_first_rule_holding_a_fix_group() {
 
     assert_eq!(edits_at, Some(1));
 }
+
+#[test]
+fn diagnosed_keeps_seat_order_and_names_the_lowest_editing_seat() {
+    let slugs = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let pipeline = Pipeline::from_rules(
+        slugs
+            .iter()
+            .enumerate()
+            .map(|(seat, slug)| {
+                let edits = if seat < 3 {
+                    Vec::new()
+                } else {
+                    vec![replacement("y", 0, 1)]
+                };
+                sentinel(slug, edits)
+            })
+            .collect(),
+    );
+    let source = parse("x = 1\n");
+
+    let (diagnostics, edits_at) = pipeline.diagnosed(&source);
+
+    assert_eq!(edits_at, Some(3));
+    assert_eq!(
+        diagnostics.iter().map(|d| d.rule.as_str()).collect_vec(),
+        ["d", "e", "f", "g", "h"]
+    );
+}
