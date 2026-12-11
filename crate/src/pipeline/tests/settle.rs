@@ -3,6 +3,15 @@
 use super::*;
 
 #[test]
+fn run_opens_the_last_trips_diagnostics_after_every_earlier_trips() {
+    let (_, diagnostics, trips) = stepping(2).run(parse("a = 1\n")).expect("the run settles");
+
+    assert!(!trips.capped);
+    assert_eq!(diagnostics.len(), 2);
+    assert_eq!(trips.last_trip_at, 2);
+}
+
+#[test]
 fn settle_report_holds_the_first_editing_rule_as_its_witness() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(never_settles("first")),
@@ -62,6 +71,7 @@ fn unsettled_among_answers_empty_where_no_rule_fired() {
     let trips = Trips {
         capped: true,
         fired: BTreeSet::new(),
+        ..Trips::default()
     };
 
     assert!(pipeline.unsettled_among(&source, &trips).is_empty());
@@ -74,6 +84,7 @@ fn unsettled_among_answers_empty_where_the_last_trip_edited_nothing() {
     let trips = Trips {
         capped: false,
         fired: BTreeSet::from([RuleId::from("widener")]),
+        ..Trips::default()
     };
 
     assert!(pipeline.unsettled_among(&source, &trips).is_empty());
@@ -89,6 +100,7 @@ fn unsettled_among_reapplies_only_the_rules_that_fired() {
     let trips = Trips {
         capped: true,
         fired: BTreeSet::from([RuleId::from("other-widener")]),
+        ..Trips::default()
     };
 
     assert_eq!(
