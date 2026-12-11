@@ -193,38 +193,38 @@ impl Shedder<'_> {
     /// - a collection literal written across rows, where
     ///   `reflow-collections` is off or no rejoined form of it fits that
     ///   row, and one written on one row that rule expands
-    /// - a call holding an argument list `reflow-calls` can explode, where
-    ///   that rule finds no one-row form fitting that row, and with that
-    ///   rule off, any call spanning rows or holding a literal
-    ///   `reflow-collections` expands on that row
+    /// - a call or subscript holding an argument list `reflow-calls` can
+    ///   explode, where that rule finds no one-row form fitting that row
+    /// - any other call or subscript, and every one with `reflow-calls`
+    ///   off, spanning rows or holding a literal `reflow-collections`
+    ///   expands on that row
     pub(super) fn lands_across_rows(&self, expr: &Expr, indent: usize) -> bool {
         let column = item_indent(indent);
         let spans = self.source.contains_line_break(expr.range());
+        let explodes_inside = starting_within(
+            self.source.explodable_arguments(),
+            expr.range(),
+            Ranged::start,
+        )
+        .next()
+        .is_some();
         match expr {
-            Expr::Call(call) if self.one_row.closes() => {
-                starting_within(
-                    self.source.explodable_arguments(),
-                    call.range(),
-                    Ranged::start,
-                )
-                .next()
-                .is_some()
-                    && self
-                        .one_row
-                        .condensed(self.source, expr, expr.into())
-                        .is_none_or(|form| {
-                            !self.one_row.fits(
-                                column
-                                    + self.one_row.text_width(
-                                        self.source,
-                                        self.padding,
-                                        &form,
-                                        call.range(),
-                                    ),
-                            )
-                        })
-            }
-            Expr::Call(call) => {
+            Expr::Call(_) | Expr::Subscript(_) if self.one_row.closes() && explodes_inside => self
+                .one_row
+                .condensed(self.source, expr, expr.into())
+                .is_none_or(|form| {
+                    !self.one_row.fits(
+                        column
+                            + self.one_row.text_width(
+                                self.source,
+                                self.padding,
+                                &form,
+                                expr.range(),
+                            ),
+                    )
+                }),
+            Expr::Call(_) | Expr::Subscript(_) if !self.one_row.closes() || !explodes_inside => {
+                let range = expr.range();
                 let width = |range| settled_slice_width(self.source, self.padding, range);
                 spans
                     || any_over_expr_within(expr, Interpolations::Skip, |inner| {
@@ -232,8 +232,8 @@ impl Shedder<'_> {
                             self.source,
                             inner,
                             inner.into(),
-                            column + width(TextRange::new(call.start(), inner.start())),
-                            width(TextRange::new(inner.end(), call.end())),
+                            column + width(TextRange::new(range.start(), inner.start())),
+                            width(TextRange::new(inner.end(), range.end())),
                             self.padding,
                         )
                     })
