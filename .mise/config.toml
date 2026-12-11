@@ -1,4 +1,4 @@
-min_version = "2026.11.10"
+min_version = "2026.11.12"
 
 [doctor.checks.clone]
 description = "The clone is not shallow, since a depth-limited fetch from any worktree turns every worktree shallow, which a CI checkout's one-commit fetch leaves out"
@@ -100,5 +100,11 @@ node                               = "26.13.1"
 python                             = "3.15.2"
 ruff                               = "0.17.5"
 rust                               = { version = "1.100.0", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }
-uv                                 = "0.13.8"
+uv                                 = "0.13.13"
 zizmor                             = "1.32.0"
+
+[vars]
+AUDIT_IGNORE = """
+CVE-2026-124249 The http.cookiejar advisory against python names no patched release
+rust OSV.dev holds no advisory source for the Rust toolchain, so mise audit lists it as unchecked
+"""

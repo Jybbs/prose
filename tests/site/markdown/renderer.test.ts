@@ -4,8 +4,8 @@ describe('renderer', () => {
   it('resolves the one renderer VitePress holds across calls', async () => {
     // VitePress assigns its renderer after an await, so two concurrent calls
     // each build one and only sequential calls share the instance.
-    // oxlint-disable-next-line vitest/prefer-expect-resolves
-    expect(await renderer.getRenderer()).toBe(await renderer.getRenderer())
+    const first = await renderer.getRenderer()
+    await expect(renderer.getRenderer()).resolves.toBe(first)
   })
 
   it('renders a fenced code block to highlighted HTML', async () => {

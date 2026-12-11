@@ -41,6 +41,8 @@ jobs:
             name       : 🪶 Format
           - task       : lock:check
             name       : 🪵 Lockfile
+          - task       : lock:audit
+            name       : 🪲 Advisories
           - task       : repo:audit
             name       : 🪷 Audit
           - task       : repo:lint
@@ -100,6 +102,7 @@ jobs:
       - name : mise run ${{ matrix.task }}
         env:
           CODECOV_TOKEN      : ${{ endsWith(matrix.task, ':upload') && secrets.CODECOV_TOKEN || '' }}
+          GH_TOKEN           : ${{ github.token }}
           PROSE_PROOF_PROFILE: ${{ matrix.probe == 'true' && 'probe' || '' }}
           REPORT             : ${{ runner.temp }}/tasks.json
         run  : mise run -c --report-file "$REPORT" ${{ matrix.task }}

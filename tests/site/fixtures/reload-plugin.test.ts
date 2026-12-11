@@ -1,4 +1,3 @@
-// oxlint-disable no-underscore-dangle -- VitePress names the field this plugin sets
 import type { Plugin } from 'vite'
 
 import { fixtureReloadPlugin } from '../../../site/.vitepress/lib/fixtures/reload-plugin'

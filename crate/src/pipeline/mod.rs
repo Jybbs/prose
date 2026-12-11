@@ -3,16 +3,20 @@
 //! Each rule returns its fix groups as a `Vec<Vec<Edit>>` and its lint
 //! findings as a `Vec<Diagnostic>`. The pipeline splices the edits of a
 //! batch of consecutive rules into a fresh buffer in one pass, then
-//! reparses and confirms the result still compiles before handing the
-//! new `Source` to the next batch, carrying into it the tables every
-//! member declares its edits leave standing. Registration order follows
+//! reparses before handing the new `Source` to the next batch, carrying
+//! into it the tables every member declares its edits leave standing. A
+//! module's output is checked for a compile error once, after its last
+//! batch, and a notebook's after every batch. Registration order follows
 //! the data dependency, seating every rule that mutates a line's width,
 //! a group's member order, or a statement's position ahead of every
 //! rule that reads one, and a rule joins a batch only beside rules the
-//! registry declares it independent of. The settle check re-applies the
-//! enabled rules to a completed run's output and names every rule still
-//! editing it, a `format` run re-applying only the rules that edited on
-//! its first pass.
+//! registry declares it independent of. A run takes the rules in trips,
+//! each reading the text the trip ahead of it left, until one leaves the
+//! text as it read it or the eight a run allows have each edited. The
+//! settle check re-applies the enabled rules to a completed run's output
+//! and names every rule still editing it, a `format` run making it only
+//! where its last trip edited and re-applying only the rules that edited
+//! on some trip.
 
 use std::{collections::BTreeSet, ops::Range, path::Path, slice};
 
@@ -34,11 +38,16 @@ mod held;
 #[cfg(feature = "native")]
 mod native;
 
-use batch::{Batch, Spliceable};
+use batch::{Batch, Spliceable, rebuilt};
 pub use error::PipelineError;
 pub(crate) use filter::prepared_groups;
 use filter::settled_lints;
 pub(crate) use held::Held;
+
+/// How many trips through the enabled rules a run takes before it stops
+/// with a rule still editing. The deepest of 567,444 generated layouts
+/// settles in three.
+const TRIPS: usize = 8;
 
 /// Ordered sequence of enabled rules, run against each source file.
 pub struct Pipeline {
@@ -48,6 +57,7 @@ pub struct Pipeline {
     shares: Vec<Vec<usize>>,
     sharing: Sharing,
     target: Target,
+    trips: usize,
 }
 
 impl Pipeline {
@@ -73,6 +83,7 @@ impl Pipeline {
             shares,
             sharing: Sharing::default(),
             target: Target::Unset,
+            trips: TRIPS,
         }
     }
 
@@ -89,6 +100,15 @@ impl Pipeline {
     #[must_use]
     pub(crate) fn targeting(mut self, target_version: Option<PythonVersion>) -> Self {
         self.target = Target::from(target_version);
+        self
+    }
+
+    /// Sets how many trips through the rules a run takes at most, one
+    /// leaving a rule's own second edit standing for the settle check to
+    /// name.
+    #[must_use]
+    pub fn trips(mut self, most: usize) -> Self {
+        self.trips = most;
         self
     }
 
@@ -114,33 +134,21 @@ impl Pipeline {
         (diagnostics, edits_at)
     }
 
-    /// Folds each rule's edits into `source` in registration order
-    /// across `seats`, splicing a batch of rules in one pass and
-    /// reparsing between batches, and extending `diagnostics` with each
-    /// rule's format findings when the caller supplies one. A batch
-    /// closes ahead of a rule whose edits overlap one it holds, and
-    /// ahead of a rule the run's [`Sharing`] keeps out of it.
-    ///
-    /// `seats` bounds the fold to the rules seated in that range.
-    /// [`run_as_written`](Self::run_as_written) opens at the first seat
-    /// a [`diagnosed`](Self::diagnosed) pass found editing, leaving
-    /// every rule ahead of it with no fix group for this fold to
-    /// re-derive, and [`format_span`](Self::format_span) resumes behind
-    /// a prefix another fold produced. The compile gate reads the
-    /// segment's entry source.
+    /// Folds the rules seated in `seats` over `source` in batches, each
+    /// checked against `gate` where it is set.
     ///
     /// # Errors
     ///
     /// Returns the `PipelineError`
     /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
     /// rule's output.
-    fn fold_rules(
+    fn fold_batches(
         &self,
         mut source: Source,
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
+        gate: Option<Target>,
     ) -> Result<Source, PipelineError> {
-        let gate = self.gate(&source);
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         for (seat, rule) in seats.clone().zip(&self.rules[seats]) {
@@ -173,6 +181,84 @@ impl Pipeline {
             batch.push(seat, &**rule, spliceable.edits);
         }
         batch.close(source, gate, replays)
+    }
+
+    /// Folds each rule's edits into `source` in registration order
+    /// across `seats`, splicing a batch of rules in one pass and
+    /// reparsing between batches, and extending `diagnostics` with each
+    /// rule's format findings when the caller supplies one. A batch
+    /// closes ahead of a rule whose edits overlap one it holds, and
+    /// ahead of a rule the run's [`Sharing`] keeps out of it.
+    ///
+    /// `seats` bounds the fold to the rules seated in that range.
+    /// [`run_as_written`](Self::run_as_written) opens at the first seat
+    /// a [`diagnosed`](Self::diagnosed) pass found editing, leaving
+    /// every rule ahead of it with no fix group for this fold to
+    /// re-derive, and [`format_span`](Self::format_span) resumes behind
+    /// a prefix another fold produced. The compile gate reads the
+    /// segment's entry source, and a module checks the text the last
+    /// batch leaves once. Where that text fails to compile, or a batch
+    /// fails to parse, the fold runs again from its entry source with the
+    /// check after every batch, so the error and the rule it names are
+    /// the ones the per-batch check reports. A notebook keeps the check
+    /// after every batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `PipelineError`
+    /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
+    /// rule's output.
+    fn fold_rules(
+        &self,
+        source: Source,
+        mut diagnostics: Option<&mut Vec<Diagnostic>>,
+        seats: Range<usize>,
+    ) -> Result<Source, PipelineError> {
+        let gate = self.gate(&source);
+        let Some(target) = gate.filter(|_| !source.is_notebook()) else {
+            return self.fold_batches(source, diagnostics, seats, gate);
+        };
+        let entry = source.entry_buffer();
+        let kept = diagnostics.as_deref().map_or(0, Vec::len);
+        if let Ok(folded) =
+            self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
+            && folded.semantic_error(target).is_none()
+        {
+            return Ok(folded);
+        }
+        if let Some(collected) = diagnostics.as_deref_mut() {
+            collected.truncate(kept);
+        }
+        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target))
+    }
+
+    /// Folds the rules over `source` in trips, the first opening at seat
+    /// `first` and each later one at the top, until a trip leaves the text
+    /// as it read it. Returns the source beside true where every trip
+    /// this pipeline allows edited, the text standing as the last one
+    /// left it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `PipelineError` [`fold_rules`](Self::fold_rules)
+    /// reports for a rule's output on any trip.
+    fn fold_trips(
+        &self,
+        mut source: Source,
+        mut diagnostics: Option<&mut Vec<Diagnostic>>,
+        first: usize,
+    ) -> Result<(Source, bool), PipelineError> {
+        let mut opened = first;
+        for _ in 0..self.trips {
+            let entry = source.source_file().clone();
+            source =
+                self.fold_rules(source, diagnostics.as_deref_mut(), opened..self.rules.len())?;
+            if source.text() == entry.source_text() {
+                return Ok((source, false));
+            }
+            opened = 0;
+        }
+        Ok((source, true))
     }
 
     /// Returns the target each rule's output is checked against, or
@@ -259,9 +345,9 @@ impl Pipeline {
             .collect()
     }
 
-    /// Rewrites `source` through every enabled rule, skipping the
-    /// diagnostics [`run`](Self::run) collects and the lint pass it
-    /// closes on.
+    /// Rewrites `source` through every enabled rule until none edits or
+    /// the trips run out, skipping the diagnostics [`run`](Self::run)
+    /// collects and the lint pass it closes on.
     ///
     /// # Errors
     ///
@@ -271,12 +357,13 @@ impl Pipeline {
         if source.suppression_map().file_is_suppressed() {
             return Ok(source);
         }
-        self.fold_rules(source, None, 0..self.rules.len())
+        self.fold_trips(source, None, 0)
+            .map(|(formatted, _)| formatted)
     }
 
-    /// Rewrites `source` through the rules seated in `seats`, resuming
-    /// behind a prefix whose output the caller already holds. The
-    /// compile gate reads the segment's entry source.
+    /// Rewrites `source` through the rules seated in `seats` once,
+    /// resuming behind a prefix whose output the caller already holds.
+    /// The compile gate reads the segment's entry source.
     ///
     /// # Errors
     ///
@@ -354,13 +441,14 @@ impl Pipeline {
             .into()
     }
 
-    /// Runs every registered rule against `source` in order. Returns
-    /// the rewritten source, the diagnostics the rules emitted, and the
-    /// set of rules that edited.
+    /// Runs every registered rule against `source` in order until none
+    /// edits or the trips run out. Returns the rewritten source, the
+    /// diagnostics the rules emitted on every trip, and what those trips
+    /// came to.
     ///
     /// Lint diagnostics are collected after the rewrites settle, so
     /// every lint range resolves against the returned source. The fired
-    /// set is read from the rewrite pass alone.
+    /// set is read from the rewrite trips alone.
     ///
     /// File-level `# prose: off` short-circuits to identity. The
     /// suppression map otherwise drops each fix group holding a
@@ -376,18 +464,15 @@ impl Pipeline {
     /// when it parses but no longer compiles, and `PipelineError::Cell`
     /// when a notebook cell that parsed on its own before the rule ran no
     /// longer does.
-    pub fn run(
-        &self,
-        source: Source,
-    ) -> Result<(Source, Vec<Diagnostic>, BTreeSet<RuleId>), PipelineError> {
+    pub fn run(&self, source: Source) -> Result<(Source, Vec<Diagnostic>, Trips), PipelineError> {
         if source.suppression_map().file_is_suppressed() {
-            return Ok((source, Vec::new(), BTreeSet::new()));
+            return Ok((source, Vec::new(), Trips::default()));
         }
         let mut diagnostics = Vec::new();
-        let source = self.fold_rules(source, Some(&mut diagnostics), 0..self.rules.len())?;
+        let (source, capped) = self.fold_trips(source, Some(&mut diagnostics), 0)?;
         let fired = fired_rules(&diagnostics);
         diagnostics.extend(settled_lints(&self.rules, &source));
-        Ok((source, diagnostics, fired))
+        Ok((source, diagnostics, Trips { capped, fired }))
     }
 
     /// What the settle check reads off one walk over `source`, where the
@@ -403,14 +488,14 @@ impl Pipeline {
     /// holding its rule as this pipeline constructed it, so a rule that
     /// reads a sibling's flag keeps the value this selection gave it.
     pub fn split(self) -> Vec<(RuleId, Self)> {
-        let (sharing, target) = (self.sharing, self.target);
+        let (sharing, target, trips) = (self.sharing, self.target, self.trips);
         self.rules
             .into_iter()
             .map(|rule| {
                 let rule_id = rule.id();
                 let alone = Self {
                     target,
-                    ..Self::from_rules(vec![rule]).sharing(sharing)
+                    ..Self::from_rules(vec![rule]).sharing(sharing).trips(trips)
                 };
                 (rule_id, alone)
             })
@@ -431,13 +516,18 @@ impl Pipeline {
         self.settle_walk(source, "full", |_| true, false).editing
     }
 
-    /// The rules among `fired` whose edits would still rewrite `source`,
-    /// the second pass a `format` run makes over its own output. A rule
-    /// silent on the first pass is left to the full
+    /// The rules that edited on one of `trips` whose edits would still
+    /// rewrite `source`, the settle check a `format` run makes over its
+    /// own output. Empty without a walk where the last trip edited
+    /// nothing, since that trip already left `source` as every rule
+    /// writes it. A rule silent on every trip is left to the full
     /// [`settle_report`](Self::settle_report) walk that `check
     /// --validate` and the settle sweeps run.
-    pub fn unsettled_among(&self, source: &Source, fired: &BTreeSet<RuleId>) -> Vec<RuleId> {
-        self.settle_walk(source, "narrowed", |id| fired.contains(&id), false)
+    pub fn unsettled_among(&self, source: &Source, trips: &Trips) -> Vec<RuleId> {
+        if !trips.capped {
+            return Vec::new();
+        }
+        self.settle_walk(source, "narrowed", |id| trips.fired.contains(&id), false)
             .editing
     }
 }
@@ -475,6 +565,16 @@ pub enum Sharing {
     /// it left, the fold the subset probe measures a batched pair
     /// against.
     Never,
+}
+
+/// What a run's trips through the enabled rules came to.
+#[derive(Debug, Default)]
+pub struct Trips {
+    /// True where every trip the run allows edited, so a further one may
+    /// still edit the source it left.
+    pub capped: bool,
+    /// The rules that edited on any trip.
+    pub fired: BTreeSet<RuleId>,
 }
 
 /// The format diagnostics `rule`'s surviving fix groups emit, one per
