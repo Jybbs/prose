@@ -19,7 +19,14 @@ OUTWARD = [
     "py:format", "py:lint", "repo:affected", "rust:affected", "rust:deny",
     "rust:format", "rust:wheel", "site:affected", "site:cruft"
 ]
-RUST     = ["@group:rust"]
+RUST       = ["@group:rust"]
+RUST_GROUP = [
+    ".cargo/**/*", ".github/ISSUE_TEMPLATE/unstable-output.yml", ".mise/config.toml",
+    ".mise/lib/workspace.bash", "Cargo.lock", "Cargo.toml",
+    "corpus/**/*", "crate/**/*", "harness/**/*",
+    "site/**/*.md", "tests/rust/**/*",
+    "wasm/**/*", "!@gitignore"
+]
 SITE     = ["@group:crate", "@group:site"]
 SKIPPING = {
     "repo:lint"     : ([".github/**/*", ".mise/config.toml"], None),
@@ -133,3 +140,13 @@ def test_restore_hit_returns_to_modification_times():
     assert stamp["if"] == "${{ steps.entry.outputs.cache-hit == 'true' }}"
     assert f'echo {HASHED}=false >> "$GITHUB_ENV"' in lines
     assert "find site/public/wasm -type f -exec touch {} +" in lines
+
+
+def test_rust_group_lists_every_input_the_rust_tasks_read():
+    """
+    Pins the exact `rust` input group, which covers every workspace member,
+    the test targets, the cargo config, and the issue form `form.rs` reads
+    through `include_str!`, so an edit to any of them reruns the Rust tasks.
+    """
+    config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
+    assert config["task_config"]["input_groups"]["rust"] == RUST_GROUP
