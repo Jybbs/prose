@@ -1,7 +1,7 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Build the workspace in debug mode"
 #MISE outputs     = ["target/debug/deps/*"]
-#MISE sources     = ["@group:crate", ".mise/lib/workspace.bash", "wasm/**/*"]
+#MISE sources     = ["@group:rust"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 

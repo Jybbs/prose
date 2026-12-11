@@ -16,16 +16,47 @@ ROOT    = Path(__file__).resolve().parents[3]
 ACTION  = ROOT / ".github/actions/restore-wasm/action.yml"
 HASHED  = "MISE_TASK_SOURCE_FRESHNESS_HASH_CONTENTS"
 OUTWARD = [
-    "py:format", "py:lint", "repo:affected", "rust:affected",
-    "rust:deny", "rust:format", "rust:wheel", "site:affected"
+    "py:format", "py:lint", "repo:affected", "rust:affected", "rust:deny",
+    "rust:format", "rust:wheel", "site:affected", "site:cruft"
 ]
-SKIPPING = [
-    "repo:lint", "repo:test", "rust:build", "rust:check", "rust:coverage",
-    "rust:lint", "rust:probe", "rust:proof", "rust:suite", "rust:test",
-    "rust:unused", "site:coverage", "site:cruft", "site:draw",
-    "site:fit", "site:links", "site:lint", "site:record",
-    "site:render", "site:sweep", "wasm:lint", "wasm:smoke"
-]
+RUST     = ["@group:rust"]
+SITE     = ["@group:crate", "@group:site"]
+SKIPPING = {
+    "repo:lint"     : ([".github/**/*", ".mise/config.toml"], None),
+    "repo:test"     : (["@group:tree"], None),
+    "rust:build"    : (RUST, ["target/debug/deps/*"]),
+    "rust:check"    : (
+        ["@group:manifests", "@group:rust", ".mise/mise.lock"],
+        None
+    ),
+    "rust:coverage" : (RUST, ["target/lcov.info"]),
+    "rust:cruft"    : (RUST, None),
+    "rust:lint"     : (RUST, None),
+    "rust:probe"    : (
+        ["@group:rust", ".mise/lib/corpus.bash"],
+        ["target/probe/deps/*"]
+    ),
+    "rust:proof"    : (RUST, None),
+    "rust:suite"    : (RUST, None),
+    "rust:test"     : (RUST, None),
+    "rust:unused"   : (RUST, None),
+    "site:coverage" : (SITE, [".cache/coverage/site/lcov.info"]),
+    "site:draw"     : (
+        ["@group:site", "!public/readme/*"],
+        ["public/readme/*.svg"]
+    ),
+    "site:fit"      : (SITE, None),
+    "site:links"    : (SITE, None),
+    "site:lint"     : (["@group:site"], None),
+    "site:record"   : (
+        SITE + ["!public/readme/*"],
+        ["public/readme/*.gif"]
+    ),
+    "site:render"   : (SITE, None),
+    "site:sweep"    : (SITE, None),
+    "wasm:lint"     : (["@group:wasm", ".cargo/**/*"], None),
+    "wasm:smoke"    : (["@group:site", "@group:wasm"], None)
+}
 
 
 def declaration(task: str) -> dict:
@@ -46,19 +77,23 @@ def declaration(task: str) -> dict:
 def test_outward_task_declares_no_sources(task: str):
     """
     Pins that a task reading `origin/main`, the network, or files it
-    rewrites declares no `sources`, since a skip would report a stale
-    verdict.
+    rewrites, or passing with configuration hints a second run would hide,
+    declares no `sources`, since a skip would report a stale verdict.
     """
     assert "sources" not in declaration(task)
 
 
 @mark.parametrize("task", SKIPPING)
-def test_tree_task_declares_sources(task: str):
+def test_tree_task_declares_its_sources_and_outputs(task: str):
     """
-    Pins that each test, check, and build task whose result rests on the
-    tree declares `sources`, so an unchanged tree skips its rerun.
+    Pins the exact `sources` and `outputs` of each test, check, and build
+    task whose result rests on the tree, so an unchanged tree skips its
+    rerun, an edit to any input reruns it, and a missing output reruns it.
     """
-    assert declaration(task).get("sources")
+    sources, outputs = SKIPPING[task]
+    declared         = declaration(task)
+    assert declared["sources"] == sources
+    assert declared.get("outputs") == outputs
 
 
 @mark.parametrize("task", SKIPPING)

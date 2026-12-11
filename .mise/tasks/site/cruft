@@ -3,6 +3,5 @@
 #MISE depends     = ["site:bake"]
 #MISE description = "Sweep the docs site for dead code and unused dependencies with `knip`"
 #MISE dir         = "site"
-#MISE sources     = ["@group:site"]
 
 knip -c .vitepress/knip.ts
