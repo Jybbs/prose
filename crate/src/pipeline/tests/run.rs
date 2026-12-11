@@ -398,12 +398,16 @@ struct BreaksOnce(AtomicBool);
 
 impl Rule for BreaksOnce {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        let range = TextRange::up_to(source.text().trim_end().text_len());
+        let trimmed = source.text().trim_end();
         let text = if self.0.swap(true, Ordering::SeqCst) {
             "from __future__ import annotations\nimport sys"
         } else {
             "import os\nfrom __future__ import annotations"
         };
+        if trimmed == text {
+            return Vec::new();
+        }
+        let range = TextRange::up_to(trimmed.text_len());
         vec![vec![Edit::range_replacement(text.to_owned(), range)]]
     }
 
