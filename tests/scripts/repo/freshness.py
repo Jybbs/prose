@@ -12,42 +12,19 @@ from pytest  import mark
 from tomllib import loads
 from yaml    import safe_load
 
-ROOT     = Path(__file__).resolve().parents[3]
-ACTION   = ROOT / ".github/actions/restore-wasm/action.yml"
-HASHED   = "MISE_TASK_SOURCE_FRESHNESS_HASH_CONTENTS"
-OUTWARD  = [
-    "py:format",
-    "py:lint",
-    "repo:affected",
-    "rust:affected",
-    "rust:deny",
-    "rust:format",
-    "rust:wheel",
-    "site:affected"
+ROOT    = Path(__file__).resolve().parents[3]
+ACTION  = ROOT / ".github/actions/restore-wasm/action.yml"
+HASHED  = "MISE_TASK_SOURCE_FRESHNESS_HASH_CONTENTS"
+OUTWARD = [
+    "py:format", "py:lint", "repo:affected", "rust:affected",
+    "rust:deny", "rust:format", "rust:wheel", "site:affected"
 ]
 SKIPPING = [
-    "repo:lint",
-    "repo:test",
-    "rust:build",
-    "rust:check",
-    "rust:coverage",
-    "rust:lint",
-    "rust:probe",
-    "rust:proof",
-    "rust:suite",
-    "rust:test",
-    "rust:unused",
-    "site:coverage",
-    "site:cruft",
-    "site:draw",
-    "site:fit",
-    "site:links",
-    "site:lint",
-    "site:record",
-    "site:render",
-    "site:sweep",
-    "wasm:lint",
-    "wasm:smoke"
+    "repo:lint", "repo:test", "rust:build", "rust:check", "rust:coverage",
+    "rust:lint", "rust:probe", "rust:proof", "rust:suite", "rust:test",
+    "rust:unused", "site:coverage", "site:cruft", "site:draw",
+    "site:fit", "site:links", "site:lint", "site:record",
+    "site:render", "site:sweep", "wasm:lint", "wasm:smoke"
 ]
 
 
@@ -56,11 +33,13 @@ def declaration(task: str) -> dict:
     Reads the `#MISE` block of the task's script as the TOML mise parses.
     """
     script = ROOT / ".mise/tasks" / task.replace(":", "/")
-    return loads("\n".join(
-        line.removeprefix("#MISE ")
-        for line in script.read_text(encoding="utf-8").splitlines()
-        if line.startswith("#MISE ")
-    ))
+    return loads(
+        "\n".join(
+            line.removeprefix("#MISE ")
+            for line in script.read_text(encoding="utf-8").splitlines()
+            if line.startswith("#MISE ")
+        )
+    )
 
 
 @mark.parametrize("task", OUTWARD)
@@ -80,6 +59,22 @@ def test_tree_task_declares_sources(task: str):
     tree declares `sources`, so an unchanged tree skips its rerun.
     """
     assert declaration(task).get("sources")
+
+
+@mark.parametrize("task", SKIPPING)
+def test_source_groups_are_defined(task: str):
+    """
+    Pins that each `@group:` a task lists in `sources` names a group in the
+    mise config's `input_groups`, since an unknown group leaves the task
+    watching nothing.
+    """
+    config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
+    named  = {
+        source.removeprefix("@group:")
+        for source in declaration(task)["sources"]
+        if source.startswith("@group:")
+    }
+    assert named <= config["task_config"]["input_groups"].keys()
 
 
 def test_config_hashes_source_contents():
