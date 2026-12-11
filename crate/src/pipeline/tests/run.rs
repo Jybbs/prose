@@ -397,8 +397,8 @@ fn repairs_compile() -> Box<dyn Rule> {
 struct BreaksOnce(AtomicBool);
 
 impl Rule for BreaksOnce {
-    fn apply(&self, _source: &Source) -> Vec<Vec<Edit>> {
-        let range = TextRange::up_to(FUTURE_LEAD.trim_end().text_len());
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        let range = TextRange::up_to(source.text().trim_end().text_len());
         let text = if self.0.swap(true, Ordering::SeqCst) {
             "from __future__ import annotations\nimport sys"
         } else {
