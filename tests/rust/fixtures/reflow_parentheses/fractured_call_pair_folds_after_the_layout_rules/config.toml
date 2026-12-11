@@ -1,2 +1,0 @@
-[harness]
-rules = ["reflow-calls", "reflow-spanning-parentheses"]

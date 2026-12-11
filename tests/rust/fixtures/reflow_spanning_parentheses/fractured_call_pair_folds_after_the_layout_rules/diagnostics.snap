@@ -1,0 +1,6 @@
+---
+source: crate/tests/integration.rs
+expression: render(diagnostics)
+input_file: crate/tests/fixtures/reflow_spanning_parentheses/fractured_call_pair_folds_after_the_layout_rules/input.py
+---
+reflow-calls@28..36

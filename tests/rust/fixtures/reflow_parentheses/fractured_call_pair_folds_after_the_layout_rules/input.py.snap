@@ -1,6 +1,0 @@
----
-source: crate/tests/integration.rs
-expression: snapshot
-input_file: crate/tests/fixtures/reflow_parentheses/fractured_call_pair_folds_after_the_layout_rules/input.py
----
-third = compute(alpha, beta)

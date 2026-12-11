@@ -170,3 +170,36 @@ fn the_default_rules_settle_a_later_join_in_one_run(#[case] src: &str, #[case] e
     assert!(pipeline.unsettled(&settled).is_empty());
     assert!(!trips.capped);
 }
+
+/// Each way of keeping `reflow-parentheses` from a pair leaves the late
+/// seat holding it too.
+#[rstest]
+#[case::the_rule_off("third = (\n    compute(a,\n        b)\n)\n", true, false)]
+#[case::the_rule_ignored("third = (\n    compute(a,\n        b)\n)\n", false, true)]
+#[case::a_skip_directive(
+    "third = (  # prose: skip[reflow-parentheses]\n    compute(a,\n        b)\n)\n",
+    false,
+    false
+)]
+fn the_late_seat_keeps_a_pair_the_first_seat_is_kept_from(
+    #[case] src: &str,
+    #[case] disabled: bool,
+    #[case] ignored: bool,
+) {
+    let mut config = Config::default();
+    config.rules.reflow_parentheses.enabled = !disabled;
+    let ignore: Vec<RuleId> = if ignored {
+        vec![RuleId::from("reflow-parentheses")]
+    } else {
+        Vec::new()
+    };
+    let pipeline = Pipeline::with_filters(&config, &[], &ignore);
+
+    let (formatted, _, _) = pipeline.run(parse(src)).expect("the run succeeds");
+
+    assert!(
+        formatted.text().starts_with("third = ("),
+        "{}",
+        formatted.text()
+    );
+}

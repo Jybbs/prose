@@ -12,8 +12,6 @@ layout  : doc
 
 The interior is printed in the same trip, through the printer the layout rules share, so the rows a decision changes carry the text those rules leave. A chain whose receiver joined one row, or whose pair came off, is stacked in that trip too.
 
-<Fixture rule="reflow_parentheses" case="fractured_call_pair_folds_after_the_layout_rules" />
-
 [[reflow-parentheses]] keeps every decision it makes at its own seat, and the pair stays wherever that rule is off or a `# prose: skip[reflow-parentheses]` directive holds it.
 
 </RuleLayout>

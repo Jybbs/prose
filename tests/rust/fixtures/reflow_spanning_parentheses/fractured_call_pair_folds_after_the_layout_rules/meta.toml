@@ -1,4 +1,5 @@
 [docs]
+canonical   = true
 previewable = true
 title       = "A Pair Around a Call Written Across Rows Folds Once `reflow-calls` Joins the Call"
 
