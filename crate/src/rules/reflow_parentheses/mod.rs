@@ -134,6 +134,95 @@ impl ReflowSpanningParentheses {
         }
     }
 
+    /// Every group of `groups` printed as [`printed`](Self::printed)
+    /// prints one, with the groups landing together and each layout rule
+    /// reading the buffer once, `None` where the groups overlap or a
+    /// landing does not parse, which leaves each group to `printed`.
+    fn printed_together(
+        &self,
+        source: &Source,
+        mut groups: Vec<Vec<Edit>>,
+    ) -> Option<Vec<Vec<Edit>>> {
+        let delta = |edit: &Edit| {
+            edit.content().unwrap_or_default().text_len().to_usize() as isize
+                - edit.range().len().to_usize() as isize
+        };
+        let resized = |len: TextSize, grown: isize| {
+            TextSize::try_from(len.to_usize().saturating_add_signed(grown)).unwrap_or(len)
+        };
+        let span_of = |group: &[Edit]| group.iter().map(Edit::range).reduce(TextRange::cover);
+        groups.sort_by_key(|group| span_of(group).map(TextRange::start));
+        let spans: Vec<TextRange> = groups.iter().filter_map(|group| span_of(group)).collect();
+        if spans.len() != groups.len()
+            || spans.windows(2).any(|pair| pair[0].end() > pair[1].start())
+        {
+            return None;
+        }
+        let (mut landed, _) = source.editing(groups.iter().flatten().cloned().collect())?;
+        let mut shift = 0isize;
+        let mut regions: Vec<TextRange> = Vec::with_capacity(spans.len());
+        for (span, group) in spans.iter().zip(&groups) {
+            let grown: isize = group.iter().map(delta).sum();
+            let start =
+                TextSize::try_from(span.start().to_usize().saturating_add_signed(shift)).ok()?;
+            regions.push(TextRange::at(start, resized(span.len(), grown)));
+            shift += grown;
+        }
+        let region_of = |regions: &[TextRange], edit: &Edit| {
+            let at = regions
+                .partition_point(|region| region.start() <= edit.start())
+                .checked_sub(1)?;
+            regions[at].contains_range(edit.range()).then_some(at)
+        };
+        for rule in &self.layout {
+            let kept = outermost(
+                prepared_groups(&**rule, &landed)
+                    .into_iter()
+                    .filter(|edits| {
+                        edits
+                            .first()
+                            .and_then(|first| region_of(&regions, first))
+                            .is_some_and(|at| {
+                                edits
+                                    .iter()
+                                    .all(|edit| region_of(&regions, edit) == Some(at))
+                            })
+                    })
+                    .flatten()
+                    .collect(),
+            );
+            if kept.is_empty() {
+                continue;
+            }
+            let mut grown = vec![0isize; regions.len()];
+            for edit in &kept {
+                grown[region_of(&regions, edit)?] += delta(edit);
+            }
+            let (next, _) = landed.editing(kept)?;
+            landed = next;
+            let mut shift = 0isize;
+            for (region, grown) in regions.iter_mut().zip(grown) {
+                let start =
+                    TextSize::try_from(region.start().to_usize().saturating_add_signed(shift))
+                        .ok()?;
+                *region = TextRange::at(start, resized(region.len(), grown));
+                shift += grown;
+            }
+        }
+        Some(
+            spans
+                .into_iter()
+                .zip(regions)
+                .map(|(span, region)| {
+                    vec![Edit::range_replacement(
+                        landed.slice(region).to_owned(),
+                        span,
+                    )]
+                })
+                .collect(),
+        )
+    }
+
     /// `group`, the edits of one pair's decisions, with the text it lands
     /// as laid out again by each layout rule over the rows it covers,
     /// every edit of theirs inside that text taken in turn, as one
@@ -192,10 +281,17 @@ impl Rule for ReflowSpanningParentheses {
         if !self.pairs_enabled {
             return Vec::new();
         }
-        let mut groups: Vec<Vec<Edit>> = prepared_groups(&self.pairs, source)
-            .into_iter()
-            .map(|group| self.printed(source, group))
-            .collect();
+        let pairs = prepared_groups(&self.pairs, source);
+        let mut groups = match (!pairs.is_empty())
+            .then(|| self.printed_together(source, pairs.clone()))
+            .flatten()
+        {
+            Some(printed) => printed,
+            None => pairs
+                .into_iter()
+                .map(|group| self.printed(source, group))
+                .collect(),
+        };
         let spans: Vec<TextRange> = groups.iter().flatten().map(Edit::range).collect();
         if let Some(chains) = &self.chains {
             groups.extend(prepared_groups(chains, source).into_iter().filter(|group| {
