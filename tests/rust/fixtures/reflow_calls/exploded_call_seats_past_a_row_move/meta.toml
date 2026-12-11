@@ -3,5 +3,5 @@ previewable = true
 title       = "An Exploded Call Seats On Its Row Past a Row Move"
 
 description = '''
-`fetch(list(items), another_value).a(b)` explodes inside a list under `code-line-length = 34`, its `b` on a row the source wrote one column in. **Its arguments sit one indent step past the row the call opens on and its closer returns to that row's indent**, so a second run finds nothing to change.
+`fetch(list(items), another_value).a(b)` explodes inside a list under `code-line-length = 34`, its `b` on a row the source wrote one column in, and the list explodes with it. **The call's arguments sit one indent step past the row the call opens on and its closer returns to that row's indent**, so a second run finds nothing to change.
 '''
