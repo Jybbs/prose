@@ -43,7 +43,7 @@ jobs:
       - name : Provision Cargo
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
         uses : $/.github/actions/provision-cargo
-        with : { shared-key: prose-wasm }
+        with : { shared-key: '' }
 
       - name : Build the wasm module
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}

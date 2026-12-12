@@ -52,7 +52,7 @@ jobs:
       - &provision-uv
         name : Provision uv
         uses : $/.github/actions/provision-uv
-        with : { save: &no-save 'false' }
+        with : { save: 'false' }
 
       - name : Emit build matrix
         id   : matrix
@@ -85,7 +85,6 @@ jobs:
           command   : build
           manylinux : ${{ matrix.manylinux }}
           name      : ${{ matrix.name }}
-          save      : *no-save
           target    : ${{ matrix.target }}
 
   sdist:
