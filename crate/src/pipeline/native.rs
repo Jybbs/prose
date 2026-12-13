@@ -53,12 +53,12 @@ impl Pipeline {
         &self,
         source: Source,
     ) -> Result<(Source, Vec<Diagnostic>, Trips), PipelineError> {
-        let (diagnostics, edits_at) = self.diagnosed(&source);
+        let (diagnostics, edits_at, held) = self.diagnosed(&source, true);
         let Some(first) = edits_at else {
             return Ok((source, diagnostics, Trips::default()));
         };
         let mut fold = Vec::new();
-        let (formatted, capped) = self.fold_trips(source, Some(&mut fold), first)?;
+        let (formatted, capped) = self.fold_trips(source, Some(&mut fold), first, Some(&held))?;
         let fired = fired_rules(&fold);
         Ok((formatted, diagnostics, Trips { capped, fired }))
     }

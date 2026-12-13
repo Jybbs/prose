@@ -23,6 +23,41 @@ fn run_as_written_leaves_the_unedited_prefix_to_the_diagnose_pass() {
 }
 
 #[test]
+fn run_as_written_reads_the_first_batch_from_the_diagnose_pass() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let pipeline = one_trip(vec![
+        capturing(&seen, "rewrite-x-to-y", vec![replacement("y", 0, 1)]),
+        capturing(&seen, "rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+    ])
+    .sharing(Sharing::Always);
+
+    let (formatted, diagnostics, _) = pipeline
+        .run_as_written(parse("x = 1\n"))
+        .expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "y = 2\n");
+    assert_eq!(diagnostics.len(), 2);
+    assert_eq!(captured(&seen), ["x = 1\n", "x = 1\n"]);
+}
+
+#[test]
+fn run_as_written_reads_a_rule_behind_a_closed_batch_against_the_rewrite() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let pipeline = one_trip(vec![
+        sentinel("rewrite-x-to-y", vec![replacement("y", 0, 1)]),
+        capturing(&seen, "rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+    ])
+    .sharing(Sharing::Never);
+
+    let (formatted, _, _) = pipeline
+        .run_as_written(parse("x = 1\n"))
+        .expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "y = 2\n");
+    assert_eq!(captured(&seen), ["x = 1\n", "y = 1\n"]);
+}
+
+#[test]
 fn run_as_written_names_the_rules_the_fold_fired_rather_than_the_as_written_ones() {
     let rules = || -> Vec<Box<dyn Rule>> {
         vec![
