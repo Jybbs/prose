@@ -239,6 +239,7 @@ fn second_pass(pipeline: &Pipeline, formatted: &Source) -> String {
         .map_or_else(|| first.to_owned(), |settled| settled.text().to_owned())
 }
 
+/// The registry's pipeline seating `rules` alone under `config`.
 #[cfg(not(test))]
 fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
     Pipeline::with_filters(config, rules, &[])
@@ -275,14 +276,14 @@ mod tests {
     /// What `widening()` writes over `SOURCE`, standing in for the
     /// bytes a prior write-back run marked as its own output.
     const MARKED: &str = "yy = 1\n";
-    /// The rule `seated` edits for on a line length off the default.
+    /// The stand-in rule `seated` keeps editing under a line length off the default.
     const READS_CONFIG: &str = "reads-config";
     const SOURCE: &str = "x = 1\n";
 
     /// The registry's pipeline, except for a subset naming `READS_CONFIG`,
-    /// which the registry does not carry, so that rule edits forever while
-    /// `config` sets a line length off the default and every other rule
-    /// seats silent.
+    /// a rule the registry does not carry, which edits forever while
+    /// `config` sets a line length off the default and seats every other
+    /// rule silent.
     pub(super) fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
         if !rules.contains(&RuleId::from(READS_CONFIG)) {
             return Pipeline::with_filters(config, rules, &[]);
