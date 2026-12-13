@@ -7,15 +7,37 @@
 //! [`Pipeline::with_filters`] reads as a set rather than as a seating.
 
 use itertools::Itertools;
-use ruff_python_ast::ModModule;
-use ruff_python_parser::Parsed;
+use ruff_python_ast::PySourceType;
 
-use crate::{pipeline::Pipeline, rules::RuleId, source::Source};
+use crate::{
+    pipeline::Pipeline,
+    rules::RuleId,
+    source::{BUFFER_NAME, Source},
+};
 
 /// How many subsets one search probes before it stops and the caller
 /// falls back to naming the whole selection. Singles and pairs cover
 /// twelve candidates in full under it.
 const PROBE_BUDGET: usize = 96;
+
+/// The text of a file under the name and source type a run read it
+/// under, which a rule holding back on the file's name reads.
+pub(super) struct Reading<'a> {
+    pub name: &'a str,
+    pub source_type: PySourceType,
+    pub text: &'a str,
+}
+
+impl<'a> From<&'a str> for Reading<'a> {
+    /// A plain module under the buffer's name.
+    fn from(text: &'a str) -> Self {
+        Self {
+            name: BUFFER_NAME,
+            source_type: PySourceType::default(),
+            text,
+        }
+    }
+}
 
 /// The smallest subset still editing `parsed`, each probe reading
 /// `unsettled` without a pipeline run. `None` once neither a single
@@ -30,24 +52,32 @@ pub(super) fn editing_subset(
     })
 }
 
-/// `build` assembles the pipeline for one subset. `None` once neither a
-/// single rule nor a pair reproduces on this source.
-pub(super) fn reproducing_subset(
+/// `build` assembles the pipeline for one subset, each probe reading
+/// `original` at that pipeline's target. `None` once neither a single
+/// rule nor a pair reproduces on this source.
+pub(super) fn reproducing_subset<'a>(
     candidates: &[RuleId],
-    text: &str,
+    original: impl Into<Reading<'a>>,
     build: impl Fn(&[RuleId]) -> Pipeline,
 ) -> Option<Vec<RuleId>> {
-    let parsed = Source::parsed_module(text).ok()?;
+    let original = original.into();
     smallest_subset(candidates, |subset| {
-        leaves_an_edit(&build(subset), text, &parsed)
+        leaves_an_edit(&build(subset), &original)
     })
 }
 
-/// True where a further trip over `pipeline`'s output for `text` still
-/// edits. A `text` that does not parse and a run a rule's output is
-/// rejected on both answer false. The source is rebuilt from `parsed`.
-fn leaves_an_edit(pipeline: &Pipeline, text: &str, parsed: &Parsed<ModModule>) -> bool {
-    let source = Source::from_parsed_module(text.to_owned(), parsed.clone());
+/// True where a further trip over `pipeline`'s output for `original`
+/// still edits. An `original` that does not parse and a run a rule's
+/// output is rejected on both answer false.
+fn leaves_an_edit(pipeline: &Pipeline, original: &Reading) -> bool {
+    let Ok(source) = Source::read(
+        original.text.to_owned(),
+        original.name,
+        original.source_type,
+        pipeline.target(),
+    ) else {
+        return false;
+    };
     let Ok(formatted) = pipeline.format(source) else {
         return false;
     };
@@ -77,10 +107,35 @@ mod tests {
     use super::*;
     use crate::{
         rules::Rule,
-        testing::{GroupSentinelRule, breaks_parse, never_settles, parse},
+        testing::{GroupSentinelRule, HoldsBack, breaks_parse, never_settles, parse},
     };
 
     const SOURCE: &str = "x = 1\n";
+
+    /// The subset `reproducing_subset` finds over `SOURCE` read as
+    /// `reading`, where `held` holds back on what `holds_back` names and
+    /// `plain` never settles anywhere.
+    fn found_over(reading: Reading, holds_back: fn(&Source) -> bool) -> Option<Vec<RuleId>> {
+        let held = RuleId::from("held");
+        let plain = RuleId::from("plain");
+        reproducing_subset(&[held, plain], reading, |subset| {
+            Pipeline::from_rules(
+                subset
+                    .iter()
+                    .map(|&rule| -> Box<dyn Rule> {
+                        if rule == held {
+                            Box::new(HoldsBack {
+                                holds_back,
+                                id: rule,
+                            })
+                        } else {
+                            Box::new(never_settles(rule.as_str()))
+                        }
+                    })
+                    .collect(),
+            )
+        })
+    }
 
     /// A pipeline over the sentinel rules `subset` names, each slug in
     /// `settles` emitting no edit and every other one never settling.
@@ -197,5 +252,42 @@ mod tests {
             PROBE_BUDGET,
             "20 candidates offer 210 subsets"
         );
+    }
+
+    #[test]
+    fn reproducing_subset_leaves_out_a_rule_holding_back_on_the_files_own_path() {
+        let found = found_over(
+            Reading {
+                name: "pkg/__init__.py",
+                source_type: PySourceType::Python,
+                text: SOURCE,
+            },
+            |source| source.source_file().name().ends_with("__init__.py"),
+        );
+
+        assert_eq!(found, Some(vec![RuleId::from("plain")]));
+    }
+
+    #[test]
+    fn reproducing_subset_probes_a_stub_under_its_stub_type() {
+        let found = found_over(
+            Reading {
+                name: "pkg/mod.pyi",
+                source_type: PySourceType::Stub,
+                text: SOURCE,
+            },
+            |source| source.entry_buffer().1.is_stub(),
+        );
+
+        assert_eq!(found, Some(vec![RuleId::from("plain")]));
+    }
+
+    #[test]
+    fn reproducing_subset_reads_a_bare_text_as_a_plain_module() {
+        let found = found_over(Reading::from(SOURCE), |source| {
+            source.source_file().name().ends_with("__init__.py")
+        });
+
+        assert_eq!(found, Some(vec![RuleId::from("held")]));
     }
 }
