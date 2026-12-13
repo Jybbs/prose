@@ -72,14 +72,26 @@ impl Candidate<'_> {
                 TextRange::at(self.pair.end() - paren, paren),
             )
             .to_vec();
-        let opens = tokens_within(source, TextRange::new(self.pair.start() + paren, self.inner.start()))
-            .find(|token| token.kind() == TokenKind::Lpar);
-        let closes = tokens_within(source, TextRange::new(self.inner.end(), self.pair.end() - paren))
-            .filter(|token| token.kind() == TokenKind::Rpar)
-            .last();
+        let opens = tokens_within(
+            source,
+            TextRange::new(self.pair.start() + paren, self.inner.start()),
+        )
+        .find(|token| token.kind() == TokenKind::Lpar);
+        let closes = tokens_within(
+            source,
+            TextRange::new(self.inner.end(), self.pair.end() - paren),
+        )
+        .filter(|token| token.kind() == TokenKind::Rpar)
+        .last();
         if let (Some(open), Some(close)) = (opens, closes) {
-            edits.insert(1, Edit::range_deletion(TextRange::new(open.start(), self.inner.start())));
-            edits.insert(2, Edit::range_deletion(TextRange::new(self.inner.end(), close.end())));
+            edits.insert(
+                1,
+                Edit::range_deletion(TextRange::new(open.start(), self.inner.start())),
+            );
+            edits.insert(
+                2,
+                Edit::range_deletion(TextRange::new(self.inner.end(), close.end())),
+            );
         }
         edits
     }
