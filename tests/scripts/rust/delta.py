@@ -6,11 +6,35 @@ it builds there stays apart from the head's build.
 from collections.abc import Callable
 from os              import environ
 from pathlib         import Path
-from pytest          import mark, param
+from pytest          import fixture, mark, param
 from shutil          import rmtree
 from subprocess      import CompletedProcess, run
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+@fixture
+def delta(delta: Callable[..., CompletedProcess]) -> Callable[..., CompletedProcess]:
+    """
+    Wraps the `delta` fixture so a run of `rust/delta` adds its baseline
+    worktree first, as its own step.
+
+    Returns:
+        A function running a task as the `delta` fixture does, which returns
+        the baseline step's run where that fails.
+    """
+
+    def run_task(name: str, *args: str, **variables: str) -> CompletedProcess:
+        """
+        Runs `rust/baseline` before `rust/delta`, and the task `name` as is.
+        """
+        if name == "rust/delta":
+            added = delta("rust/baseline", *args[:1])
+            if added.returncode:
+                return added
+        return delta(name, *args, **variables)
+
+    return run_task
 
 
 def git(root: Path, *args: str) -> str:
@@ -192,3 +216,47 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
     )
 
     assert git(stage, "ls-files").splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
+
+
+def test_delta_compares_a_baked_stage_through_recorded_trees(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
+    """
+    Pins that a baked stage compares unchanged in a later run, holds no ref
+    and no linked worktree, and that the diffstat between its recorded
+    trees is the one the same trees as commits produce.
+    """
+    stage = tmp_path / "stage"
+    main  = Path(delta("rust/baseline").stdout.strip())
+
+    assert delta("rust/bake", PROSE_DELTA_BASELINE=str(main), PROSE_DELTA_STAGE=str(stage)).returncode == 0
+    finished = delta("rust/delta", PROSE_DELTA_STAGE=str(stage))
+
+    assert finished.returncode == 0
+    assert "module.py" in finished.stdout.splitlines()
+    assert git(stage, "for-each-ref") == ""
+    assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
+    assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+    commits = [
+        git(
+            stage,
+            "-c", "user.email=a@b.c",
+            "-c", "user.name=a",
+            "commit-tree",
+            (stage / f".git/{side}-88").read_text(encoding="utf-8").strip(),
+            "-m", side
+        ).strip()
+        for side in ("base", "head")
+    ]
+    trees = [
+        (stage / f".git/{side}-88").read_text(encoding="utf-8").strip()
+        for side in ("base", "head")
+    ]
+    assert git(stage, "diff-tree", "-r", "--stat", *trees) == git(
+        stage,
+        "diff",
+        "--stat",
+        *commits
+    )

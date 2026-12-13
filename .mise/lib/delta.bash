@@ -7,13 +7,19 @@ baseline_label() {
 }
 
 baseline_root() {
-  local name="${1:-main}" tree
-  tree="$name"
-  [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$name"
-  if [[ "$name" == main && ! -d "$tree" ]]; then
-    git worktree add --detach "$tree" main >&2 || return
-  fi
+  local tree
+  tree=$(baseline_tree "${1:-main}")
+  [[ -d "$tree" ]] || {
+    echo "no baseline worktree at $tree, add it with mise run rust:baseline" >&2
+    return 1
+  }
   git -C "$tree" rev-parse --show-toplevel
+}
+
+baseline_tree() {
+  local tree="$1"
+  [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$1"
+  printf '%s\n' "$tree"
 }
 
 built_binary() {
@@ -52,9 +58,10 @@ format_side() {
   jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
     "$record.ndjson" > /dev/null \
     || fail_width "$binary visited no file" "$width" "$record"
-  git_in "$work" commit --allow-empty -am "$side at width $width" -q
-  staged tag -f "$side-$width" "$(git_in "$work" rev-parse HEAD)" > /dev/null
-  staged worktree remove --force "$work"
+  GIT_INDEX_FILE="$record.index" \
+    staged --work-tree="$work" add --all
+  GIT_INDEX_FILE="$record.index" staged write-tree > "$record"
+  rm -rf "$work" "$record.index"
 }
 
 format_widths() {
@@ -64,7 +71,7 @@ format_widths() {
     for pair in "$@"; do
       printf '%s at width %s\n' "${pair%%=*}" "$width"
       work=$(scratch_dir "delta-${pair%%=*}-$width")
-      staged worktree add -q --detach "$work" pristine
+      staged archive "$(< "$stage/.git/pristine")" | tar -x -C "$work"
       format_side "${pair%%=*}" "${pair#*=}" "$width" "$target" "$work" &
       pids+=("$!")
     done
@@ -95,8 +102,7 @@ stage_corpus() {
   GIT_INDEX_FILE="$stage/.git/index" \
     git -C "$1" --git-dir="$stage/.git" --work-tree="$1" add -A .
 
-  staged commit -m pristine -q
-  staged tag pristine
+  staged write-tree > "$stage/.git/pristine"
 }
 
 staged() {

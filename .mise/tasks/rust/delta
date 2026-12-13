@@ -35,5 +35,6 @@ format_widths "$target" ${base_bin:+"base=$base_bin"} "head=$head_bin"
 printf '\n'
 corpus_run delta "$stage" $(delta_widths)
 
-printf '\neach width survives as a tag pair in the stage, read one with\n'
-printf '  git -C %s diff base-<width> head-<width> [-- <path>]\n' "$stage"
+printf '\neach width survives as a tree pair in the stage, read one with\n'
+printf '  git -C %s diff-tree -p -r "$(< %s/.git/base-<width>)" \\\n' "$stage" "$stage"
+printf '    "$(< %s/.git/head-<width>)" [-- <path>]\n' "$stage"

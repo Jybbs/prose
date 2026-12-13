@@ -1,0 +1,14 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE description = "Add the missing main worktree beside the clone for rust:delta to read as its baseline"
+
+source "$MISE_PROJECT_ROOT/.mise/lib/delta.bash"
+
+name="${1:-main}"
+tree=$(baseline_tree "$name")
+
+if [[ ! -d "$tree" ]]; then
+  [[ "$name" == main ]] || { echo "no baseline worktree at $tree" >&2; exit 1; }
+  git worktree add --detach "$tree" main >&2
+fi
+
+baseline_root "$name"

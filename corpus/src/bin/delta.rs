@@ -4,7 +4,8 @@
 //! carrying a run's summary record and one `{code, filename}` record per fix,
 //! and renders per width the rules whose firing count moved, sorted by the
 //! size of the move, the files each rule newly fires on or no longer fires
-//! on, and git's diffstat between the two tags.
+//! on, and git's diffstat between the two recorded trees, each named by the
+//! tree id in `<stage>/.git/<side>-<width>`.
 
 use std::{
     cmp::Reverse,
@@ -27,7 +28,7 @@ const SHOWN: usize = 3;
 /// Renders the delta between a stage's base and head cycles.
 #[derive(Parser)]
 struct Args {
-    /// The stage holding both cycles' tags and records.
+    /// The stage holding both cycles' trees and records.
     stage: PathBuf,
     /// The widths to report, one section apiece.
     #[arg(required = true)]
@@ -124,16 +125,16 @@ impl Report {
         indented(&table.build().with(Style::blank()).to_string())
     }
 
-    /// Returns git's own diffstat between the two tags, capped at five files.
+    /// Returns git's own diffstat between the two recorded trees, capped at
+    /// five files.
     fn diffstat(&self) -> Result<String, Box<dyn Error>> {
+        let tree = |name: &str| -> Result<String, Box<dyn Error>> {
+            let path = self.stage.join(".git").join(format!("{name}-{}", self.width));
+            Ok(fs_err::read_to_string(path)?.trim().to_owned())
+        };
         let text = git(
             &self.stage,
-            &[
-                "diff",
-                "--stat-count=5",
-                &format!("base-{}", self.width),
-                &format!("head-{}", self.width),
-            ],
+            &["diff-tree", "-r", "--stat-count=5", "--stat", &tree("base")?, &tree("head")?],
         )?;
         let trimmed = text.lines().map(str::trim).join("\n");
         Ok(section(&trimmed, "no file differs"))

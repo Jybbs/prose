@@ -218,8 +218,8 @@ def delta(
         '  "$probe --bin delta --message-format json-render-diagnostics'
         ' --profile probe --quiet")\n'
         '    mkdir -p "${binary%/*}"\n'
-        '    printf \'#!/bin/sh\\ngit -C "$1" diff --name-only'
-        ' "base-$2" "head-$2"\\n\' > "$binary"\n'
+        '    printf \'#!/bin/sh\\ngit -C "$1" diff-tree -r --name-only'
+        ' "$(cat "$1/.git/base-$2")" "$(cat "$1/.git/head-$2")"\\n\' > "$binary"\n'
         '    chmod 755 "$binary"\n'
         "    ;;\n"
         '  "$probe --bins --profile probe --quiet") exit ;;\n'

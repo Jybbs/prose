@@ -23,7 +23,6 @@ stage_corpus "$corpus"
 echo "$baseline" > "$stage/.git/baseline"
 
 format_widths "$target" "base=$binary"
-staged gc -q --prune=now
 
 if [[ -n "${PROSE_SETTLE_MUTATIONS:-}" ]]; then
   mutate_corpus "$corpus" "$PROSE_SETTLE_MUTATIONS" "$budget"
