@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "unused"
 #MISE description = "Detect unused or misplaced dependencies, empty or unlinked source files, and dependencies whose features differ by package selection"
+#MISE sources     = ["@group:rust"]
 
 features() {
   cargo tree --edges all,features --locked --prefix none "$@" \

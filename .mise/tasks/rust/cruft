@@ -1,17 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Run the Rust suites, rejecting any orphaned `insta` snapshot"
-#MISE sources     = [
-#MISE   ".mise/config.toml",
-#MISE   ".mise/lib/workspace.bash",
-#MISE   "Cargo.lock",
-#MISE   "Cargo.toml",
-#MISE   "corpus/**/*",
-#MISE   "crate/**/*",
-#MISE   "harness/**/*",
-#MISE   "site/**/*.md",
-#MISE   "tests/rust/**/*",
-#MISE   "wasm/**/*"
-#MISE ]
+#MISE sources     = ["@group:rust"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
