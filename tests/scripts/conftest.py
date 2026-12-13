@@ -185,7 +185,8 @@ def delta(
     as `head` where `main` writes it as `main`. A stand-in `cargo` builds
     the formatter of the tree it runs in, counts any binary already in the
     target directory as built, and builds a `delta` binary reporting the
-    files whose formatting differs, beside stand-in `mise` and `python`
+    files whose formatting differs and a `record` binary passing its input
+    through unchanged, beside stand-in `mise` and `python`
     commands.
 
     Returns:
@@ -220,6 +221,12 @@ def delta(
         '    mkdir -p "${binary%/*}"\n'
         '    printf \'#!/bin/sh\\ngit -C "$1" diff --name-only'
         ' "base-$2" "head-$2"\\n\' > "$binary"\n'
+        '    chmod 755 "$binary"\n'
+        "    ;;\n"
+        '  "$probe --bin record --message-format json-render-diagnostics'
+        ' --profile probe --quiet")\n'
+        '    mkdir -p "${binary%/*}"\n'
+        '    printf \'#!/bin/sh\\nexec cat\\n\' > "$binary"\n'
         '    chmod 755 "$binary"\n'
         "    ;;\n"
         '  "$probe --bins --profile probe --quiet") exit ;;\n'
