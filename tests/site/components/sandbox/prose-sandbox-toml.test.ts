@@ -39,6 +39,15 @@ describe('ProseSandboxToml', () => {
     expect(wrapper.find('.code-panel-warning').exists()).toBe(false)
   })
 
+  domTest('names the edit control by its content and describes the action', async () => {
+    const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
+    const display = wrapper.get('.sandbox-toml-display')
+
+    expect(display.attributes('aria-label')).toBeUndefined()
+    expect(display.attributes('aria-description')).toBe('Edit the configuration')
+    expect(display.attributes('role')).toBe('button')
+  })
+
   domTest('keeps a notice the source cannot place beside the parse error', async () => {
     const sandbox = tomlSandbox('[this is not valid', ['warning: unknown key `absent`'])
     sandbox.configError.value = 'unexpected character'

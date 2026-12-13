@@ -184,7 +184,7 @@ export const ProseSandboxToml = defineComponent({
             </div>
           ) : null}
           <div
-            aria-label="Edit the configuration"
+            aria-description="Edit the configuration"
             class="sandbox-toml-display code-text grow cursor-text overflow-auto py-18 pr-22 pl-8"
             innerHTML={displayHtml.value}
             onClick={startEditing}
