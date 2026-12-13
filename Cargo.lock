@@ -1368,6 +1368,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "prose_unify"
+version = "0.0.0"
+dependencies = [
+ "bstr",
+ "getrandom",
+ "once_cell",
+ "rand",
+ "regex",
+ "regex-syntax",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "prose_wasm"
 version = "0.0.0"
 dependencies = [

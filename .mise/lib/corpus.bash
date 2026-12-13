@@ -34,7 +34,7 @@ probe_binary() {
 }
 
 probe_build() {
-  cargo build --locked -p prose -p prose_corpus "$@"
+  cargo build --locked -p prose -p prose_corpus -p prose_unify "$@"
 }
 
 scratch_dir() {

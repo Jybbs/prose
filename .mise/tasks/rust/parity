@@ -1,0 +1,22 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE description = "Fail where the tests resolve features the binaries do not"
+#MISE sources     = [
+#MISE   "Cargo.lock",
+#MISE   "Cargo.toml",
+#MISE   "crate/Cargo.toml",
+#MISE   "unify/Cargo.toml"
+#MISE ]
+
+resolved() {
+  cargo tree --locked --edges "$1" --format '{p} {f}' --package prose \
+    --package prose_unify --prefix none \
+    | grep -v ' feature "' \
+    | sort -u
+}
+
+drift=$(comm -23 <(resolved normal,build,features) <(resolved normal,build,dev,features))
+
+if [[ -n $drift ]]; then
+  printf 'The tests build these without the binaries'"'"' features:\n%s\n' "$drift" >&2
+  exit 1
+fi
