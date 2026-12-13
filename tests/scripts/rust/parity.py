@@ -10,10 +10,7 @@ from subprocess      import CompletedProcess, run
 TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/rust/parity"
 
 
-def parity(
-    stand_in : Callable[..., Path],
-    build    : str
-) -> CompletedProcess[str]:
+def parity(build: str, stand_in: Callable[..., Path]) -> CompletedProcess[str]:
     """
     Runs the task against a stand-in `cargo` that compiles the tests
     silently and runs `build` for the binary build, which receives its
@@ -62,36 +59,32 @@ def test_parity_reports_the_binary_build(
     Pins that the task fails on a second compile of the `prose` library and
     on a failed build, and passes where only another package compiles.
     """
-    finished = parity(stand_in, build)
+    finished = parity(build, stand_in)
 
     assert finished.returncode == status
     assert message in finished.stderr
 
 
-def test_parity_builds_the_binary_with_the_unify_package(
-    stand_in : Callable[..., Path]
-):
-    """
-    Pins that the binary build selects `prose` and `prose_unify`.
-    """
-    finished = parity(stand_in, 'echo "   Compiling prose v0 $*" >&2')
-
-    assert "--package prose --package prose_unify" in finished.stderr
-
-
-def test_parity_builds_the_binaries_after_the_tests(
-    stand_in : Callable[..., Path]
-):
+def test_parity_builds_the_binaries_after_the_tests(stand_in: Callable[..., Path]):
     """
     Pins that the binary build runs after the test build, where a binary
     build running first compiles the library on a cold target.
     """
     finished = parity(
-        stand_in,
-        '[ -e "$(dirname "$0")/tested" ] || echo "   Compiling prose v0" >&2'
+        build = '[ -e "$(dirname "$0")/tested" ] || echo "   Compiling prose v0" >&2',
+        stand_in = stand_in
     )
 
     assert finished.returncode == 0
+
+
+def test_parity_builds_the_binary_with_the_unify_package(stand_in: Callable[..., Path]):
+    """
+    Pins that the binary build selects `prose` and `prose_unify`.
+    """
+    finished = parity('echo "   Compiling prose v0 $*" >&2', stand_in)
+
+    assert "--package prose --package prose_unify" in finished.stderr
 
 
 def test_parity_compiles_the_workspace_tests_first(
