@@ -19,9 +19,10 @@ Subcommands:
               defaults. Exits 0 when every job that ran succeeded, the delta
               reporting without gating.
     deploy  : Renders the Deploy gate summary. Reads the `checks`, `press`,
-              `render`, `sweep`, `fit`, and `deploy` results, the `deploy`
-              job's `url` output, and the GitHub-runner defaults. Exits 0
-              when all of them succeeded.
+              `render`, `sweep`, and `fit` results, the `deploy` and
+              `preview` results and `url` outputs, and the GitHub-runner
+              defaults. Exits 0 when the checks succeeded and the one
+              publishing job that ran did too.
     draft   : Renders the Draft summary. Reads `DRAFT_STATE`, `DRAFT_URL`,
               and `VERSION`, plus the GitHub-runner defaults.
     release : Renders the Release gate summary. Reads the `build`, `sdist`,
@@ -31,9 +32,9 @@ Subcommands:
     tasks   : Renders the task table of one CI row. Reads `REPORT`, the JSON
               report `mise run --report-file` wrote, and `ROW`, the row's
               name, and renders nothing where the run wrote no report.
-    warm    : Renders the Warm gate summary. Reads the `checks`, `packages`,
-              and `wheels` results plus the GitHub-runner defaults. Exits 0
-              when all three succeeded.
+    warm    : Renders the Warm gate summary. Reads the `checks` and
+              `packages` results plus the GitHub-runner defaults. Exits 0
+              when both succeeded.
 
 Each subcommand renders into `$GITHUB_STEP_SUMMARY` when it is set, stdout
 otherwise.
@@ -174,16 +175,25 @@ class Summary:
             "press"  : "Press",
             "render" : "Render",
             "sweep"  : "Axe",
-            "fit"    : "Squeeze",
-            "deploy" : "Publish"
+            "fit"    : "Squeeze"
         }
+        publishers = ("deploy", "preview")
+        results    = {self._result(job) for job in publishers}
+        published  = "success" in results and not {"cancelled", "failure"} & results
+        stage      = next((s for job, s in stages.items() if self._failed(job)), "")
 
-        self._gate(
-            "deploy",
-            *stages,
-            stage = next((s for job, s in stages.items() if self._failed(job)), ""),
-            url   = self._output("deploy", "url")
+        url = next(
+            (u for job in publishers if (u := self._output(job, "url"))),
+            ""
         )
+
+        self._emit(
+            "deploy",
+            check_mark = "✅" if published and not stage else "❌",
+            stage      = stage or ("" if published else "Publish"),
+            url        = url if published and not stage else ""
+        )
+        raise SystemExit(bool(stage) or not published)
 
     def draft(self):
         """
@@ -253,7 +263,7 @@ class Summary:
         """
         Renders the Warm gate summary and exits with the cache-warm verdict.
         """
-        self._gate("warm", "checks", "packages", "wheels")
+        self._gate("warm", "checks", "packages")
 
 
 if __name__ == "__main__":

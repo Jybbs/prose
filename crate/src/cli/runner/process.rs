@@ -1,49 +1,46 @@
 //! Per-file processing: read, resolve config, cache-lookup, run the
 //! pipeline, and classify the outcome.
 
-use std::{collections::BTreeSet, path::Path, string::FromUtf8Error};
+use std::{cell::RefCell, path::Path, string::FromUtf8Error};
 
 use ruff_notebook::NotebookIndex;
 use ruff_python_ast::PySourceType;
 use ruff_source_file::{SourceFile, SourceFileBuilder};
 
-use super::{FileOutcome, Pass, RunSetup, has_format_change, notebook, resolve::Resolved};
+use super::{FileOutcome, Pass, RunSetup, notebook, resolve::Resolved};
 use crate::{
     cache::{Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, Rewrite},
     cli::emit::RefusedEntry,
     cli::exit_status::ExitStatus,
-    rules::RuleId,
+    diagnostics::Diagnostic,
+    pipeline::Trips,
     source::{Refusal, Source},
     unstable::UnstableRewrite,
 };
 
-/// How a run checks that one file's output settles. `Eager` walks the
-/// rules over the output as it lands. The ledger variants apply where
-/// a live cache lets a write-back run mark its output instead, skipping
-/// the walk, and `LedgerHit` means the input bytes are a prior run's
-/// own output that failed to settle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Marker {
-    Eager,
-    LedgerHit,
-    LedgerMiss,
+thread_local! {
+    /// The diagnostics a run over the output of the module this worker's
+    /// `run_and_assemble` just settled would report, which `process_path`
+    /// takes on the same thread to store the output's own entry.
+    static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
 }
 
 /// Dispatches `source` by `pass`, collecting the as-written diagnostics
 /// on a check pass and building the rewrite through `rewrite` on a
-/// format pass. A notebook threads its `index`, a module passes `None`.
+/// format pass. A notebook threads its `index`, a module passes `None`,
+/// and `marked` holds where the own-output ledger lists the input bytes.
 pub(super) fn drive(
     source: Source,
     resolved: &Resolved,
     pass: Pass,
     index: Option<NotebookIndex>,
-    marker: Marker,
+    marked: bool,
     rewrite: impl FnOnce(&Source, &SourceFile) -> Rewrite,
 ) -> FileOutcome {
     if let Pass::Diagnose { validate } = pass {
         return diagnose_only(source, resolved, validate, index);
     }
-    run_and_assemble(source, resolved, pass, index, marker, rewrite)
+    run_and_assemble(source, resolved, pass, index, marked, rewrite)
 }
 
 pub(super) fn failed(status: ExitStatus, e: impl std::fmt::Display) -> FileOutcome {
@@ -119,20 +116,15 @@ pub(super) fn process_path(
             );
         }
     };
-    let marker = keyed.as_ref().map_or(Marker::Eager, |(c, k)| {
-        if c.owns_output(k) {
-            Marker::LedgerHit
-        } else {
-            Marker::LedgerMiss
-        }
-    });
+    let marked = keyed.as_ref().is_some_and(|(c, k)| c.owns_output(k));
+    SETTLED.take();
     let outcome = process_source(
         text,
         path.display().to_string(),
         source_type,
         &resolved,
         pass,
-        marker,
+        marked,
     );
     if let (
         Some((c, k)),
@@ -161,17 +153,31 @@ pub(super) fn process_path(
             );
         }
         // A write-back module run marks the bytes it is about to land, so
-        // the next run holding them re-keys to this entry and a rewrite of
-        // marked bytes reads as a proven settle defect.
+        // the next run holding them re-keys to this entry and, where its
+        // last trip still edits, names the rules editing the marked bytes.
+        // A run that settled stores an unchanged entry for those bytes as
+        // well, holding the diagnostics a run over them reports.
         if let Rewrite::Changed(kind) = rewrite
             && pass.write_back()
             && !source_type.is_ipynb()
         {
-            c.record_own_output(&resolved.key_prefix.key_for(
+            let own = resolved.key_prefix.key_for(
                 &path.to_string_lossy(),
                 kind.written().as_bytes(),
                 source_type,
-            ));
+            );
+            c.record_own_output(&own);
+            if let Some(settled) = SETTLED.take() {
+                c.insert(
+                    &own,
+                    &CacheEntryRef {
+                        diagnostics: &settled,
+                        notebook: None,
+                        rewrite: &Rewrite::Unchanged,
+                        unstable: None,
+                    },
+                );
+            }
         }
     }
     outcome
@@ -185,7 +191,7 @@ pub(super) fn process_source(
     source_type: PySourceType,
     resolved: &Resolved,
     pass: Pass,
-    marker: Marker,
+    marked: bool,
 ) -> FileOutcome {
     if source_type.is_ipynb() {
         return notebook::process(text, name, resolved, pass);
@@ -193,7 +199,7 @@ pub(super) fn process_source(
     match Source::read(text, name.as_str(), source_type, resolved.pipeline.target()) {
         Ok(source) => match resolved.pipeline.refusal(&source) {
             Some(refusal) => refused(&source, None, &refusal, resolved),
-            None => run_pipeline(source, resolved, pass, marker),
+            None => run_pipeline(source, resolved, pass, marked),
         },
         Err(e) => parse_failure(&name, e),
     }
@@ -243,7 +249,7 @@ pub(super) fn rehydrate(
 
 /// Collects the as-written diagnostics, and with `validate` guards the
 /// would-be rewrite against an output that fails to re-parse or to
-/// compile and against one a second pass would change.
+/// compile and against one a trip past the last would change.
 fn diagnose_only(
     source: Source,
     resolved: &Resolved,
@@ -253,8 +259,9 @@ fn diagnose_only(
     let file = source.source_file().clone();
     let (diagnostics, unstable) = if validate {
         match resolved.pipeline.run_as_written(source) {
-            Ok((formatted, diagnostics, _)) => {
-                let unstable = has_format_change(&diagnostics)
+            Ok((formatted, diagnostics, trips)) => {
+                let unstable = trips
+                    .capped
                     .then(|| settle_report(resolved, file.source_text(), &formatted))
                     .flatten();
                 (diagnostics, unstable)
@@ -286,20 +293,20 @@ fn marked_report(
 }
 
 /// The settle report a `format` run makes over `formatted`, its output
-/// for `original`, re-applying only `fired`, the rules the run's fold
-/// applied.
+/// for `original`, re-applying only the rules that edited on one of
+/// the run's `trips`.
 fn narrowed_report(
     resolved: &Resolved,
     original: &str,
     formatted: &Source,
-    fired: &BTreeSet<RuleId>,
+    trips: &Trips,
 ) -> Option<Box<UnstableRewrite>> {
     UnstableRewrite::detect_narrowed(
         &resolved.pipeline,
         &resolved.config,
         original,
         formatted,
-        fired,
+        trips,
     )
     .map(Box::new)
 }
@@ -315,7 +322,7 @@ fn run_and_assemble(
     resolved: &Resolved,
     pass: Pass,
     notebook_index: Option<NotebookIndex>,
-    marker: Marker,
+    marked: bool,
     rewrite: impl FnOnce(&Source, &SourceFile) -> Rewrite,
 ) -> FileOutcome {
     let file = source.source_file().clone();
@@ -324,7 +331,7 @@ fn run_and_assemble(
         Anchor::Rewritten => resolved.pipeline.run(source),
     };
     match run {
-        Ok((formatted, diagnostics, fired)) => {
+        Ok((formatted, diagnostics, trips)) => {
             let rewrite = rewrite(&formatted, &file);
             if let Rewrite::Changed(kind) = &rewrite
                 && formatted.is_notebook()
@@ -335,26 +342,32 @@ fn run_and_assemble(
                     format_args!("{} did not re-read as a notebook", file.name()),
                 );
             }
-            // Under a live ledger a write-back module run skips the
-            // settle walk, because its output is marked instead and a
-            // probe hit on the input bytes already proves the prior
-            // run's output failed to settle.
-            let checks = match marker {
-                Marker::Eager | Marker::LedgerHit => true,
-                Marker::LedgerMiss => !pass.write_back() || formatted.is_notebook(),
-            };
-            let proven = marker == Marker::LedgerHit && pass.write_back();
-            let unstable = (resolved.config.report_unstable_output
-                && checks
-                && (proven || matches!(rewrite, Rewrite::Changed(_))))
-            .then(|| {
-                if proven {
-                    marked_report(resolved, file.source_text(), &formatted)
-                } else {
-                    narrowed_report(resolved, file.source_text(), &formatted, &fired)
-                }
-            })
-            .flatten();
+            let unstable = resolved
+                .config
+                .report_unstable_output
+                .then(|| narrowed_report(resolved, file.source_text(), &formatted, &trips))
+                .flatten()
+                .and_then(|report| {
+                    if marked && pass.write_back() {
+                        marked_report(resolved, file.source_text(), &formatted)
+                    } else {
+                        Some(report)
+                    }
+                });
+            // A last trip that left the text as it read it proves a run over
+            // the output edits nothing and reports that trip's diagnostics
+            // and the settled lints. The compile gate checks semantic errors
+            // alone, so an output holding syntax the target rejects is left
+            // to the next run, which refuses it.
+            if matches!(pass, Pass::Rewrite)
+                && !trips.capped
+                && unstable.is_none()
+                && !formatted.is_notebook()
+                && matches!(rewrite, Rewrite::Changed(_))
+                && formatted.refusals(resolved.pipeline.target()).is_empty()
+            {
+                SETTLED.set(Some(diagnostics[trips.last_trip_at..].to_vec()));
+            }
             FileOutcome::Done {
                 cached: false,
                 diagnostics,
@@ -371,8 +384,8 @@ fn run_and_assemble(
 /// Runs a text source through the pipeline via [`drive`], building the
 /// text rewrite from the formatted output against the original. A module
 /// carries no notebook index.
-fn run_pipeline(source: Source, resolved: &Resolved, pass: Pass, marker: Marker) -> FileOutcome {
-    drive(source, resolved, pass, None, marker, |formatted, file| {
+fn run_pipeline(source: Source, resolved: &Resolved, pass: Pass, marked: bool) -> FileOutcome {
+    drive(source, resolved, pass, None, marked, |formatted, file| {
         formatted
             .changed_from(file.source_text())
             .map_or(Rewrite::Unchanged, |text| Rewrite::text(text.to_owned()))
@@ -403,6 +416,7 @@ mod tests {
 
     use rstest::rstest;
     use ruff_diagnostics::Edit;
+    use ruff_python_ast::PythonVersion;
     use tempfile::TempDir;
 
     use super::super::{report::status_from_outcomes, resolve::ConfigResolver};
@@ -412,49 +426,179 @@ mod tests {
         config::Config,
         pipeline::Pipeline,
         rules::RuleId,
-        testing::{GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, range},
+        testing::{
+            GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, prefix_rule,
+            range, stepping, toggling,
+        },
     };
 
     #[test]
     fn a_marked_output_the_next_run_rewrites_proves_the_defect() {
+        let [first, second] = landed_twice(|| Resolved::over(endless()), "x = 1\n", Pass::Rewrite);
+
+        assert_matches!(
+            &first,
+            FileOutcome::Done {
+                rewrite: Rewrite::Changed(kind),
+                unstable: Some(report),
+                ..
+            } if kind.written() == "yyyyyyyyy = 1\n" && report.first == kind.written(),
+            "the run whose every trip edits marks its output and reports it",
+        );
+        assert_matches!(
+            &second,
+            FileOutcome::Done {
+                unstable: Some(report),
+                ..
+            } if report.rules == [RuleId::from("widener")]
+                && report.first == "yyyyyyyyyyyyyyyyy = 1\n",
+        );
+    }
+
+    /// A pipeline whose rule edits on every trip, so no run settles.
+    fn endless() -> Pipeline {
+        Pipeline::from_rules(vec![Box::new(never_settles("widener"))])
+    }
+
+    /// Writes `seed`, runs `pipeline` over it as a `format` run twice, the
+    /// landed bytes between the runs, and returns each run's outcome. Each
+    /// run opens the cache afresh, as the CLI does, so the second reads the
+    /// ledger the first appended to.
+    fn landed_twice(resolved: impl Fn() -> Resolved, seed: &str, pass: Pass) -> [FileOutcome; 2] {
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("a.py");
-        fs_err::write(&path, "x = 1\n").expect("writes the seed");
-        // Each run opens the cache afresh, as the CLI does, so the second
-        // reads the ledger the first appended to.
+        fs_err::write(&path, seed).expect("writes the seed");
         let run = || {
-            let resolver =
-                ConfigResolver::over(Resolved::over(Pipeline::from_rules(vec![Box::new(
-                    never_settles("widener"),
-                )])));
+            let resolver = ConfigResolver::over(resolved());
             let setup = RunSetup {
                 cache: Some(Cache::in_store(tmp.path().join("cache"))),
                 cwd: resolver.seed(&Config::default()),
                 resolver,
                 verbose: false,
             };
-            process_path(&path, PySourceType::Python, &setup, Pass::Rewrite)
+            process_path(&path, PySourceType::Python, &setup, pass)
         };
-
         let first = run();
+        if let FileOutcome::Done {
+            rewrite: Rewrite::Changed(kind),
+            ..
+        } = &first
+        {
+            fs_err::write(&path, kind.written()).expect("lands the rewrite");
+        }
+        [first, run()]
+    }
+
+    #[test]
+    fn a_settled_rewrite_stores_the_entry_its_output_reads() {
+        let [first, second] =
+            landed_twice(|| Resolved::over(stepping(2)), "a = 1\n", Pass::Rewrite);
+
         assert_matches!(
             &first,
             FileOutcome::Done {
-                rewrite: Rewrite::Changed(kind),
-                unstable: None,
+                rewrite: Rewrite::Changed(_),
                 ..
-            } if kind.written() == "yy = 1\n",
-            "the ledger run marks its output rather than walking it",
+            }
         );
-
-        fs_err::write(&path, "yy = 1\n").expect("lands the rewrite");
-        let second = run();
         assert_matches!(
             &second,
             FileOutcome::Done {
-                unstable: Some(report),
+                cached: true,
+                diagnostics,
+                rewrite: Rewrite::Unchanged,
                 ..
-            } if report.rules == [RuleId::from("widener")] && report.first == "yyy = 1\n",
+            } if diagnostics.is_empty(),
+            "the run over the landed bytes reads the entry the first stored",
+        );
+    }
+
+    #[test]
+    fn a_capped_rewrite_stores_no_entry_for_its_output() {
+        let [_, second] = landed_twice(|| Resolved::over(endless()), "a = 1\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_capped_rewrite_unreported_stores_no_entry_for_its_output() {
+        let unreported = || {
+            let mut resolved = Resolved::over(endless());
+            resolved.config.report_unstable_output = false;
+            resolved
+        };
+
+        let [_, second] = landed_twice(unreported, "a = 1\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_structured_rewrite_stores_no_entry_for_its_output() {
+        let [_, second] = landed_twice(|| Resolved::over(stepping(2)), "a = 1\n", Pass::Both);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_rewrite_into_syntax_the_target_rejects_is_refused_on_the_next_run() {
+        let unary = || {
+            Resolved::over(
+                Pipeline::from_rules(vec![Box::new(prefix_rule(
+                    "a-to-match",
+                    "a",
+                    "match 1:\n    case +1:\n        pass",
+                ))])
+                .targeting(Some(PythonVersion::PY314)),
+            )
+        };
+
+        let [_, second] = landed_twice(unary, "a\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Refused(_));
+    }
+
+    #[rstest]
+    fn a_rewrite_settling_within_eight_trips_carries_no_report(
+        #[values(Pass::Both, Pass::Preview, Pass::Rewrite, Pass::Diagnose { validate: true })]
+        pass: Pass,
+        #[values(false, true)] marked: bool,
+    ) {
+        let endless = Pipeline::from_rules(vec![Box::new(never_settles("widener"))]);
+        let outcomes = [stepping(2), stepping(8), endless].map(|pipeline| {
+            let resolved = Resolved::over(pipeline);
+            run_pipeline(parse("a = 1\n"), &resolved, pass, marked)
+        });
+
+        assert_matches!(
+            &outcomes,
+            [
+                FileOutcome::Done { unstable: None, .. },
+                FileOutcome::Done { unstable: None, .. },
+                FileOutcome::Done {
+                    unstable: Some(_),
+                    ..
+                },
+            ],
+            "only the rewrite a ninth trip would change carries a report",
+        );
+    }
+
+    #[rstest]
+    fn a_rewrite_landing_back_on_its_input_carries_a_report(
+        #[values(Pass::Both, Pass::Preview, Pass::Rewrite, Pass::Diagnose { validate: true })]
+        pass: Pass,
+    ) {
+        let resolved = Resolved::over(toggling());
+
+        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, false);
+
+        assert_matches!(
+            &outcome,
+            FileOutcome::Done {
+                unstable: Some(_),
+                ..
+            }
         );
     }
 
@@ -466,7 +610,7 @@ mod tests {
             parse("alpha = 1\nb = 22\n"),
             &resolved,
             Pass::Rewrite,
-            Marker::Eager,
+            false,
         );
 
         assert_matches!(
@@ -484,12 +628,7 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(
-            source,
-            &resolved,
-            Pass::Diagnose { validate: true },
-            Marker::Eager,
-        );
+        let outcome = run_pipeline(source, &resolved, Pass::Diagnose { validate: true }, false);
 
         assert_matches!(outcome, FileOutcome::Failed(ExitStatus::ConfigError));
     }
@@ -504,7 +643,7 @@ mod tests {
             parse("x = 1\n"),
             &resolved,
             Pass::Diagnose { validate: false },
-            Marker::Eager,
+            false,
         );
 
         assert_matches!(outcome, FileOutcome::Done { unstable: None, .. });
@@ -515,12 +654,7 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(
-            source,
-            &resolved,
-            Pass::Diagnose { validate: false },
-            Marker::Eager,
-        );
+        let outcome = run_pipeline(source, &resolved, Pass::Diagnose { validate: false }, false);
 
         assert_matches!(
             outcome,
@@ -541,7 +675,7 @@ mod tests {
         ))]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, pass, Marker::Eager);
+        let outcome = run_pipeline(source, &resolved, pass, false);
 
         assert_matches!(
             &outcome,
@@ -549,8 +683,8 @@ mod tests {
                 unstable: Some(report),
                 ..
             } if report.rules == [RuleId::from("widener")]
-                && report.first == "yy = 1\n"
-                && report.second == "yyy = 1\n"
+                && report.first == "yyyyyyyyy = 1\n"
+                && report.second == "yyyyyyyyyy = 1\n"
         );
     }
 
@@ -563,7 +697,7 @@ mod tests {
         ))]));
         resolved.config.report_unstable_output = false;
 
-        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, Marker::Eager);
+        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, false);
 
         assert_matches!(outcome, FileOutcome::Done { unstable: None, .. });
     }
@@ -734,7 +868,7 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, Marker::Eager);
+        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, false);
 
         assert_matches!(outcome, FileOutcome::Failed(ExitStatus::ConfigError));
     }
@@ -756,7 +890,7 @@ mod tests {
         ]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, Marker::Eager);
+        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, false);
 
         assert_matches!(
             &outcome,
@@ -783,7 +917,7 @@ mod tests {
             parse("x = 1\n"),
             &resolved,
             Pass::Diagnose { validate: true },
-            Marker::Eager,
+            false,
         );
 
         assert_matches!(

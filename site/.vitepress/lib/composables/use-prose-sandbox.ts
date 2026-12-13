@@ -13,6 +13,7 @@ import { loadModule, type ProseWasm } from '../sandbox/load-module'
 import type { SandboxCase }           from '../sandbox/pool.data'
 import * as session                   from '../sandbox/session'
 import { errorMessage }               from '../shared/error-message'
+import { tracked }                    from '../shared/page-work'
 import { useSandboxConfig }           from './use-sandbox-config'
 import { useSandboxProbe }            from './use-sandbox-probe'
 
@@ -113,7 +114,7 @@ export function useProseSandbox(options: ProseSandboxOptions): ProseSandbox {
   // watch mid-morph. The display already succeeded by the time the probe
   // syncs, so a fault in the probe runs must not reset the module or surface
   // an error over a good format.
-  async function format(): Promise<void> {
+  async function formatSource(): Promise<void> {
     let wasm: ProseWasm | null = null
     try {
       wasm = await moduleReady()
@@ -143,6 +144,8 @@ export function useProseSandbox(options: ProseSandboxOptions): ProseSandbox {
       }
     }
   }
+
+  const format = (): Promise<void> => tracked(formatSource)
 
   function seedCase(): void {
     activeIndex  = pick(cases.length, activeIndex)

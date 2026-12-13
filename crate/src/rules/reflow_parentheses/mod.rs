@@ -22,8 +22,8 @@
 use std::{cell::RefCell, mem};
 
 use ruff_diagnostics::{Edit, SourceMap};
-use ruff_text_size::{Ranged, TextRange};
-use rustc_hash::FxHashMap;
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     config::Config,
@@ -37,8 +37,10 @@ use crate::{
         reserve,
     },
     rules::{
-        Rule, RuleId, prefer_fstring::PreferFstring, shed_super_args::ShedSuperArgs,
-        simplify_comprehensions::SimplifyComprehensions,
+        Rule, RuleId, align_equals::AlignEquals, prefer_fstring::PreferFstring,
+        reflow_calls::ReflowCalls, reflow_collections::ReflowCollections,
+        shed_super_args::ShedSuperArgs, simplify_comprehensions::SimplifyComprehensions,
+        stack_method_chains::StackMethodChains,
     },
     source::Source,
 };
@@ -51,6 +53,15 @@ mod render;
 
 use plan::{Candidate, candidates, outermost_calls};
 
+/// The two seats a [`ReflowParentheses`] judges for. The first keeps
+/// every decision the source settles, and the second, behind the rules
+/// that print a pair's interior, opens a pair still standing across rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Seat {
+    First,
+    Second,
+}
+
 #[derive(Debug)]
 pub(crate) struct ReflowParentheses {
     code_line_length: usize,
@@ -58,9 +69,271 @@ pub(crate) struct ReflowParentheses {
     one_row: one_row::Settings<'static>,
     reflows_calls: bool,
     reservations: reserve::Reservations,
+    seat: Seat,
     sheds_super_args: bool,
     simplifies_comprehensions: bool,
     stranding: padding::Stranding,
+}
+
+/// The seat of `reflow-parentheses` behind `stack-adjacent-strings`,
+/// which judges each pair still standing across rows once the layout
+/// rules have printed its interior, then prints that interior again
+/// through `stack-method-chains`, `reflow-calls`, and
+/// `reflow-collections` from the column the pair's decision leaves it
+/// at, and stacks each chain outside those pairs the layout rules left
+/// for it.
+#[derive(Debug)]
+pub(crate) struct ReflowSpanningParentheses {
+    chains: Option<StackMethodChains>,
+    layout: Vec<Box<dyn Rule>>,
+    padding: Option<AlignEquals>,
+    pairs: ReflowParentheses,
+    pairs_enabled: bool,
+}
+
+impl ReflowSpanningParentheses {
+    pub(crate) const MESSAGE: &'static str =
+        "open a grouping pair standing across rows onto the row of its statement";
+
+    pub(crate) const PRESERVES_BINDINGS: bool = false;
+
+    pub(crate) const PRESERVES_TREE: bool = true;
+
+    pub(crate) fn from_config(config: &Config) -> Self {
+        let rules = &config.rules;
+        let mut layout: Vec<Box<dyn Rule>> = Vec::new();
+        if rules.stack_method_chains.enabled {
+            layout.push(Box::new(StackMethodChains::from_config(config)));
+        }
+        if rules.reflow_calls.enabled {
+            layout.push(Box::new(ReflowCalls::from_config(config)));
+        }
+        if rules.reflow_collections.enabled {
+            layout.push(Box::new(ReflowCollections::from_config(config)));
+        }
+        Self {
+            chains: rules
+                .stack_method_chains
+                .enabled
+                .then(|| StackMethodChains::from_config(config)),
+            layout,
+            padding: rules
+                .align_equals
+                .enabled
+                .then(|| AlignEquals::from_config(config)),
+            pairs: ReflowParentheses {
+                seat: Seat::Second,
+                ..ReflowParentheses::from_config(config)
+            },
+            pairs_enabled: rules.reflow_parentheses.enabled,
+        }
+    }
+
+    /// The seat with no layout rule behind it, opening each pair and
+    /// leaving its text as the hang writes it.
+    #[cfg(test)]
+    fn opening(config: &Config) -> Self {
+        Self {
+            chains: None,
+            layout: Vec::new(),
+            ..Self::from_config(config)
+        }
+    }
+
+    /// Every group of `groups` printed as [`printed`](Self::printed)
+    /// prints one, with the groups landing together and each layout rule
+    /// reading the buffer once, `None` where the groups overlap or a
+    /// landing does not parse, which leaves each group to `printed`.
+    fn printed_together(
+        &self,
+        source: &Source,
+        mut groups: Vec<Vec<Edit>>,
+    ) -> Option<Vec<Vec<Edit>>> {
+        let span_of = |group: &[Edit]| group.iter().map(Edit::range).reduce(TextRange::cover);
+        groups.sort_by_key(|group| span_of(group).map(TextRange::start));
+        let spans: Vec<TextRange> = groups.iter().filter_map(|group| span_of(group)).collect();
+        if spans.len() != groups.len()
+            || spans.windows(2).any(|pair| pair[0].end() > pair[1].start())
+        {
+            return None;
+        }
+        let mut landed = source.edited(groups.iter().flatten().cloned().collect())?;
+        let mut shift = 0isize;
+        let mut regions: Vec<TextRange> = Vec::with_capacity(spans.len());
+        for (span, group) in spans.iter().zip(&groups) {
+            let grown: isize = group.iter().map(delta).sum();
+            let start =
+                TextSize::try_from(span.start().to_usize().saturating_add_signed(shift)).ok()?;
+            regions.push(TextRange::at(start, resized(span.len(), grown)));
+            shift += grown;
+        }
+        let region_of = |regions: &[TextRange], edit: &Edit| {
+            let at = regions
+                .partition_point(|region| region.start() <= edit.start())
+                .checked_sub(1)?;
+            regions[at].contains_range(edit.range()).then_some(at)
+        };
+        for rule in &self.layout {
+            let kept = outermost(
+                prepared_groups(&**rule, &landed)
+                    .into_iter()
+                    .filter(|edits| {
+                        edits
+                            .first()
+                            .and_then(|first| region_of(&regions, first))
+                            .is_some_and(|at| {
+                                edits
+                                    .iter()
+                                    .all(|edit| region_of(&regions, edit) == Some(at))
+                            })
+                    })
+                    .flatten()
+                    .collect(),
+            );
+            if kept.is_empty() {
+                continue;
+            }
+            let mut grown = vec![0isize; regions.len()];
+            for edit in &kept {
+                grown[region_of(&regions, edit)?] += delta(edit);
+            }
+            landed = landed.edited(kept)?;
+            let mut shift = 0isize;
+            for (region, grown) in regions.iter_mut().zip(grown) {
+                let start =
+                    TextSize::try_from(region.start().to_usize().saturating_add_signed(shift))
+                        .ok()?;
+                *region = TextRange::at(start, resized(region.len(), grown));
+                shift += grown;
+            }
+        }
+        Some(
+            spans
+                .into_iter()
+                .zip(regions)
+                .map(|(span, region)| {
+                    vec![Edit::range_replacement(
+                        landed.slice(region).to_owned(),
+                        span,
+                    )]
+                })
+                .collect(),
+        )
+    }
+
+    /// The groups of `pairs` the pair rule files again over `source` once
+    /// `align-equals` has padded it, matched by the row each opens on, so
+    /// a pair the next trip reads at its padded width and keeps stays.
+    fn held_as_padded(&self, source: &Source, pairs: Vec<Vec<Edit>>) -> Vec<Vec<Edit>> {
+        let Some(padding) = self.padding.as_ref().filter(|_| !pairs.is_empty()) else {
+            return pairs;
+        };
+        let padded = outermost(
+            prepared_groups(padding, source)
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
+        let Some(landed) = source.edited(padded) else {
+            return pairs;
+        };
+        let row = |source: &Source, group: &[Edit]| {
+            group.first().map(|edit| {
+                source.text()[..edit.start().to_usize()]
+                    .matches('\n')
+                    .count()
+            })
+        };
+        let kept: FxHashSet<Option<usize>> = prepared_groups(&self.pairs, &landed)
+            .iter()
+            .map(|group| row(&landed, group))
+            .collect();
+        pairs
+            .into_iter()
+            .filter(|group| kept.contains(&row(source, group)))
+            .collect()
+    }
+
+    /// `group`, the edits of one pair's decisions, with the text it lands
+    /// as laid out again by each layout rule over the rows it covers,
+    /// every edit of theirs inside that text taken in turn, as one
+    /// replacement of the range the group spans.
+    fn printed(&self, source: &Source, group: Vec<Edit>) -> Vec<Edit> {
+        let span = group
+            .iter()
+            .map(Edit::range)
+            .reduce(TextRange::cover)
+            .unwrap_or_default();
+        let Some(mut landed) = source.edited(group.clone()) else {
+            return group;
+        };
+        let mut region = TextRange::at(
+            span.start(),
+            resized(span.len(), group.iter().map(delta).sum()),
+        );
+        for rule in &self.layout {
+            let kept = outermost(
+                prepared_groups(&**rule, &landed)
+                    .into_iter()
+                    .filter(|edits| edits.iter().all(|edit| region.contains_range(edit.range())))
+                    .flatten()
+                    .collect(),
+            );
+            if kept.is_empty() {
+                continue;
+            }
+            let grown: isize = kept.iter().map(delta).sum();
+            let Some(next) = landed.edited(kept) else {
+                continue;
+            };
+            region = TextRange::at(region.start(), resized(region.len(), grown));
+            landed = next;
+        }
+        vec![Edit::range_replacement(
+            landed.slice(region).to_owned(),
+            span,
+        )]
+    }
+}
+
+impl Rule for ReflowSpanningParentheses {
+    fn reports_as_written(&self) -> bool {
+        false
+    }
+
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        if !self.pairs_enabled {
+            return Vec::new();
+        }
+        let pairs = self.held_as_padded(source, prepared_groups(&self.pairs, source));
+        let mut groups = match (!pairs.is_empty())
+            .then(|| self.printed_together(source, pairs.clone()))
+            .flatten()
+        {
+            Some(printed) => printed,
+            None => pairs
+                .into_iter()
+                .map(|group| self.printed(source, group))
+                .collect(),
+        };
+        let spans: Vec<TextRange> = groups.iter().flatten().map(Edit::range).collect();
+        if let Some(chains) = &self.chains {
+            groups.extend(prepared_groups(chains, source).into_iter().filter(|group| {
+                let breaks = |edit: &Edit| edit.content().is_some_and(|text| text.contains('\n'));
+                group.iter().any(breaks)
+                    && group.iter().all(|edit| {
+                        spans
+                            .iter()
+                            .all(|span| span.intersect(edit.range()).is_none())
+                    })
+            }));
+        }
+        groups
+    }
+
+    fn id(&self) -> RuleId {
+        Self::SLUG
+    }
 }
 
 impl ReflowParentheses {
@@ -78,6 +351,7 @@ impl ReflowParentheses {
             one_row: config.one_row_settings(),
             reflows_calls: config.rules.reflow_calls.enabled,
             reservations: config.equals_reservations(),
+            seat: Seat::First,
             sheds_super_args: config.rules.shed_super_args.enabled,
             simplifies_comprehensions: config.rules.simplify_comprehensions.enabled,
             stranding: config.stranded_padding(),
@@ -104,7 +378,7 @@ impl ReflowParentheses {
         let fstrings = source.fstring_rewrites(self.fstrings);
         let rewrites = self.rewrites(source, simplified, &fstrings);
         let padding = padding::beside(&stranded, &rewrites);
-        let reservations = source.columns(&self.reservations);
+        let reservations = reserve::Lazy::new(source, &self.reservations);
         let targets = module_call_params(source);
         measure(&mut Shedder {
             breaks: RefCell::default(),
@@ -148,7 +422,17 @@ impl ReflowParentheses {
 impl Rule for ReflowParentheses {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
         let candidates = candidates(source);
-        if candidates.is_empty() {
+        let spanning: Vec<TextRange> = candidates
+            .iter()
+            .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
+            .map(|candidate| {
+                TextRange::new(
+                    source.logical_line_start(candidate.pair.start()).start(),
+                    source.logical_line_tail(candidate.pair.end()).end(),
+                )
+            })
+            .collect();
+        if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
             return Vec::new();
         }
         let simplified = if self.simplifies_comprehensions {
@@ -159,7 +443,11 @@ impl Rule for ReflowParentheses {
         let shed = |landed: Option<Landed<'_>>| {
             self.measuring(source, &simplified, landed, |shedder| {
                 shedder.shed(&candidates);
-                singleton_groups(outermost(mem::take(&mut shedder.edits)))
+                let edits = outermost(mem::take(&mut shedder.edits));
+                match self.seat {
+                    Seat::First => singleton_groups(edits),
+                    Seat::Second => lines_grouped(&spanning, edits),
+                }
             })
         };
         let Some((text, map)) = (!simplified.is_empty())
@@ -183,6 +471,41 @@ impl Rule for ReflowParentheses {
     }
 }
 
+/// How many bytes `edit` adds to the text it replaces.
+fn delta(edit: &Edit) -> isize {
+    edit.content().unwrap_or_default().text_len().to_usize() as isize
+        - edit.range().len().to_usize() as isize
+}
+
+/// `len` grown by `grown` bytes, or `len` where the result leaves the
+/// offset range.
+fn resized(len: TextSize, grown: isize) -> TextSize {
+    TextSize::try_from(len.to_usize().saturating_add_signed(grown)).unwrap_or(len)
+}
+
+/// `edits` filed into one group per merged range of `lines` that holds
+/// them, an edit outside every range dropped.
+fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let mut merged: Vec<TextRange> = Vec::new();
+    for line in outermost(lines.to_vec()) {
+        match merged.last_mut() {
+            Some(last) if last.end() >= line.start() => *last = last.cover(line),
+            _ => merged.push(line),
+        }
+    }
+    let mut groups = vec![Vec::new(); merged.len()];
+    for edit in edits {
+        if let Some(at) = merged
+            .iter()
+            .position(|line| line.contains_range(edit.range()))
+        {
+            groups[at].push(edit);
+        }
+    }
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
 /// Turns a candidate list into edits, walking it in source order so each
 /// budget test reads the columns the preceding edits produce. `calls`
 /// holds the outermost call ranges `reflow-calls` explodes where their
@@ -204,7 +527,7 @@ struct Shedder<'a> {
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
     padding: &'a [Edit],
-    reservations: &'a reserve::Columns,
+    reservations: &'a dyn reserve::Table,
     simplified: &'a [Vec<Edit>],
     source: &'a Source,
 }
@@ -289,6 +612,29 @@ mod tests {
         testing::{applied_text, parse},
     };
 
+    /// Every spanning pair landed beside the others prints as it prints
+    /// alone.
+    #[rstest]
+    #[case::exploded_calls(
+        "third = (\n    compute(\n        alpha,\n        beta\n    )\n)\n\n\nfourth = (\n    compute(\n        gamma,\n        delta\n    )\n)\n"
+    )]
+    #[case::lists(
+        "third = (\n    [\n        alpha,\n        beta\n    ]\n)\n\n\nfourth = (\n    [\n        gamma,\n        delta\n    ]\n)\n"
+    )]
+    fn the_pairs_land_together_as_each_alone(#[case] src: &str) {
+        let rule = ReflowSpanningParentheses::from_config(&Config::default());
+        let source = parse(src);
+        let pairs = prepared_groups(&rule.pairs, &source);
+        let mut alone: Vec<Vec<Edit>> = pairs
+            .iter()
+            .cloned()
+            .map(|group| rule.printed(&source, group))
+            .collect();
+        alone.sort_by_key(|group| group.first().map(Edit::start));
+
+        assert_eq!(rule.printed_together(&source, pairs), Some(alone));
+    }
+
     /// The paired `dict(...)` values the cost test generates.
     const PAIRED_DICT_CALLS: usize = 500;
 
@@ -311,11 +657,14 @@ mod tests {
         let mut config = Config::default();
         configure(&mut config);
         let source = parse(src);
-        let edits = ReflowParentheses::from_config(&config)
-            .apply(&source)
-            .into_iter()
-            .flatten()
-            .collect();
+        let edits = outermost(
+            ReflowParentheses::from_config(&config)
+                .apply(&source)
+                .into_iter()
+                .chain(ReflowSpanningParentheses::opening(&config).apply(&source))
+                .flatten()
+                .collect(),
+        );
         applied_text(&source, edits)
     }
 
@@ -336,27 +685,37 @@ mod tests {
         }
     }
 
-    /// Each width from 30 through 88 beside the text the default pipeline
-    /// formats [`paired`] to there, with `reflow-calls` set to
-    /// `reflows_calls`, asserting a second run leaves that text as it is.
+    /// Each width from 30 through 88 beside the default pipeline there,
+    /// with `reflow-calls` set to `reflows_calls`.
+    fn pipelines_at_every_width(reflows_calls: bool) -> impl Iterator<Item = (usize, Pipeline)> {
+        (30..=88).map(move |width| {
+            let mut config = Config {
+                code_line_length: NonZeroUsize::new(width),
+                ..Config::default()
+            };
+            config.rules.reflow_calls.enabled = reflows_calls;
+            (width, Pipeline::with_defaults(&config))
+        })
+    }
+
+    /// Each width from 30 through 88 beside the text one trip of the
+    /// default pipeline takes [`paired`] to there, with `reflow-calls` set
+    /// to `reflows_calls`, asserting a second trip leaves that text as it
+    /// is.
     fn settled_at_every_width(
         value: &str,
         returns: bool,
         reflows_calls: bool,
     ) -> Vec<(usize, String)> {
-        (30..=88)
-            .map(|width| {
-                let mut config = Config {
-                    code_line_length: NonZeroUsize::new(width),
-                    ..Config::default()
-                };
-                config.rules.reflow_calls.enabled = reflows_calls;
-                let pipeline = Pipeline::with_defaults(&config);
+        pipelines_at_every_width(reflows_calls)
+            .map(|(width, pipeline)| {
                 let src = paired(value, returns);
-                let once = pipeline.format(parse(&src)).expect("the first run formats");
+                let once = pipeline
+                    .format_once(parse(&src))
+                    .expect("the first trip formats");
                 let twice = pipeline
-                    .format(parse(once.text()))
-                    .expect("the second run formats");
+                    .format_once(parse(once.text()))
+                    .expect("the second trip formats");
                 assert_eq!(twice.text(), once.text(), "width {width}, from:\n{src}");
                 (width, once.text().to_owned())
             })
@@ -463,7 +822,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::fractured_call_rejoining_inside("value = (\n    compute(a,\n        b)\n)\n", true)]
     #[case::fractured_dict_rejoining_inside(
         &format!("value_{} = (\n    {{\"alpha\": 1,\n     \"delta\": 2}}\n)\n", "k".repeat(60)),
         true
@@ -549,6 +907,16 @@ mod tests {
             config.rules.reflow_calls.enabled = false;
         },
         "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n"
+    )]
+    #[case::items_call_on_an_expanding_dict(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(40),
+        "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n"
+    )]
+    #[case::items_call_behind_a_subscript_on_an_expanding_dict(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key].items()\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(40),
+        "value = {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key].items()\n"
     )]
     #[case::one_row_call_on_a_dict_its_callee_carries_past_the_budget_with_reflow_calls_off(
         "value = (\n    transform_values({\"alpha\": 1, \"beta\": 22})\n)\n",
@@ -739,6 +1107,17 @@ mod tests {
             config.rules.reflow_collections.enabled = false;
         }
     )]
+    #[case::items_call_on_a_dict_with_explode_off(
+        "value = (\n    {\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()\n)\n",
+        |config: &mut Config| {
+            config.code_line_length = NonZeroUsize::new(40);
+            config.rules.reflow_collections.explode = false;
+        }
+    )]
+    #[case::subscript_on_a_call_whose_one_row_form_fits_inside_the_pair(
+        "value = (\n    compute(alpha_argument, beta_argument, gamma_argument)[index_value]\n)\n",
+        |config: &mut Config| config.code_line_length = NonZeroUsize::new(71)
+    )]
     #[case::call_on_a_dict_comprehension_call_past_the_budget(
         "value = (\n    dict((key, val.attr) for key, val in some_items_name).get(argument_x, default_value)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(55)
@@ -805,6 +1184,11 @@ mod tests {
             "[dict(alpha=1, beta=2), dict(gamma=3, delta=4)]",
             "{\"alpha\": dict(beta_value=1, gamma_value=2), \"delta\": 3}",
             "{\"alpha\": list(item for item in some_items_name), \"delta\": 3}",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument]",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[key_argument].items()",
+            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}[lookup(key_argument, default_value)]",
+            "handlers[\n    key_argument\n]",
             "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3}.get(key_argument, default_value)",
             "{\"alpha_value_name_xxxxxxx\": 1, \"delta_value_name_xxxxxxxx\": 2,\n \"epsilon_value_name\": 3}",
             "transform_values({\"alpha\": 1, \"beta\": 22})",
@@ -856,7 +1240,6 @@ mod tests {
             "tuple([alpha_value, beta_value, gamma_value, delta_value, epsilon_value, zeta_value])",
             "compute(dict(alpha=1, beta=2)).result_value",
             "handlers[dict(alpha=1, beta=2)[\"alpha\"]]",
-            "{\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4}.items()",
             "[compute(\n    a,\n    b,\n)]",
             "list(item for item in some_items_name)[index_value]",
             "dict(alpha_value=1, beta_value=2) | dict(gamma_value=3, delta_value=4)"
@@ -867,6 +1250,208 @@ mod tests {
     ) {
         settled_at_every_width(value, returns, reflows_calls);
     }
+
+    #[rstest]
+    #[case::fractured_call(
+        "third = (\n    compute(a,\n        b)\n)\n",
+        "third = compute(a, b)\n"
+    )]
+    #[case::fractured_dict(
+        "value = (\n    {\"alpha\": 1,\n     \"delta\": 2}\n)\n",
+        "value = {\"alpha\": 1, \"delta\": 2}\n"
+    )]
+    #[case::fractured_set_comprehension(
+        "value = (\n    {item\n     for item in range(10)}\n)\n",
+        "value = set(range(10))\n"
+    )]
+    #[case::fractured_list_comprehension(
+        "value = (\n    [item.name\n     for item in items]\n)\n",
+        "value = [item.name for item in items]\n"
+    )]
+    #[case::fractured_subscript(
+        "value = (\n    table[alpha,\n          beta]\n)\n",
+        "value = table[alpha, beta]\n"
+    )]
+    #[case::fractured_set_comprehension_whose_rewrite_lands_at_the_budget(
+        &format!("value_{0} = (\n    {{item\n     for item in range(10)}}\n)\n", "k".repeat(65)),
+        &format!("value_{0} = set(range(10))\n", "k".repeat(65))
+    )]
+    #[case::fractured_dict_rejoining_at_the_budget_under_a_long_target(
+        &format!("value_{0} = (\n    {{\"alpha\": 1,\n     \"delta\": 2}}\n)\n", "k".repeat(55)),
+        &format!("value_{0} = {{\"alpha\": 1, \"delta\": 2}}\n", "k".repeat(55))
+    )]
+    #[case::fractured_call_reflow_calls_condenses_to_the_budget(
+        &format!("value_{0} = (\n    compute(alpha,\n        beta)\n)\n", "k".repeat(59)),
+        &format!("value_{0} = compute(alpha, beta)\n", "k".repeat(59))
+    )]
+    #[case::fractured_dict_call_of_pairs_whose_rewrite_lands_on_one_row(
+        "value = (\n    dict([(alpha,\n           beta)])\n)\n",
+        "value = {alpha: beta}\n"
+    )]
+    #[case::call_on_a_one_entry_list_written_across_rows(
+        "value = (\n    [\n        alpha\n    ].count(key)\n)\n",
+        "value = [alpha].count(key)\n"
+    )]
+    #[case::call_on_a_fractured_dict(
+        "value = (\n    {\"alpha\": 1,\n     \"delta\": 2}.get(key)\n)\n",
+        "value = {\"alpha\": 1, \"delta\": 2}.get(key)\n"
+    )]
+    #[case::fractured_call_rejoining_inside(
+        "value = (\n    compute(a,\n        b)\n)\n",
+        "value = compute(a, b)\n"
+    )]
+    #[case::fractured_call_holding_a_call_ahead_of_its_break(
+        "value = (\n    compute(inner(a),\n        b)\n)\n",
+        "value = compute(inner(a), b)\n"
+    )]
+    #[case::call_on_a_subscript_slice_written_across_rows(
+        "value = (\n    table[alpha,\n          beta].get(key)\n)\n",
+        "value = table[alpha, beta].get(key)\n"
+    )]
+    #[case::call_on_a_list_comprehension_written_across_rows(
+        "value = ([item.name\n for item in items].count(key))\n",
+        "value = [item.name for item in items].count(key)\n"
+    )]
+    #[case::call_holding_a_dict_comprehension_written_across_rows(
+        "value = (\n    compute({item.name: item\n             for item in items}, key)\n)\n",
+        "value = compute({item.name: item for item in items}, key)\n"
+    )]
+    #[case::call_holding_a_generator_written_across_rows(
+        "value = (\n    compute(item.name\n            for item in items)\n)\n",
+        "value = compute(item.name for item in items)\n"
+    )]
+    #[case::call_on_a_subscript_of_a_call_with_empty_brackets_across_rows(
+        "value = (\n    obj.compute(\n    )[alpha].get(key)\n)\n",
+        "value = obj.compute()[alpha].get(key)\n"
+    )]
+    #[case::call_on_a_comprehension_over_a_call_with_empty_brackets_across_rows(
+        "value = (\n    [x.name for x in fetch(\n    )].count(key)\n)\n",
+        "value = [x.name for x in fetch()].count(key)\n"
+    )]
+    #[case::call_on_a_simplified_comprehension_over_a_call_with_empty_brackets_across_rows(
+        "value = (\n    [x for x in fetch(\n    )].count(key)\n)\n",
+        "value = list(fetch()).count(key)\n"
+    )]
+    #[case::call_on_a_fractured_subscript_of_a_call_with_empty_brackets_across_rows(
+        "value = (\n    dict(\n    )[alpha,\n       beta].get(key)\n)\n",
+        "value = {}[alpha, beta].get(key)\n"
+    )]
+    #[case::comprehension_over_a_call_with_empty_brackets_across_rows(
+        "value = (\n    [x.name for x in fetch(\n    )]\n)\n",
+        "value = [x.name for x in fetch()]\n"
+    )]
+    #[case::subscript_of_a_call_with_empty_brackets_across_rows(
+        "value = (\n    obj.compute(\n    )[alpha]\n)\n",
+        "value = obj.compute()[alpha]\n"
+    )]
+    #[case::call_holding_a_one_entry_list_whose_closer_row_holds_more_arguments(
+        "value = (\n    compute([\n        alpha\n    ], key)\n)\n",
+        "value = compute([alpha], key)\n"
+    )]
+    #[case::call_without_arguments_on_a_subscript_of_a_one_entry_list(
+        "value = (\n    table[[\n        alpha\n    ], beta].items()\n)\n",
+        "value = table[[alpha], beta].items()\n"
+    )]
+    #[case::count_exploded_call_on_a_comprehension_over_a_call_with_empty_brackets_across_rows(
+        "value = (\n    [x.name for x in fetch(\n    )].run(a=1, b=2, c=3, d=4)\n)\n",
+        "value = [x.name for x in fetch()].run(\n    a = 1,\n    b = 2,\n    c = 3,\n    d = 4\n)\n"
+    )]
+    #[case::fractured_count_exploded_call_on_a_comprehension_over_a_call_with_empty_brackets(
+        "value = (\n    [x.name for x in fetch(\n    )].run(a=1, b=2,\n        c=3, d=4)\n)\n",
+        "value = [x.name for x in fetch()].run(\n    a = 1,\n    b = 2,\n    c = 3,\n    d = 4\n)\n"
+    )]
+    #[case::call_on_a_comprehension_shedding_nested_pairs_to_the_budget(
+        &format!("value_{0} = (\n    [(x.name) for x in (fetch(\n    ))].count(key)\n)\n", "k".repeat(43)),
+        &format!("value_{0} = [x.name for x in fetch()].count(key)\n", "k".repeat(43))
+    )]
+    #[case::fractured_comprehension_shedding_nested_pairs_to_the_budget(
+        &format!("value_{0} = (\n    [(x.name)\n     for x in (items)]\n)\n", "k".repeat(56)),
+        &format!("value_{0} = [x.name for x in items]\n", "k".repeat(56))
+    )]
+    #[case::dict_call_with_empty_brackets_across_rows(
+        "value = (\n    dict(\n    )\n)\n",
+        "value = {}\n"
+    )]
+    #[case::empty_dict_across_rows("value = (\n    {\n    }\n)\n", "value = {}\n")]
+    #[case::attribute_after_a_call(
+        "value = (\n    compute(alpha,\n        beta).result\n)\n",
+        "value = compute(alpha, beta).result\n"
+    )]
+    #[case::await_of_a_call(
+        "async def f():\n    value = (\n        await compute(alpha,\n            beta)\n    )\n    return value\n",
+        "async def f():\n    value = await compute(alpha, beta)\n    return value\n"
+    )]
+    #[case::lambda_whose_body_is_a_call(
+        "value = (\n    lambda: compute(alpha,\n        beta)\n)\n",
+        "value = lambda: compute(alpha, beta)\n"
+    )]
+    #[case::conditional_holding_a_call(
+        "value = (\n    compute(alpha,\n        beta) if ready else None\n)\n",
+        "value = compute(alpha, beta) if ready else None\n"
+    )]
+    #[case::call_whose_row_reaches_the_budget_with_its_semicolon(
+        &format!("value_{0} = (\n    compute(alpha,\n        beta)\n);\n", "k".repeat(58)),
+        &format!("value_{0} = compute(alpha, beta);\n", "k".repeat(58))
+    )]
+    #[case::call_whose_row_passes_the_budget_by_its_semicolon(
+        &format!("value_{0} = (\n    compute(alpha,\n        beta)\n);\n", "k".repeat(59)),
+        &format!("value_{0} = compute(\n    alpha,\n    beta\n);\n", "k".repeat(59))
+    )]
+    #[case::call_whose_row_reaches_the_budget_with_the_statement_after_it(
+        &format!("value_{0} = (\n    compute(alpha,\n        beta)\n); other = 1\n", "k".repeat(48)),
+        &format!("value_{0} = compute(alpha, beta); other = 1\n", "k".repeat(48))
+    )]
+    #[case::call_whose_row_passes_the_budget_by_the_statement_after_it(
+        &format!("value_{0} = (\n    compute(alpha,\n        beta)\n); other = 1\n", "k".repeat(49)),
+        &format!("value_{0} = compute(\n    alpha,\n    beta\n); other = 1\n", "k".repeat(49))
+    )]
+    fn a_pair_around_an_interior_a_later_rule_joins_settles_in_one_run(
+        #[case] src: &str,
+        #[case] expected: &str,
+    ) {
+        let pipeline = Pipeline::with_defaults(&Config::default());
+        let once = pipeline.format(parse(src)).expect("the first run formats");
+        assert_eq!(once.text(), expected);
+        let twice = pipeline
+            .format_once(parse(expected))
+            .expect("the second run formats");
+        assert_eq!(twice.text(), expected);
+    }
+
+    #[rstest]
+    fn a_value_a_later_rule_joins_settles_in_one_run_at_every_width(
+        #[values(
+            "[[\n    alpha_value_name\n], beta_value_name_long]",
+            "[x for x in fetch(\n)].count(key)",
+            "dict(\n)[alpha,\n beta].get(key)",
+            "compute([item.name for item in fetch(\n)], key_argument)",
+            "table[lookup([\n    alpha\n], beta)].get(key)",
+            "[item.name for item in fetch(\n) if item.compute(\n)].count(key)",
+            "[item.name for item in fetch(\n) if item.compute(\n)].count(key_argument_name)",
+            "compute([item.name for item in fetch(\n) if item.enabled], key_argument)",
+            "[x.name for x in fetch(\n    alpha, beta\n)].count(key_argument_name)",
+            "[x.name for x in fetch(\n)].run(a=1, b=2, c=3, d=4)",
+            "table[lookup([\n    alpha\n], beta)].items()",
+            "{\"alpha\": [\n    alpha\n], \"beta\": 2, \"gamma\": 3, \"delta\": 4}",
+            "[(x.name) for x in (fetch(\n))].count(key)",
+            "[(x.name)\n for x in (items)]",
+            "{\n    \"alpha\": lookup_the_value(item.name\n    for item in key)}",
+            "compute((alpha_value),\n    table[(beta_value)])"
+        )]
+        value: &str,
+        #[values(false, true)] returns: bool,
+        #[values(false, true)] reflows_calls: bool,
+    ) {
+        let src = paired(value, returns);
+        for (width, pipeline) in pipelines_at_every_width(reflows_calls) {
+            let once = pipeline.format(parse(&src)).expect("the first run formats");
+            let twice = pipeline
+                .format_once(parse(once.text()))
+                .expect("the second run formats");
+            assert_eq!(twice.text(), once.text(), "width {width}, from:\n{src}");
+        }
+    }
+
     #[test]
     fn a_dict_call_on_a_dict_past_the_entry_cap_opens_at_every_width_its_pair_fits() {
         let src =
@@ -895,7 +1480,7 @@ mod tests {
     }
 
     #[test]
-    fn a_value_simplify_comprehensions_rewrites_over_two_runs_is_measured_as_its_first() {
+    fn a_value_simplify_comprehensions_rewrites_over_two_trips_is_measured_as_its_first() {
         let written = paired(
             "list(item for item in dict(alpha_value=1, beta_value=2, gamma_value=3))",
             false,
@@ -909,15 +1494,48 @@ mod tests {
                 code_line_length: NonZeroUsize::new(width),
                 ..Config::default()
             };
+            let pipeline = Pipeline::with_defaults(&config);
+            config.rules.reflow_spanning_parentheses.enabled = false;
             let rewritten = Pipeline::with_defaults(&config)
-                .format(parse(&written))
+                .format_once(parse(&written))
                 .expect("the rewritten value formats");
             config.rules.simplify_comprehensions.enabled = false;
             let literal = Pipeline::with_defaults(&config)
-                .format(parse(&landed))
+                .format_once(parse(&landed))
                 .expect("the landed value formats");
             assert_eq!(rewritten.text(), literal.text(), "width {width}");
+            let settled = pipeline
+                .format(parse(&written))
+                .expect("the settled value formats");
+            let again = pipeline
+                .format_once(parse(settled.text()))
+                .expect("the second trip formats");
+            assert_eq!(settled.text(), again.text(), "width {width}");
+            assert!(pipeline.unsettled(&settled).is_empty(), "width {width}");
         }
+    }
+
+    #[rstest]
+    fn a_broken_receiver_beside_an_operand_settles_in_one_run(
+        #[values(
+            "table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)\nor b",
+            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b",
+            "b\nor table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)"
+        )]
+        value: &str,
+        #[values(false, true)] returns: bool,
+    ) {
+        settled_at_every_width(value, returns, true);
+    }
+
+    #[test]
+    fn an_operand_opening_on_a_bracket_rehangs_its_rows_beside_an_operator() {
+        let src = "value = (\n    lookup_table[\n          first_key_name\n    ]\n    and fallback_value_name\n)\n";
+        assert_eq!(
+            configured(src, |config| config.code_line_length =
+                NonZeroUsize::new(30)),
+            "value = (\n    lookup_table[\n        first_key_name\n    ]\n    and fallback_value_name\n)\n",
+        );
     }
 
     #[test]

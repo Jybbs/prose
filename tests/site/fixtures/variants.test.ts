@@ -18,6 +18,7 @@ const snapshot = async (inputPath: string): Promise<string> =>
   renderFencedHtml(md, (await readFixtureToggle(inputPath)).output, 'python')
 
 const gauge = await readGauge(md, 'align_equals', WIDE, 'max-shift')
+const kept  = await readGauge(md, 'align_colons', UNPADDED, 'max-shift')
 const trail = await readTrail(md, TRAILED)
 
 describe('readGauge', () => {
@@ -39,7 +40,6 @@ describe('readGauge', () => {
   })
 
   it('keeps the case override of the other keys of the rule beside the setting it steps', async () => {
-    const kept = await readGauge(md, 'align_colons', UNPADDED, 'max-shift')
     expect(kept.outputs[kept.steps[kept.default]!]).toBe(await snapshot(UNPADDED))
   })
 
