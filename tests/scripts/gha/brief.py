@@ -287,6 +287,22 @@ def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
     assert JOBS["deploy"]["if"].startswith("${{ github.event_name != 'pull_request'")
 
 
+def test_every_job_succeeding_passes_the_warm_gate(
+    gate        : Callable[..., tuple[int, str]],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Asserts that the Warm gate passes once every job its `needs` in
+    `warm.yml` names succeeded, so it reads no job beyond those.
+    """
+    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().warm()
+    assert stopped.value.code == 0
+
+
 def test_the_preview_waits_on_press_alone():
     """
     Asserts that the pull request preview reads only the pressed bundle.
