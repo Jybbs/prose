@@ -256,15 +256,6 @@ impl Plan {
 #[derive(Default)]
 struct Reports(Mutex<Walks>);
 
-/// The texts and walks [`Reports`] holds behind its lock.
-#[derive(Default)]
-struct Walks {
-    /// Every distinct text a slice's fold wrote.
-    texts: IndexSet<Box<str>, FxBuildHasher>,
-    /// Each walk, keyed by the rule's seat and the text's seat.
-    walks: FxHashMap<(usize, usize), SettleReport>,
-}
-
 impl Reports {
     /// The settle report `slice`'s pipeline reads off `formatted`, each
     /// rule's part walked once per text.
@@ -340,6 +331,15 @@ impl Slice {
         let narrowing = format!("{AXES_VAR}={} ", self.axis.name());
         repro_command("corpus", path, &narrowing, self.target, self.width)
     }
+}
+
+/// The texts and walks [`Reports`] holds behind its lock.
+#[derive(Default)]
+struct Walks {
+    /// Every distinct text a slice's fold wrote.
+    texts: IndexSet<Box<str>, FxBuildHasher>,
+    /// Each walk, keyed by the rule's seat and the text's seat.
+    walks: FxHashMap<(usize, usize), SettleReport>,
 }
 
 /// The axes this run sweeps, [`AXES_VAR`] narrowing [`Axis::ALL`] as a

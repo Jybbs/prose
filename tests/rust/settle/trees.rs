@@ -111,6 +111,16 @@ pub(super) fn check_trees(
     );
 }
 
+/// True where the body of `after` differs from the body of `before`
+/// statement by statement under `ComparableStmt`, which ignores positions,
+/// parentheses, comments, and implicit string concatenation.
+pub(super) fn reshapes(before: &Source, after: &Source) -> bool {
+    let (old, new) = (&before.ast().body, &after.ast().body);
+    old.iter()
+        .map(ComparableStmt::from)
+        .ne(new.iter().map(ComparableStmt::from))
+}
+
 /// Returns the zero-based rows of `before` holding the innermost statement
 /// whose tree `after` changes, or `None` where both statement walks agree
 /// on every statement `before` holds.
@@ -135,16 +145,6 @@ fn moved_rows(before: &Source, after: &Source) -> Option<RangeInclusive<usize>> 
 /// Parses the buffer a test writes.
 fn parsed(text: &str) -> Source {
     text.parse().expect("a test's buffer parses")
-}
-
-/// True where the body of `after` differs from the body of `before`
-/// statement by statement under `ComparableStmt`, which ignores positions,
-/// parentheses, comments, and implicit string concatenation.
-pub(super) fn reshapes(before: &Source, after: &Source) -> bool {
-    let (old, new) = (&before.ast().body, &after.ast().body);
-    old.iter()
-        .map(ComparableStmt::from)
-        .ne(new.iter().map(ComparableStmt::from))
 }
 
 /// Renders the excerpt from `before` to `after`, headed `"before"` and
