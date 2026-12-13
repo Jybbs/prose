@@ -7,6 +7,7 @@
 //! rows where it fits one.
 
 use ruff_diagnostics::Edit;
+use ruff_source_file::UniversalNewlines;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{
@@ -20,13 +21,16 @@ use crate::{
         comparison::narrowing_edits_within,
         edit::{apply_inline_edits, forward_start, insert_edit},
         fracture::outermost,
-        inline::{display_width, folded_line_form, settled_width, spans_rows},
+        inline::{display_width, folded_line_form, indent_width, settled_width, spans_rows},
         layout::{Separator, explode_parens, item_indent},
         range::blocks_span,
         slots::starting_within,
         splice::splice_preserves_tree,
-        tokens::{open_brackets, tokens_within},
-        travel::{hanging_block_through, hung_block_through},
+        tokens::{CLOSERS, open_brackets, tokens_within},
+        travel::{
+            frozen_rows, hanging_block_through, hung_block_through, is_movable,
+            opens_on_its_first_row,
+        },
     },
     source::Source,
 };
@@ -149,7 +153,7 @@ impl Shedder<'_> {
                     operand.range,
                     &outermost([nested, &folds].concat()),
                 );
-                let lead = operand.lead.map_or(0, |operator| operator.len() + 1);
+                let lead = operand.lead_width();
                 let width = settled_width(
                     self.source,
                     self.padding,
@@ -296,10 +300,35 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
                 out.push_str(operator);
                 out.push(' ');
             }
-            out.push_str(&hung_block_through(source, range, nested, item));
+            let column = item + chain[row].lead_width();
+            if stays_seated(source, range, column) {
+                out.push_str(&apply_inline_edits(source, range, nested));
+            } else {
+                out.push_str(&hung_block_through(source, range, nested, item));
+            }
         },
         Separator::None,
     )
+}
+
+/// True where the operand at `range` lands on the column its first row
+/// already starts at, that row ends on no opening bracket, and a closing
+/// bracket opens a continuation row at or left of that row's indent, the
+/// shape a receiver broken inside its own brackets leaves. Such rows keep
+/// their columns, since moving them one step in leaves a column a later
+/// rule moves back.
+fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
+    let block = source.slice(range);
+    if source.column_of(range.start()) != column || opens_on_its_first_row(block) {
+        return false;
+    }
+    let indent = source.line_indent_width(range.start());
+    let frozen = frozen_rows(source, range);
+    block
+        .universal_newlines()
+        .enumerate()
+        .filter(|(row, line)| is_movable(*row, line, &frozen))
+        .any(|(_, line)| indent_width(&line) <= indent && line.trim_start().starts_with(CLOSERS))
 }
 
 /// Builds the test of whether a range sits inside one of `edits`, which
