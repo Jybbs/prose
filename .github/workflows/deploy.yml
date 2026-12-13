@@ -82,14 +82,14 @@ jobs:
             name       : 🧶 Lint
           - task       : site:upload
             name       : ☂️ Coverage
-            shared-key : &debug-key prose-debug
+            shared-key : prose-debug
           - task       : site:cruft
             name       : 🧹 Cruft
 
     steps:
       - &checkout
         name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - name : Provision Cargo
@@ -122,18 +122,11 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: *debug-key }
+        with : { save: *no-save, shared-key: '' }
 
       - name : Restore the wasm module
         id   : wasm-module
         uses : $/.github/actions/restore-wasm
-
-      - name : Restore the wasm build cache
-        if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          save-if    : 'false'
-          shared-key : prose-wasm
 
       - name : Restore the OG card cache
         id   : og-cards
@@ -177,7 +170,7 @@ jobs:
           path : *highlight-path
 
       - name : Upload the site bundle
-        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found : error
           name              : &bundle site-bundle
@@ -212,27 +205,37 @@ jobs:
           mise run site:provision
           mise run site:render
 
-  deploy:
-    name            : 🪁 Deploy
-    if              : *ready
-    needs           : [checks, fit, press, render, sweep]
+  preview:
+    name            : 🪁 Preview
+    if              : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    needs           : press
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
-    steps:
+    steps: &publish
       - name : Download the site bundle
         uses : *download
         with : { name: *bundle, path: *dist }
 
       - name : Deploy to Cloudflare Pages
         id   : publish
-        uses : cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0
+        uses : cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           accountId       : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           apiToken        : ${{ secrets.CLOUDFLARE_TOKEN }}
           command         : pages deploy site/.vitepress/dist --project-name=prose --branch=${{ env.REF }} --commit-dirty=true
           wranglerVersion : "4.164.0"
+
+  deploy:
+    name            : 🪁 Deploy
+    if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
+    needs           : [checks, fit, press, render, sweep]
+    outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps: *publish
 
   prune:
     name            : 🍂 Prune
@@ -299,7 +302,7 @@ jobs:
   gate:
     name            : 🗞️ Brief
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [checks, deploy, fit, press, render, sweep]
+    needs           : [checks, deploy, fit, preview, press, render, sweep]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 

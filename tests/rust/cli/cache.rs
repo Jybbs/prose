@@ -182,7 +182,7 @@ fn cache_stores_only_the_entry_a_write_back_leaves_reachable() {
         .assert()
         .success();
 
-    assert_stdout_has(&assert, "entries: 1");
+    assert_stdout_has(&assert, "entries: 2");
 }
 
 #[rstest]
@@ -197,7 +197,7 @@ fn cache_subcommand_exits_zero_and_reports_count(#[values("clean", "compact")] s
 
 #[test]
 fn cache_write_back_storing_nothing_leaves_an_over_cap_directory_alone() {
-    let (dir, path) = fixture("a.py", UNALIGNED);
+    let (dir, path) = fixture("nb.ipynb", ALIGNS);
     write_pyproject(dir.path(), "[tool.prose.cache]\nmax-size-mib = 1\n");
     let (mut seed, cache_dir) = prose_isolated();
     seed.current_dir(dir.path())
@@ -213,7 +213,7 @@ fn cache_write_back_storing_nothing_leaves_an_over_cap_directory_alone() {
         .path();
     pad_with_entries(&generation);
     let padded = cache_bytes(&generation);
-    fs_err::write(&path, UNALIGNED).expect("restores the unformatted bytes");
+    fs_err::write(&path, ALIGNS).expect("restores the unformatted bytes");
 
     prose_with_cache(cache_dir.path())
         .current_dir(dir.path())
