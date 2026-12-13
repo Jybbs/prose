@@ -26,7 +26,53 @@ pub struct CacheEntry {
     pub diagnostics: Vec<Diagnostic>,
     pub notebook: Option<NotebookCells>,
     pub rewrite: Rewrite,
+    /// The text report a `check` rendered from these diagnostics, under
+    /// the color setting it was rendered with.
+    pub text: Option<RenderedText>,
     pub unstable: Option<Box<UnstableRewrite>>,
+}
+
+/// One file's rendered text report, LZ4-compressed with its length
+/// prepended, and whether it carries color codes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RenderedText {
+    pub color: bool,
+    pub compressed: Vec<u8>,
+}
+
+impl RenderedText {
+    /// Compresses `block` as rendered under `color`.
+    #[must_use]
+    pub fn new(block: &[u8], color: bool) -> Self {
+        Self {
+            color,
+            compressed: lz4_flex::compress_prepend_size(block),
+        }
+    }
+
+    /// The rendered block, `None` where the stored bytes do not decompress.
+    #[must_use]
+    pub fn block(&self) -> Option<Vec<u8>> {
+        lz4_flex::decompress_size_prepended(&self.compressed).ok()
+    }
+}
+
+/// What an insert writes for a rendered text report, borrowing the
+/// compressed bytes the run holds. Postcard encodes it byte for byte
+/// as [`RenderedText`].
+#[derive(Debug, Serialize)]
+pub struct RenderedTextRef<'a> {
+    pub color: bool,
+    pub compressed: &'a [u8],
+}
+
+impl<'a> From<&'a RenderedText> for RenderedTextRef<'a> {
+    fn from(text: &'a RenderedText) -> Self {
+        Self {
+            color: text.color,
+            compressed: &text.compressed,
+        }
+    }
 }
 
 /// What [`Cache::insert`](crate::cache::Cache::insert) writes, borrowing
@@ -38,6 +84,7 @@ pub struct CacheEntryRef<'a> {
     pub diagnostics: &'a [Diagnostic],
     pub notebook: Option<NotebookCellsRef<'a>>,
     pub rewrite: &'a Rewrite,
+    pub text: Option<RenderedTextRef<'a>>,
     pub unstable: Option<&'a UnstableRewrite>,
 }
 

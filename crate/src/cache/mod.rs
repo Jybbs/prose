@@ -18,5 +18,5 @@ pub use engine::Cache;
 pub use key::{Anchor, CacheKey, CacheKeyPrefix};
 pub use records::{
     CacheEntry, CacheEntryRef, CacheInfo, CleanReport, NotebookCells, NotebookCellsRef,
-    NotebookRewrite, Rewrite, RewriteKind,
+    NotebookRewrite, RenderedText, RenderedTextRef, Rewrite, RewriteKind,
 };

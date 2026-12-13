@@ -421,8 +421,9 @@ mod tests {
     use super::*;
     use crate::{
         cache::{
-            NotebookCells, NotebookCellsRef, Rewrite,
+            NotebookCells, NotebookCellsRef, RenderedTextRef, Rewrite,
             key::tests::{CONFIG_A, key, rules},
+            records::RenderedText,
         },
         diagnostics::Diagnostic,
         rules::align_equals::AlignEquals,
@@ -465,6 +466,7 @@ mod tests {
             }],
             notebook: None,
             rewrite: Rewrite::text(formatted.to_owned()),
+            text: None,
             unstable: None,
         }
     }
@@ -490,6 +492,7 @@ mod tests {
                     index: cells.index.as_ref(),
                 }),
                 rewrite: &entry.rewrite,
+                text: entry.text.as_ref().map(RenderedTextRef::from),
                 unstable: entry.unstable.as_deref(),
             },
         );
@@ -724,7 +727,12 @@ mod tests {
             vec!["x  = 1\n".to_owned()],
             "{}\n".to_owned(),
         ),
+        text: None,
         unstable: None,
+    })]
+    #[case::a_rendered_text_block(CacheEntry {
+        text: Some(RenderedText::new(b"warning: a report\n", true)),
+        ..entry("y = 1\n")
     })]
     #[case::a_settle_report(CacheEntry {
         unstable: Some(Box::new(UnstableRewrite {
@@ -739,6 +747,7 @@ mod tests {
         diagnostics: Vec::new(),
         notebook: None,
         rewrite: Rewrite::Skipped,
+        text: None,
         unstable: None,
     })]
     fn insert_then_lookup_round_trips(#[case] original: CacheEntry) {
