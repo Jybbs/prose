@@ -4,7 +4,7 @@ Pins the two `cargo` runs of `rust:parity` and the failures it reports.
 
 from collections.abc import Callable
 from pathlib         import Path
-from pytest          import mark
+from pytest          import mark, param
 from subprocess      import CompletedProcess, run
 
 TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/rust/parity"
@@ -29,19 +29,25 @@ def parity(
 @mark.parametrize(
     "build, status, message",
     [
-        (
+        param(
             'echo "   Compiling prose v0.12.0 (/x)" >&2',
             1,
-            "Compiling prose v0.12.0"
+            "Compiling prose v0.12.0",
+            id = "library compiled again"
         ),
-        ("echo broke >&2; exit 101", 1, "broke"),
-        (
+        param(
+            "echo broke >&2; exit 101",
+            1,
+            "broke",
+            id = "build fails"
+        ),
+        param(
             'echo "   Compiling prose_corpus v0.12.0 (/x)" >&2',
             0,
-            ""
+            "",
+            id = "other package compiled"
         )
-    ],
-    ids=["library compiled again", "build fails", "other package compiled"]
+    ]
 )
 def test_parity_reports_the_binary_build(
     build    : str,
@@ -68,3 +74,16 @@ def test_parity_builds_the_binary_with_the_unify_package(
     finished = parity(stand_in, 'echo "   Compiling prose v0 $*" >&2')
 
     assert "--package prose --package prose_unify" in finished.stderr
+
+
+def test_parity_compiles_the_workspace_tests_first(
+    workspace_task: Callable[..., list[str]]
+):
+    """
+    Pins that the task compiles the workspace's tests, whose one printed
+    command is the only one it shows, since it captures the output of the
+    binary build that follows.
+    """
+    assert workspace_task("parity") == [
+        "cargo test --exclude prose_wasm --locked --no-run --quiet --workspace"
+    ]
