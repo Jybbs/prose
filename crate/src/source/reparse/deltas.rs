@@ -235,7 +235,9 @@ mod tests {
         };
         let ascending: Vec<u32> = (0..=14).chain([40, 100]).collect();
         let descending: Vec<u32> = ascending.iter().rev().copied().collect();
-        let shuffled = vec![9, 2, 100, 0, 6, 6, 13, 1, 40, 11, 3, 14, 5, 0, 12, 7, 4, 10, 8];
+        let shuffled = vec![
+            9, 2, 100, 0, 6, 6, 13, 1, 40, 11, 3, 14, 5, 0, 12, 7, 4, 10, 8,
+        ];
 
         for order in [ascending, descending, shuffled] {
             let deltas = Deltas::new(&map);
