@@ -1,2 +1,2 @@
-x = [fetch([aaaa, bbbbbbbbbbbbbbb], another_value).a(
+x = [f([aaaa, bbbbbbbbbbbbbbb], c).a(
  b), other_long]

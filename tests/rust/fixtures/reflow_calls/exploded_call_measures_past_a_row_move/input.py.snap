@@ -4,9 +4,9 @@ expression: snapshot
 input_file: tests/rust/fixtures/reflow_calls/exploded_call_measures_past_a_row_move/input.py
 ---
 x = [
-    fetch(
+    f(
         [aaaa, bbbbbbbbbbbbbbb],
-        another_value
+        c
     ).a(b),
     other_long
 ]
