@@ -79,8 +79,8 @@ where
 
 /// Writes each landed block through `write` in slot order, holding a
 /// block that arrives ahead of its predecessors until they land.
-/// Returns once every sender has dropped, or at the first failure of a
-/// landed entry or of `write`.
+/// Returns once every sender has dropped, or at the first `Err` that a
+/// landed entry carries or that `write` returns.
 fn drain_in_order<W>(
     receiver: &mpsc::Receiver<(usize, Landed)>,
     outcomes: &mut Vec<FileOutcome>,
