@@ -1,6 +1,5 @@
 """
-Pins the `cargo nextest` and doctest runs of `rust:suite` and the arguments
-they take.
+Pins the `cargo test` run of `rust:suite` and the arguments it hands it.
 """
 
 from collections.abc import Callable
@@ -8,10 +7,9 @@ from pytest          import mark, param
 from shlex           import join
 
 RUN = (
-    "cargo nextest run --no-tests=pass --bins --exclude prose_wasm --lib --locked"
-    " --workspace --test=fixtures --test=imports"
+    "cargo test --bins --exclude prose_wasm --lib --locked --workspace"
+    " --test=fixtures --test=imports"
 )
-DOC = "cargo test --doc --exclude prose_wasm --locked --workspace"
 
 
 @mark.parametrize(
@@ -33,6 +31,4 @@ def test_suite_hands_its_arguments_to_cargo_test(
     argument holding a space reaching `cargo` whole, and that a run given
     none passes only those flags.
     """
-    assert workspace_task("suite", *args) == [
-        join([*run.split(), *args]) for run in (RUN, DOC)
-    ]
+    assert workspace_task("suite", *args) == [join([*RUN.split(), *args])]

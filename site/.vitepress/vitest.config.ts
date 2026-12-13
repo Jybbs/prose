@@ -9,7 +9,9 @@ import { VUE_JSX }            from './lib/shared/constants.ts'
 import * as paths             from './lib/shared/paths.ts'
 
 const TESTS  = paths.siteTestsDir(import.meta.url)
+const SHARED = { isolate: false, sequence: { shuffle: true } }
 const BUNDLE = {
+  ...SHARED,
   globalSetup : [path.join(TESTS, 'serve.ts')],
   hookTimeout : 120_000,
   testTimeout : 120_000
@@ -91,6 +93,7 @@ export default defineConfig({
     resolveSnapshotPath : (testPath, extension) => testPath + extension,
     restoreMocks        : true,
     root                : path.dirname(import.meta.dirname),
+    sequence            : { shuffle: { files: true, tests: false } },
     unstubEnvs          : true,
     unstubGlobals       : true,
 
@@ -99,6 +102,7 @@ export default defineConfig({
         oxc     : { jsx: VUE_JSX },
         plugins : [groupIconVitePlugin(), readFromDiskPlugin(READERS, ROOT)],
         test    : {
+          ...SHARED,
           exclude    : [...configDefaults.exclude, 'pages/**', 'render/**', 'wasm/**'],
           include    : ['**/*.test.ts'],
           name       : 'docs',
@@ -125,6 +129,7 @@ export default defineConfig({
 
       {
         test: {
+          ...SHARED,
           globalSetup : BUNDLE.globalSetup,
           include     : ['render/**/*.test.ts'],
           name        : 'render',

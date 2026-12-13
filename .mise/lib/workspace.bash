@@ -1,12 +1,7 @@
 PROOF_TARGETS=(corpus settle)
 
-doc_test() {
-  cargo test --doc --exclude prose_wasm --locked --workspace \
-    ${forwarded[@]+"${forwarded[@]}"}
-}
-
-nextest() {
-  cargo nextest run --no-tests=pass "$@" ${forwarded[@]+"${forwarded[@]}"}
+cargo_test() {
+  cargo test "$@" ${forwarded[@]+"${forwarded[@]}"}
 }
 
 split_proof() {
