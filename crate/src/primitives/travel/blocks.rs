@@ -138,11 +138,7 @@ pub(crate) fn hanging_block_through<'s>(
         }
     }
     let landing = Landing::own_row(range.start(), indent);
-    let opens_a_bracket = block
-        .universal_newlines()
-        .next()
-        .is_some_and(|head| ends_on_an_opener(row_tokens(head.as_str())));
-    let travel = if opens_a_bracket {
+    let travel = if opens_on_its_first_row(&block) {
         hanging_travel(&block, &frozen, landing)?
     } else {
         let Some(floor) = movable_floor(&block, &frozen) else {

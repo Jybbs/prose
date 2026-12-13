@@ -34,7 +34,7 @@ runs:
       uses : $/.github/actions/mise-floor
 
     - name : Install mise tools
-      uses : jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d
+      uses : jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
       with:
         cache_max_age_days : 0
         cache_save         : ${{ inputs.shared-key != '' && inputs.save != 'false' }}
@@ -49,7 +49,7 @@ runs:
     - name : Restore the mbx cache
       env  : { ACTIONS_CACHE_MODE: "${{ inputs.save == 'false' && 'read' || '' }}" }
       if   : ${{ inputs.shared-key != '' }}
-      uses : jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd
+      uses : jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
       with:
         cache-key                 : mbx-${{ runner.os }}-${{ inputs.shared-key }}-${{ github.sha }}
         github-cache-mode         : objects
