@@ -41,12 +41,12 @@ describe('flag cards under touch', () => {
   const spot   = (key: number) => keySpot(page, key)
   const tapKey = async (key: number) => {
     await page.locator(EDITOR).tap({ position: await spot(key) })
-    await page.waitForTimeout(500)
+    await page.clock.runFor(500)
   }
   const clear = async () => {
     await page.locator(EDITOR).tap({ position: { x: 250, y: 24 } })
-    await page.waitForTimeout(500)
-    await expect(label()).resolves.toBe(null)
+    await page.clock.runFor(500)
+    await expect.poll(label).toBe(null)
   }
   const first  = 'rules.align-equals.max-shfit'
   const second = 'rules.align-colons.max-shfit'
@@ -54,6 +54,7 @@ describe('flag cards under touch', () => {
   beforeAll(async () => {
     const viewport = { height: 800, width: 390 }
     context = await bundleContext(browser, { hasTouch: true, isMobile: true, viewport })
+    await context.clock.install()
   })
   beforeEach(async () => {
     page = await context.newPage()
@@ -65,23 +66,23 @@ describe('flag cards under touch', () => {
   const focusEditor = async () => {
     await page.locator('.sandbox-toml-display').tap({ position: { x: 250, y: 24 } })
     await expect.poll(active).toBe('TEXTAREA')
-    await page.waitForTimeout(400)
-    await expect(label()).resolves.toBe(null)
+    await page.clock.runFor(400)
+    await expect.poll(label).toBe(null)
   }
 
   it('opens each flag card after the editor holds focus', async () => {
     await focusEditor()
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await clear()
     await tapKey(1)
-    await expect(label()).resolves.toBe(second)
+    await expect.poll(label).toBe(second)
     await tapKey(1)
-    await expect(label()).resolves.toBe(second)
+    await expect.poll(label).toBe(second)
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await expect(active()).resolves.toBe('TEXTAREA')
     await expect(cardGap(page)).resolves.toBeLessThan(40)
     await expect(page.locator('.sandbox-toml .sandbox-code-editor .lint-flag').count()).resolves.toBe(0)
@@ -90,12 +91,12 @@ describe('flag cards under touch', () => {
   it('opens the card from the tap that focuses the editor', async () => {
     await page.locator('.sandbox-toml-display .lint-flag').first().tap()
     await expect.poll(active).toBe('TEXTAREA')
-    await page.waitForTimeout(700)
-    await expect(label()).resolves.toBe(first)
+    await page.clock.runFor(700)
+    await expect.poll(label).toBe(first)
     await expect(cardGap(page)).resolves.toBeLessThan(40)
     await clear()
     await tapKey(1)
-    await expect(label()).resolves.toBe(second)
+    await expect.poll(label).toBe(second)
   })
 
   it('opens each flag card where the engine reports a tap\'s click as a mouse\'s', async () => {
@@ -111,32 +112,31 @@ describe('flag cards under touch', () => {
     await page.locator('.sandbox-toml-display .lint-flag').nth(1).waitFor()
     await focusEditor()
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await clear()
     await tapKey(1)
-    await expect(label()).resolves.toBe(second)
+    await expect.poll(label).toBe(second)
   })
 
   it('closes on a tap off the key, and typing closes', async () => {
     await focusEditor()
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await page.locator(EDITOR).tap({ position: { x: 250, y: 24 } })
-    await page.waitForTimeout(500)
-    await expect(label()).resolves.toBe(null)
+    await page.clock.runFor(500)
+    await expect.poll(label).toBe(null)
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await page.keyboard.type('x')
     await page.keyboard.press('Backspace')
-    await page.waitForTimeout(600)
-    await expect(label()).resolves.toBe(null)
+    await page.clock.runFor(600)
+    await expect.poll(label).toBe(null)
   })
 
   it('closes the card as the notices under it change', async () => {
     await focusEditor()
     // The page clock holds the 250 ms format debounce, so the tap lands before
     // the notices change, and a second past it lets them land.
-    await page.clock.install()
     await page.keyboard.type('x')
     await page.locator(EDITOR).tap({ position: await spot(0) })
     await expect.poll(label).toBe(first)
@@ -148,26 +148,26 @@ describe('flag cards under touch', () => {
     await focusEditor()
     await tapKey(0)
     await page.locator(`${OPEN_CARD} button`).first().tap()
-    await page.waitForTimeout(500)
+    await page.clock.runFor(500)
     await expect(page.locator(EDITOR).inputValue()).resolves.toContain('[rules.align-equals]\nmax-shift = 4')
-    await expect(label()).resolves.toBe(null)
+    await expect.poll(label).toBe(null)
     await tapKey(0)
-    await expect(label()).resolves.toBe(second)
+    await expect.poll(label).toBe(second)
   })
 
   it('keeps the card open through a tap on its own text', async () => {
     await focusEditor()
     await tapKey(0)
     await page.locator(`${OPEN_CARD} p`).first().tap()
-    await page.waitForTimeout(500)
-    await expect(label()).resolves.toBe(first)
+    await page.clock.runFor(500)
+    await expect.poll(label).toBe(first)
     await expect(active()).resolves.toBe('TEXTAREA')
   })
 
   it('closes with the editor, and a hover after it closes on its leave', async () => {
     await focusEditor()
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await page.locator(EDITOR).evaluate(area => { (area as HTMLElement).blur() })
     await expect.poll(label).toBe(null)
     await page.locator('.sandbox-toml-display .lint-flag').nth(1).waitFor()
@@ -181,23 +181,24 @@ describe('flag cards under touch', () => {
   it('closes on Escape and opens on the next tap', async () => {
     await focusEditor()
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
     await page.keyboard.press('Escape')
     await expect.poll(label).toBe(null)
     await tapKey(0)
-    await expect(label()).resolves.toBe(first)
+    await expect.poll(label).toBe(first)
   })
 })
 
 describe('a pointer', () => {
   it('opens nothing from a click on a key in the editor', async () => {
     const context = await bundleContext(browser, { viewport: WIDE })
+    await context.clock.install()
     await open(context, SANDBOX, async page => {
       await page.locator('.sandbox-toml-display .lint-flag').first().click()
-      await page.waitForTimeout(500)
+      await page.clock.runFor(500)
       await expect(page.locator(OPEN_CARD).count()).resolves.toBe(0)
       await page.locator(EDITOR).click({ position: await keySpot(page, 0) })
-      await page.waitForTimeout(300)
+      await page.clock.runFor(300)
       await expect(page.locator(OPEN_CARD).count()).resolves.toBe(0)
     })
   })

@@ -78,7 +78,6 @@ describe('search results', () => {
       await page.keyboard.press('ArrowDown')
       await expect.poll(active).toStrictEqual(['localsearch-item-2', 1, 'option', 'true', 1])
       await page.locator('.VPLocalSearchBox input').fill('align-c')
-      await page.waitForTimeout(800)
       await expect.poll(active).toStrictEqual(['localsearch-item-0', 1, 'option', 'true', 1])
       await expect(audit(page, { scope: '.VPLocalSearchBox' })).resolves.toStrictEqual([])
       await page.keyboard.press('ArrowDown')

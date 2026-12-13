@@ -185,11 +185,22 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
   },
   {
     "after": [
+      "reflow-parentheses",
+      "stack-adjacent-strings"
+    ],
+    "imperative": "open a grouping pair standing across rows onto the row of its statement",
+    "position": 21,
+    "preserves_tree": true,
+    "slug": "reflow-spanning-parentheses"
+  },
+  {
+    "after": [
       "strip-trailing-commas",
-      "reflow-parentheses"
+      "reflow-parentheses",
+      "reflow-spanning-parentheses"
     ],
     "imperative": "align consecutive `case` colons",
-    "position": 21,
+    "position": 22,
     "preserves_tree": true,
     "slug": "align-match-case"
   },
@@ -201,7 +212,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "group-imports"
     ],
     "imperative": "lay out an import block one module per line",
-    "position": 22,
+    "position": 23,
     "preserves_tree": false,
     "slug": "reflow-imports"
   },
@@ -212,7 +223,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "reflow-imports"
     ],
     "imperative": "gather module constants into bands below the imports",
-    "position": 23,
+    "position": 24,
     "preserves_tree": false,
     "slug": "band-constants"
   },
@@ -221,6 +232,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "normalize-literals",
       "strip-trailing-commas",
       "reflow-parentheses",
+      "reflow-spanning-parentheses",
       "frame-docstrings",
       "expand-docstrings",
       "stack-method-chains",
@@ -231,7 +243,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "band-constants"
     ],
     "imperative": "alphabetize these siblings",
-    "position": 24,
+    "position": 25,
     "preserves_tree": false,
     "slug": "alphabetize-siblings"
   },
@@ -244,7 +256,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "band-constants"
     ],
     "imperative": "set the blank lines between adjacent statements",
-    "position": 25,
+    "position": 26,
     "preserves_tree": true,
     "slug": "space-statements"
   },
@@ -257,7 +269,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "space-statements"
     ],
     "imperative": "align consecutive `import`s",
-    "position": 26,
+    "position": 27,
     "preserves_tree": true,
     "slug": "align-imports"
   },
@@ -266,6 +278,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "modernize-annotations",
       "strip-trailing-commas",
       "reflow-parentheses",
+      "reflow-spanning-parentheses",
       "reflow-collections",
       "reflow-signatures",
       "stack-adjacent-strings",
@@ -273,7 +286,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "band-constants"
     ],
     "imperative": "align consecutive `:` separators",
-    "position": 27,
+    "position": 28,
     "preserves_tree": false,
     "slug": "align-colons"
   },
@@ -284,7 +297,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "align-colons"
     ],
     "imperative": "wrap docstring prose to its line budget",
-    "position": 28,
+    "position": 29,
     "preserves_tree": false,
     "slug": "wrap-docstrings"
   },
@@ -293,6 +306,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "modernize-annotations",
       "strip-trailing-commas",
       "reflow-parentheses",
+      "reflow-spanning-parentheses",
       "reflow-collections",
       "prefer-fstring",
       "alphabetize-siblings",
@@ -300,25 +314,27 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "align-colons"
     ],
     "imperative": "align consecutive `=` operators",
-    "position": 29,
+    "position": 30,
     "preserves_tree": true,
     "slug": "align-equals"
   },
   {
     "after": [
       "reflow-parentheses",
+      "reflow-spanning-parentheses",
       "normalize-comparisons",
       "reflow-calls",
       "reflow-collections"
     ],
     "imperative": "align consecutive comparison operators",
-    "position": 30,
+    "position": 31,
     "preserves_tree": true,
     "slug": "align-comparisons"
   },
   {
     "after": [
       "reflow-parentheses",
+      "reflow-spanning-parentheses",
       "align-match-case",
       "align-imports",
       "align-colons",
@@ -326,14 +342,14 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "align-comparisons"
     ],
     "imperative": "remove padding that aligns with nothing",
-    "position": 31,
+    "position": 32,
     "preserves_tree": false,
     "slug": "strip-stranded-padding"
   },
   {
     "after": [],
     "imperative": "normalize comment spacing",
-    "position": 32,
+    "position": 33,
     "preserves_tree": true,
     "slug": "normalize-comment-spacing"
   },
@@ -344,56 +360,56 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "normalize-comment-spacing"
     ],
     "imperative": "align consecutive trailing comments",
-    "position": 33,
+    "position": 34,
     "preserves_tree": true,
     "slug": "align-comments"
   },
   {
     "after": [],
     "imperative": "replace a bare import with a `from` import naming the attributes it uses",
-    "position": 34,
+    "position": 35,
     "preserves_tree": true,
     "slug": "bare-imports"
   },
   {
     "after": [],
     "imperative": "rename a module constant to SCREAMING_CASE",
-    "position": 35,
+    "position": 36,
     "preserves_tree": true,
     "slug": "miscased-constants"
   },
   {
     "after": [],
     "imperative": "rename a reassigned SCREAMING_CASE name lowercase, or assign it once",
-    "position": 36,
+    "position": 37,
     "preserves_tree": true,
     "slug": "reassigned-constants"
   },
   {
     "after": [],
     "imperative": "extract each numbered step of a comment into a named function",
-    "position": 37,
+    "position": 38,
     "preserves_tree": true,
     "slug": "step-narration"
   },
   {
     "after": [],
     "imperative": "inline a binding read once, where the value inlines with nothing recomputed, moved past an effect, moved under a guard, or pushed past the line budget",
-    "position": 38,
+    "position": 39,
     "preserves_tree": true,
     "slug": "inlinable-bindings"
   },
   {
     "after": [],
     "imperative": "sort a positional run alphabetically by hand, since reordering rebinds every positional call site, or end a signature's run with `/` where a caller outside the module fixes the order",
-    "position": 39,
+    "position": 40,
     "preserves_tree": true,
     "slug": "unsorted-positionals"
   },
   {
     "after": [],
     "imperative": "annotate a parameter or return type that has none",
-    "position": 40,
+    "position": 41,
     "preserves_tree": true,
     "slug": "signature-annotations"
   },
@@ -404,7 +420,7 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "wrap-docstrings"
     ],
     "imperative": "remove a docstring type the annotation already states",
-    "position": 41,
+    "position": 42,
     "preserves_tree": true,
     "slug": "restated-types"
   },
@@ -415,14 +431,14 @@ expression: "serde_json::to_string_pretty(&rules).expect(\"renders\")"
       "align-comments"
     ],
     "imperative": "shorten a line that runs past its length budget, or take the string split the fix offers",
-    "position": 42,
+    "position": 43,
     "preserves_tree": true,
     "slug": "line-overflow"
   },
   {
     "after": [],
     "imperative": "remove a `skip` or `ignore` directive that holds nothing out",
-    "position": 43,
+    "position": 44,
     "preserves_tree": true,
     "slug": "inert-directives"
   }

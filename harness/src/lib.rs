@@ -132,23 +132,28 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::a_full_pipeline("thematic", "[harness]\n")]
+    #[case::a_full_pipeline("thematic", "[harness]\n", false)]
     #[case::a_named_subset(
         "composition",
-        "[harness]\nrules = [\"reflow-parentheses\", \"reflow-calls\"]\n"
+        "[harness]\nrules = [\"reflow-parentheses\", \"reflow-calls\"]\n",
+        true
     )]
     #[case::a_rule_beside_the_one_a_sidecar_lists(
         "reflow_parentheses",
-        "[harness]\nrules = [\"reflow-calls\"]\n"
+        "[harness]\nrules = [\"reflow-calls\"]\n",
+        true
     )]
     fn build_pipeline_leaves_a_second_trip_for_the_case_to_fail(
         #[case] directory: &str,
         #[case] sidecar: &str,
+        #[case] late_seat: bool,
     ) {
         let table: toml::Table = toml::from_str(sidecar).expect("the sidecar parses");
         let harness = table["harness"].clone().try_into().expect("it reads");
-        let pipeline = build_pipeline(directory, &Config::default(), &harness);
-        let src = "third = (\n    compute(a,\n        b)\n)\n";
+        let mut config = Config::default();
+        config.rules.reflow_spanning_parentheses.enabled = late_seat;
+        let pipeline = build_pipeline(directory, &config, &harness);
+        let src = "third = (\n    compute(a,\n        b).attr\n)\n";
 
         let (formatted, _, trips) = pipeline
             .run(src.parse().expect("it parses"))

@@ -84,7 +84,6 @@ jobs:
         name : Provision Cargo
         uses : $/.github/actions/provision-cargo
         with:
-          probe      : 'true'
           save       : *no-save
           shared-key : prose-probe-workspace
 
