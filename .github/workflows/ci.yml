@@ -66,7 +66,8 @@ jobs:
             shared-key : *debug-key
           - task       : rust:proof corpus
             name       : 🥃 Proof · Corpus
-            shared-key : *debug-key
+            probe      : 'true'
+            shared-key : prose-probe-workspace
           - task       : rust:proof settle
             name       : 🥃 Proof · Settle
             probe      : 'true'

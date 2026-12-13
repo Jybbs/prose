@@ -292,10 +292,11 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
-def test_the_settle_row_proves_under_the_probe_profile():
+def test_the_proof_rows_prove_under_the_probe_profile():
     """
     Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
-    for a row carrying `probe`, and that the settle row carries it.
+    for a row carrying `probe`, and that the corpus and settle rows carry it
+    and share one cache key.
     """
     job  = safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["check"]
     run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
@@ -303,7 +304,9 @@ def test_the_settle_row_proves_under_the_probe_profile():
     assert run["env"]["PROSE_PROOF_PROFILE"] == (
         "${{ matrix.probe == 'true' && 'probe' || '' }}"
     )
-    assert rows["rust:proof settle"]["probe"] == "true"
+    proofs = [rows["rust:proof corpus"], rows["rust:proof settle"]]
+    assert [row["probe"] for row in proofs] == ["true", "true"]
+    assert {row["shared-key"] for row in proofs} == {"prose-probe-workspace"}
 
 
 @mark.parametrize("action", ["provision-cargo", "provision-uv"])
