@@ -1,7 +1,7 @@
 //! Per-file processing: read, resolve config, cache-lookup, run the
 //! pipeline, and classify the outcome.
 
-use std::{path::Path, string::FromUtf8Error};
+use std::{cell::RefCell, path::Path, string::FromUtf8Error};
 
 use ruff_notebook::NotebookIndex;
 use ruff_python_ast::PySourceType;
@@ -12,10 +12,18 @@ use crate::{
     cache::{Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, Rewrite},
     cli::emit::RefusedEntry,
     cli::exit_status::ExitStatus,
+    diagnostics::Diagnostic,
     pipeline::Trips,
     source::{Refusal, Source},
     unstable::UnstableRewrite,
 };
+
+thread_local! {
+    /// The diagnostics a run over the output of the module this worker's
+    /// `run_and_assemble` just settled would report, which `process_path`
+    /// takes on the same thread to store the output's own entry.
+    static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
+}
 
 /// Dispatches `source` by `pass`, collecting the as-written diagnostics
 /// on a check pass and building the rewrite through `rewrite` on a
@@ -109,6 +117,7 @@ pub(super) fn process_path(
         }
     };
     let marked = keyed.as_ref().is_some_and(|(c, k)| c.owns_output(k));
+    SETTLED.take();
     let outcome = process_source(
         text,
         path.display().to_string(),
@@ -146,15 +155,29 @@ pub(super) fn process_path(
         // A write-back module run marks the bytes it is about to land, so
         // the next run holding them re-keys to this entry and, where its
         // last trip still edits, names the rules editing the marked bytes.
+        // A run that settled stores an unchanged entry for those bytes as
+        // well, holding the diagnostics a run over them reports.
         if let Rewrite::Changed(kind) = rewrite
             && pass.write_back()
             && !source_type.is_ipynb()
         {
-            c.record_own_output(&resolved.key_prefix.key_for(
+            let own = resolved.key_prefix.key_for(
                 &path.to_string_lossy(),
                 kind.written().as_bytes(),
                 source_type,
-            ));
+            );
+            c.record_own_output(&own);
+            if let Some(settled) = SETTLED.take() {
+                c.insert(
+                    &own,
+                    &CacheEntryRef {
+                        diagnostics: &settled,
+                        notebook: None,
+                        rewrite: &Rewrite::Unchanged,
+                        unstable: None,
+                    },
+                );
+            }
         }
     }
     outcome
@@ -331,6 +354,20 @@ fn run_and_assemble(
                         Some(report)
                     }
                 });
+            // A last trip that left the text as it read it proves a run over
+            // the output edits nothing and reports that trip's diagnostics
+            // and the settled lints. The compile gate checks semantic errors
+            // alone, so an output holding syntax the target rejects is left
+            // to the next run, which refuses it.
+            if matches!(pass, Pass::Rewrite)
+                && !trips.capped
+                && unstable.is_none()
+                && !formatted.is_notebook()
+                && matches!(rewrite, Rewrite::Changed(_))
+                && formatted.refusals(resolved.pipeline.target()).is_empty()
+            {
+                SETTLED.set(Some(diagnostics[trips.last_trip_at..].to_vec()));
+            }
             FileOutcome::Done {
                 cached: false,
                 diagnostics,
@@ -379,6 +416,7 @@ mod tests {
 
     use rstest::rstest;
     use ruff_diagnostics::Edit;
+    use ruff_python_ast::PythonVersion;
     use tempfile::TempDir;
 
     use super::super::{report::status_from_outcomes, resolve::ConfigResolver};
@@ -389,33 +427,15 @@ mod tests {
         pipeline::Pipeline,
         rules::RuleId,
         testing::{
-            GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, range, stepping,
-            toggling,
+            GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, prefix_rule,
+            range, stepping, toggling,
         },
     };
 
     #[test]
     fn a_marked_output_the_next_run_rewrites_proves_the_defect() {
-        let tmp = TempDir::new().expect("tempdir");
-        let path = tmp.path().join("a.py");
-        fs_err::write(&path, "x = 1\n").expect("writes the seed");
-        // Each run opens the cache afresh, as the CLI does, so the second
-        // reads the ledger the first appended to.
-        let run = || {
-            let resolver =
-                ConfigResolver::over(Resolved::over(Pipeline::from_rules(vec![Box::new(
-                    never_settles("widener"),
-                )])));
-            let setup = RunSetup {
-                cache: Some(Cache::in_store(tmp.path().join("cache"))),
-                cwd: resolver.seed(&Config::default()),
-                resolver,
-                verbose: false,
-            };
-            process_path(&path, PySourceType::Python, &setup, Pass::Rewrite)
-        };
+        let [first, second] = landed_twice(|| Resolved::over(endless()), "x = 1\n", Pass::Rewrite);
 
-        let first = run();
         assert_matches!(
             &first,
             FileOutcome::Done {
@@ -425,9 +445,6 @@ mod tests {
             } if kind.written() == "yyyyyyyyy = 1\n" && report.first == kind.written(),
             "the run whose every trip edits marks its output and reports it",
         );
-
-        fs_err::write(&path, "yyyyyyyyy = 1\n").expect("lands the rewrite");
-        let second = run();
         assert_matches!(
             &second,
             FileOutcome::Done {
@@ -436,6 +453,109 @@ mod tests {
             } if report.rules == [RuleId::from("widener")]
                 && report.first == "yyyyyyyyyyyyyyyyy = 1\n",
         );
+    }
+
+    /// A pipeline whose rule edits on every trip, so no run settles.
+    fn endless() -> Pipeline {
+        Pipeline::from_rules(vec![Box::new(never_settles("widener"))])
+    }
+
+    /// Writes `seed`, runs `pipeline` over it as a `format` run twice, the
+    /// landed bytes between the runs, and returns each run's outcome. Each
+    /// run opens the cache afresh, as the CLI does, so the second reads the
+    /// ledger the first appended to.
+    fn landed_twice(resolved: impl Fn() -> Resolved, seed: &str, pass: Pass) -> [FileOutcome; 2] {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("a.py");
+        fs_err::write(&path, seed).expect("writes the seed");
+        let run = || {
+            let resolver = ConfigResolver::over(resolved());
+            let setup = RunSetup {
+                cache: Some(Cache::in_store(tmp.path().join("cache"))),
+                cwd: resolver.seed(&Config::default()),
+                resolver,
+                verbose: false,
+            };
+            process_path(&path, PySourceType::Python, &setup, pass)
+        };
+        let first = run();
+        if let FileOutcome::Done {
+            rewrite: Rewrite::Changed(kind),
+            ..
+        } = &first
+        {
+            fs_err::write(&path, kind.written()).expect("lands the rewrite");
+        }
+        [first, run()]
+    }
+
+    #[test]
+    fn a_settled_rewrite_stores_the_entry_its_output_reads() {
+        let [first, second] =
+            landed_twice(|| Resolved::over(stepping(2)), "a = 1\n", Pass::Rewrite);
+
+        assert_matches!(
+            &first,
+            FileOutcome::Done {
+                rewrite: Rewrite::Changed(_),
+                ..
+            }
+        );
+        assert_matches!(
+            &second,
+            FileOutcome::Done {
+                cached: true,
+                diagnostics,
+                rewrite: Rewrite::Unchanged,
+                ..
+            } if diagnostics.is_empty(),
+            "the run over the landed bytes reads the entry the first stored",
+        );
+    }
+
+    #[test]
+    fn a_capped_rewrite_stores_no_entry_for_its_output() {
+        let [_, second] = landed_twice(|| Resolved::over(endless()), "a = 1\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_capped_rewrite_unreported_stores_no_entry_for_its_output() {
+        let unreported = || {
+            let mut resolved = Resolved::over(endless());
+            resolved.config.report_unstable_output = false;
+            resolved
+        };
+
+        let [_, second] = landed_twice(unreported, "a = 1\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_structured_rewrite_stores_no_entry_for_its_output() {
+        let [_, second] = landed_twice(|| Resolved::over(stepping(2)), "a = 1\n", Pass::Both);
+
+        assert_matches!(&second, FileOutcome::Done { cached: false, .. });
+    }
+
+    #[test]
+    fn a_rewrite_into_syntax_the_target_rejects_is_refused_on_the_next_run() {
+        let unary = || {
+            Resolved::over(
+                Pipeline::from_rules(vec![Box::new(prefix_rule(
+                    "a-to-match",
+                    "a",
+                    "match 1:\n    case +1:\n        pass",
+                ))])
+                .targeting(Some(PythonVersion::PY314)),
+            )
+        };
+
+        let [_, second] = landed_twice(unary, "a\n", Pass::Rewrite);
+
+        assert_matches!(&second, FileOutcome::Refused(_));
     }
 
     #[rstest]
