@@ -4,7 +4,8 @@ import { nextTick, ref }        from 'vue'
 
 import { ProseSandboxToml }               from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
 import type { ProseSandbox }              from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
-import { domTest, fakeSandbox, isHidden } from '../../dom'
+import { AXE_TIMEOUT_MS, expectAccessible } from '../../axe'
+import { domTest, fakeSandbox, isHidden }   from '../../dom'
 
 vi.mock('../../../../site/.vitepress/lib/shared/highlight', () => import('../../highlight-stub'))
 
@@ -39,14 +40,23 @@ describe('ProseSandboxToml', () => {
     expect(wrapper.find('.code-panel-warning').exists()).toBe(false)
   })
 
-  domTest('names the edit control by its content and describes the action', async () => {
+  domTest('names a filled display by its content and describes the action', async () => {
     const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
     const display = wrapper.get('.sandbox-toml-display')
 
     expect(display.attributes('aria-label')).toBeUndefined()
     expect(display.attributes('aria-description')).toBe('Edit the configuration')
-    expect(display.attributes('role')).toBe('button')
-  })
+    await expectAccessible(display.element.outerHTML)
+  }, AXE_TIMEOUT_MS)
+
+  domTest('names an empty display by its action', async () => {
+    const wrapper = await mountToml(tomlSandbox(''))
+    const display = wrapper.get('.sandbox-toml-display')
+
+    expect(display.attributes('aria-label')).toBe('Edit the configuration')
+    expect(display.attributes('aria-description')).toBeUndefined()
+    await expectAccessible(display.element.outerHTML)
+  }, AXE_TIMEOUT_MS)
 
   domTest('keeps a notice the source cannot place beside the parse error', async () => {
     const sandbox = tomlSandbox('[this is not valid', ['warning: unknown key `absent`'])

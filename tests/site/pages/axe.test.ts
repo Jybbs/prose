@@ -114,6 +114,12 @@ const STATES: readonly State[] = [
     scope : OPEN_CARD
   },
   {
+    file  : SANDBOX,
+    name  : 'a filled configuration display',
+    reach : page => page.locator('.sandbox-toml-display .lint-flag').first().waitFor(),
+    scope : '.sandbox-toml-display'
+  },
+  {
     file  : 'reference/pipeline-order.html',
     name  : 'a rule card',
     reach : opensCard('.pipeline-order-link[data-rule]', 'hover'),
