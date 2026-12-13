@@ -309,10 +309,10 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
 }
 
 /// True where the operand at `range` lands on the column its first row
-/// already starts at, and a continuation row sits at or left of that
-/// row's indent, the shape of a closing row a call on the operand's
-/// own opening row leaves there. Such rows keep their columns, since
-/// hanging them one step in leaves a column a later rule moves back.
+/// already starts at, and a closing bracket opens a continuation row at
+/// or left of that row's indent, the shape a call on the operand's own
+/// opening row leaves. Such rows keep their columns, since hanging them
+/// one step in leaves a column a later rule moves back.
 fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
     if source.column_of(range.start()) != column {
         return false;
@@ -324,7 +324,9 @@ fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
         .universal_newlines()
         .enumerate()
         .filter(|(row, line)| is_movable(*row, line, &frozen))
-        .any(|(_, line)| indent_width(&line) <= indent)
+        .any(|(_, line)| {
+            indent_width(&line) <= indent && line.trim_start().starts_with([')', ']', '}'])
+        })
 }
 
 /// Builds the test of whether a range sits inside one of `edits`, which
