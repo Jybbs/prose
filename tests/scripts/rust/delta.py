@@ -266,4 +266,8 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
         env   = {**environ, "stage": str(stage)}
     )
 
-    assert git(stage, "ls-files").splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
+    pristine = (stage / ".git/pristine").read_text().strip()
+
+    assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
+        "a.py", "b.pyi", "c.pyw", "pkg/d.py"
+    ]

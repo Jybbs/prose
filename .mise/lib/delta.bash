@@ -58,9 +58,9 @@ format_side() {
   jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
     "$record.ndjson" > /dev/null \
     || fail_width "$binary visited no file" "$width" "$record"
-  GIT_INDEX_FILE="$record.index" \
-    staged --work-tree="$work" add --all
-  GIT_INDEX_FILE="$record.index" staged write-tree > "$record"
+  GIT_INDEX_FILE="$record.index" GIT_DIR="$stage/.git" GIT_WORK_TREE="$work" \
+    git add --all
+  GIT_INDEX_FILE="$record.index" GIT_DIR="$stage/.git" git write-tree > "$record"
   rm -rf "$work" "$record.index"
 }
 
@@ -87,10 +87,10 @@ stage_corpus() {
   mkdir -p "$stage/.git/info"
   printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$stage/.git/info/exclude"
 
-  GIT_INDEX_FILE="$stage/.git/index" \
-    git -C "$1" --git-dir="$stage/.git" --work-tree="$1" add -A .
-
-  staged write-tree > "$stage/.git/pristine"
+  GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_DIR="$stage/.git" GIT_WORK_TREE="$1" \
+    git add --all
+  GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_DIR="$stage/.git" git write-tree \
+    > "$stage/.git/pristine"
 }
 
 staged() {
