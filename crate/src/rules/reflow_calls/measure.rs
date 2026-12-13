@@ -8,14 +8,14 @@
 
 use std::borrow::Cow;
 
-use ruff_python_ast::{Expr, ExprCall, token::TokenKind};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprCall, token::TokenKind};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{CollectionLayout, Exploder, Seat};
 use crate::primitives::{
     edit::{apply_inline_edits, placed_head},
-    inline::{indent_width, last_line, settled_head_column, spans_rows},
+    inline::{display_width, indent_width, last_line, settled_head_column, spans_rows},
     slots::holds_exactly,
     tokens::{is_closer, is_opener},
     travel::{Travel, shifted_block},
@@ -171,7 +171,61 @@ impl<'a> Exploder<'a> {
     /// to in a module walk.
     pub(super) fn open_paren_column(&self, call: &ExprCall) -> usize {
         let callee = apply_inline_edits(self.source, call.func.range(), &self.edits);
+        if spans_rows(&callee)
+            && let Some(column) = self.joined_open_paren_column(call)
+        {
+            return column;
+        }
         self.placed_column(call.arguments.start(), !spans_rows(&callee))
+    }
+
+    /// The column `call`'s `(` reaches where the only rows its callee
+    /// spans lie inside the construct opening the callee's chain, one
+    /// `reflow-collections` rejoins onto its row: the column the chain's
+    /// start reaches, aligned, plus the rejoined form and the one-row
+    /// text between that construct and the `(`. Read only for an
+    /// argument list written exploded one per row, which this walk keeps
+    /// exploded, so the rejoin measures its tail through the `(` as
+    /// `reflow-collections` does once this walk lands. `None` where this
+    /// walk edited inside the callee, the list sits on one row or is
+    /// fractured, the construct stays across rows, or the text after it
+    /// spans rows.
+    fn joined_open_paren_column(&self, call: &ExprCall) -> Option<usize> {
+        if self.indent.is_some()
+            || !self.one_row.joins_literals()
+            || !self.source.contains_line_break(call.arguments.range())
+            || crate::primitives::layout::is_fractured(self.source, call.arguments.range())
+            || self
+                .edits
+                .iter()
+                .any(|edit| call.func.range().contains_range(edit.range()))
+        {
+            return None;
+        }
+        let mut parent = AnyNodeRef::from(call);
+        let mut root: &Expr = &call.func;
+        loop {
+            let next = match root {
+                Expr::Attribute(attribute) => &*attribute.value,
+                Expr::Subscript(subscript) => &*subscript.value,
+                Expr::Call(inner) => &*inner.func,
+                _ => break,
+            };
+            if !self.source.contains_line_break(next.range()) {
+                break;
+            }
+            parent = AnyNodeRef::from(root);
+            root = next;
+        }
+        let after = TextRange::new(root.end(), call.arguments.start());
+        if root.start() != call.func.start() || self.source.contains_line_break(after) {
+            return None;
+        }
+        let start = self.placed_column(root.start(), true);
+        let form =
+            self.one_row
+                .rejoined(self.source, root, parent, start, self.row_tail(root.end()))?;
+        Some(start + display_width(&form) + self.settled_slice_width(after))
     }
 
     /// Where `expr` sits once this walk's earlier edits place the text

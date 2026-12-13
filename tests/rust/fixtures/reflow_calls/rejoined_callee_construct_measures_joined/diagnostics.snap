@@ -1,0 +1,7 @@
+---
+source: tests/integration.rs
+expression: render(&diagnostics)
+input_file: tests/fixtures/reflow_calls/rejoined_callee_construct_measures_joined/input.py
+---
+reflow-calls@52..81
+reflow-collections@20..29

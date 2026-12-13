@@ -1,0 +1,9 @@
+---
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/reflow_calls/rejoined_callee_construct_measures_joined/input.py
+---
+total = [first_item, second_item].run(
+    gamma,
+    delta
+)
