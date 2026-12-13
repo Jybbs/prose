@@ -19,13 +19,16 @@
 //! input's tree over the same runs.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
+    fs,
+    hash::Hash,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use prose::{
     config::Config,
@@ -67,7 +70,8 @@ const SHARD_VAR: &str = "PROSE_SETTLE_SHARD";
 struct Agreement {
     agreed: usize,
     diverged: usize,
-    /// The first file the two differed on.
+    /// The file sorting first among those the two differed on, whatever
+    /// order the sweep reads them in.
     example: Option<String>,
 }
 
@@ -75,9 +79,7 @@ impl Agreement {
     fn absorb(&mut self, other: Self) {
         self.agreed += other.agreed;
         self.diverged += other.diverged;
-        if self.example.is_none() {
-            self.example = other.example;
-        }
+        self.example = self.example.take().into_iter().chain(other.example).min();
     }
 
     /// Counts one file's verdict, holding the first divergent file as
@@ -235,28 +237,107 @@ impl Absorbing for Findings {
     }
 }
 
-/// Every single-rule run one file's sweep makes, keyed by the seat of
-/// the rule in [`Probes::singles`] and the buffer it ran over, in the
-/// order the sweep first made each.
-struct Memo<'p> {
-    probes: &'p Probes,
-    runs: IndexMap<(usize, Buffer), Applied, FxBuildHasher>,
+/// The settle walks one file's sweep makes at every `target-version`,
+/// since a walk reads the rule and the text alone, the target holding
+/// only what a format writes back.
+#[derive(Default)]
+struct Common {
+    /// Whether the rule at a [`Probes::prints`] seat holds no fix group
+    /// over the text at a seat in `texts`.
+    quiet: FxHashMap<(usize, usize), bool>,
+    /// Every distinct text a run read at any target.
+    texts: IndexSet<Box<str>, FxBuildHasher>,
+}
+
+/// Every run one file's sweep at one `target-version` makes, shared by
+/// each budget at that target, since a pipeline matching another
+/// budget's by fingerprint folds a buffer the same way.
+#[derive(Default)]
+struct Shared {
+    /// Whether the fold at a [`Pair::fold`] seat over the first buffer
+    /// writes the second.
+    agreements: FxHashMap<(usize, Buffer, Buffer), bool>,
+    common: Common,
+    /// The run of a [`Probes::joint`] over a buffer, keyed by its
+    /// [`Probes::joint_seat`].
+    joints: FxHashMap<(usize, Buffer), Result<Buffer, Rc<str>>>,
+    /// Whether a rewrite from the first buffer to the second changes
+    /// the tree.
+    reshaped: FxHashMap<(Buffer, Buffer), bool>,
+    /// Every single-rule run, keyed by the rule's [`Probes::global`]
+    /// seat and the buffer it ran over.
+    runs: FxHashMap<(usize, Buffer), Applied>,
     /// The source of the file and of every buffer a run wrote, keyed by
     /// its text and seated by the [`Buffer`] naming it.
     sources: IndexMap<Box<str>, Source, FxBuildHasher>,
+    /// The seat in [`Common::texts`] of each buffer's text.
+    texts: Vec<usize>,
+}
+
+/// Every single-rule run one file's sweep at one budget makes, keyed by
+/// the seat of the rule in [`Probes::singles`] and the buffer it ran
+/// over, in the order the sweep first made each.
+struct Memo<'p> {
+    probes: &'p Probes,
+    runs: IndexMap<(usize, Buffer), Applied, FxBuildHasher>,
+    shared: Shared,
 }
 
 impl<'p> Memo<'p> {
     /// Opens a memo over the file `source` holds, beside the buffer
     /// holding it.
     fn new(probes: &'p Probes, source: &Source) -> (Self, Buffer) {
+        Self::resume(probes, Shared::default(), source)
+    }
+
+    /// Opens a memo over the file `source` holds, reading each run
+    /// `shared` holds from an earlier budget at the same target.
+    fn resume(probes: &'p Probes, shared: Shared, source: &Source) -> (Self, Buffer) {
         let mut memo = Self {
             probes,
             runs: IndexMap::default(),
-            sources: IndexMap::default(),
+            shared,
         };
         let file = memo.intern(source);
         (memo, file)
+    }
+
+    /// Whether `pair`'s fold over `text` writes `forward`, made once
+    /// across the budgets sharing the fold's fingerprint.
+    fn agrees(&mut self, pair: &Pair, text: Buffer, forward: Buffer) -> bool {
+        let key = (pair.fold, text, forward);
+        if let Some(&agrees) = self.shared.agreements.get(&key) {
+            return agrees;
+        }
+        let agrees = spliced_matches(&pair.folded, self.source(text), self.text(forward));
+        self.shared.agreements.insert(key, agrees);
+        agrees
+    }
+
+    /// The run of `joint` over `text`, made once across the budgets
+    /// sharing its fingerprint.
+    fn joint(&mut self, joint: &Pipeline, text: Buffer) -> Result<Buffer, Rc<str>> {
+        let key = (self.probes.joint_seat, text);
+        if let Some(ran) = self.shared.joints.get(&key) {
+            return ran.clone();
+        }
+        let ran = match joint.format(self.source(text).clone()) {
+            Ok(after) => Ok(self.intern(&after)),
+            Err(error) => Err(Rc::from(error.to_string())),
+        };
+        self.shared.joints.insert(key, ran.clone());
+        ran
+    }
+
+    /// Whether rewriting `before` to `after` changes the tree, compared
+    /// once per pair of buffers.
+    fn reshapes(&mut self, before: Buffer, after: Buffer) -> bool {
+        if let Some(&reshaped) = self.shared.reshaped.get(&(before, after)) {
+            return reshaped;
+        }
+        let reshaped = trees::reshapes(self.source(before), self.source(after));
+        self.shared.reshaped.insert((before, after), reshaped);
+        reshaped
     }
 
     /// The buffer the rule at `seat` leaves `text` as, `text` itself
@@ -276,23 +357,43 @@ impl<'p> Memo<'p> {
         if let Some(applied) = self.runs.get(&run) {
             return applied.clone();
         }
-        let probes = self.probes;
-        let pipeline = &probes.singles[seat].pipeline;
-        let source = self.source(text);
-        let report = pipeline.settle_report(source);
-        let applied = if report.editing.is_empty() && report.unlanded.is_empty() {
-            Applied::Same
-        } else {
-            match pipeline.format(source.clone()) {
-                Ok(out) => match self.intern(&out) {
-                    written if written == text => Applied::Same,
-                    written => Applied::Changed(written),
-                },
-                Err(error) => Applied::Rejected(Rc::from(error.to_string())),
+        let shared = (self.probes.global[seat], text);
+        let applied = match self.shared.runs.get(&shared) {
+            Some(applied) => applied.clone(),
+            None => {
+                let applied = self.run(seat, text);
+                self.shared.runs.insert(shared, applied.clone());
+                applied
             }
         };
         self.runs.insert(run, applied.clone());
         applied
+    }
+
+    /// Runs the rule at `seat` over `text`.
+    fn run(&mut self, seat: usize, text: Buffer) -> Applied {
+        let pipeline = &self.probes.singles[seat].pipeline;
+        let walk = (self.probes.prints[seat], self.shared.texts[text.0]);
+        let quiet = match self.shared.common.quiet.get(&walk) {
+            Some(&quiet) => quiet,
+            None => {
+                let report = pipeline.settle_report(self.source(text));
+                let quiet = report.editing.is_empty() && report.unlanded.is_empty();
+                self.shared.common.quiet.insert(walk, quiet);
+                quiet
+            }
+        };
+        if quiet {
+            return Applied::Same;
+        }
+        let source = self.source(text);
+        match pipeline.format(source.clone()) {
+            Ok(out) => match self.intern(&out) {
+                written if written == text => Applied::Same,
+                written => Applied::Changed(written),
+            },
+            Err(error) => Applied::Rejected(Rc::from(error.to_string())),
+        }
     }
 
     /// The buffer the rules at `seats` leave `text` as, run first to
@@ -317,16 +418,20 @@ impl<'p> Memo<'p> {
     /// where the memo holds no buffer with that text.
     fn intern(&mut self, source: &Source) -> Buffer {
         let text = source.text();
-        Buffer(
-            self.sources
-                .get_index_of(text)
-                .unwrap_or_else(|| self.sources.insert_full(Box::from(text), source.clone()).0),
-        )
+        let shared = &mut self.shared;
+        Buffer(shared.sources.get_index_of(text).unwrap_or_else(|| {
+            let (at, _) = shared.common.texts.insert_full(Box::from(text));
+            shared.texts.push(at);
+            shared
+                .sources
+                .insert_full(Box::from(text), source.clone())
+                .0
+        }))
     }
 
     /// The source of `text`, which the file holds or a run wrote.
     fn source(&self, text: Buffer) -> &Source {
-        &self.sources[text.0]
+        &self.shared.sources[text.0]
     }
 
     /// The text `buffer` holds.
@@ -341,8 +446,13 @@ struct Pair {
     /// Whether the registry declares the pair independent, so `folded`
     /// splices both rules into one buffer.
     declared: bool,
+    /// The seat of `folded` among the folds of every budget at this
+    /// target, shared by each fold with the same fingerprint.
+    fold: usize,
     /// Both rules in one pipeline, under the sharing a run ships.
     folded: Pipeline,
+    /// The fingerprint of `folded`.
+    print: String,
     rules: [RuleId; 2],
     /// The seats in [`Probes::singles`] of the two rules as this pair
     /// constructs them.
@@ -363,9 +473,16 @@ struct Probes {
     /// rule declaring `PRESERVES_TREE` as `false` fails unless one of its
     /// rewrites changes the tree.
     fixtures: bool,
+    /// The seat of each of `singles` among the single-rule pipelines of
+    /// every budget at this target, shared by each with the same rule
+    /// and fingerprint.
+    global: Vec<usize>,
     /// Every rule declaring `PRESERVES_TREE` in one pipeline, held where
     /// this run claims that subset against the rules it reports.
     joint: Option<Pipeline>,
+    /// The seat of `joint` among the joint runs of every budget at this
+    /// target, shared by each with the same fingerprint.
+    joint_seat: usize,
     /// The seats in `singles` of each rule declaring `PRESERVES_TREE` as
     /// `false`, one for each construction a pair touching the rule gives it
     /// other than its solo seat. A sweep over the fixture tree runs each
@@ -374,6 +491,10 @@ struct Probes {
     /// The pairs this run probes, in registry order, narrowed by
     /// [`RULES_VAR`] and [`SHARD_VAR`].
     pairs: Vec<Pair>,
+    /// The seat of each of `singles` among the single-rule pipelines of
+    /// every budget at every target, shared by each with the same rule
+    /// and fingerprint, whose settle walk reads no target.
+    prints: Vec<usize>,
     /// The default pipeline at this budget, which reads each file the
     /// way the CLI does and passes over one its target refuses.
     reader: Pipeline,
@@ -407,12 +528,15 @@ impl Probes {
         let mut singles = Vec::new();
         let mut seats = FxHashMap::default();
         let mut seat = |rule: RuleId, pipeline: Pipeline| -> usize {
-            *seats
-                .entry((rule, pipeline.fingerprint()))
-                .or_insert_with(|| {
-                    singles.push(Single { pipeline, rule });
-                    singles.len() - 1
-                })
+            let print = pipeline.fingerprint();
+            *seats.entry((rule, print.clone())).or_insert_with(|| {
+                singles.push(Single {
+                    pipeline,
+                    print,
+                    rule,
+                });
+                singles.len() - 1
+            })
         };
         let solo: BTreeMap<RuleId, usize> = Pipeline::known_ids()
             .iter()
@@ -442,12 +566,16 @@ impl Probes {
             .filter(|pair| claim.claims(pair, in_scope))
             .skip(share)
             .step_by(shares)
-            .map(|pair @ [earlier, later]| {
+            .enumerate()
+            .map(|(fold, pair @ [earlier, later])| {
                 let [(_, first), (_, second)] = seated(&config, pair);
                 let declared = independent(later.as_str(), earlier.as_str());
+                let folded = subset(&config, &pair);
                 Pair {
                     declared,
-                    folded: subset(&config, &pair),
+                    fold,
+                    print: folded.fingerprint(),
+                    folded,
                     rules: pair,
                     seats: [seat(earlier, first), seat(later, second)],
                     spliced: (!declared && !fixtures)
@@ -473,11 +601,14 @@ impl Probes {
                 target_name(target)
             ),
             fixtures,
+            global: (0..singles.len()).collect(),
             joint: claim
                 .claims(&preserving, |rule| reported.contains(rule))
                 .then(|| subset(&config, &preserving)),
+            joint_seat: 0,
             paired,
             pairs,
+            prints: (0..singles.len()).collect(),
             reader: Pipeline::with_defaults(&config),
             reported,
             singles,
@@ -528,7 +659,7 @@ impl Probes {
     /// rule declaring `PRESERVES_TREE` as `false` that rewrites no file.
     fn sweep(&self, files: &[PathBuf]) -> Findings {
         let mut findings = self.opening();
-        findings.absorb(swept(files, |path| probe(self, path)));
+        findings.absorb(swept(files, |path| probe_budgets(&[vec![self]], path)));
         findings
     }
 }
@@ -537,6 +668,8 @@ impl Probes {
 /// pipeline resolved.
 struct Single {
     pipeline: Pipeline,
+    /// The fingerprint of `pipeline`.
+    print: String,
     rule: RuleId,
 }
 
@@ -578,14 +711,10 @@ fn lengths() -> Vec<usize> {
 /// fails alone is dropped from the pair sweep, whose every slot would
 /// otherwise re-report that one defect, and a pair neither of whose
 /// rules edits the file leaves it as it was.
-fn probe(probes: &Probes, path: &Path) -> Findings {
+fn probe(probes: &Probes, path: &Path, source: &Source, shared: Shared) -> (Findings, Shared) {
     let mut findings = Findings::default();
-    let Ok(Some(source)) = probes.reader.read_path(path) else {
-        findings.skipped.insert(path.display().to_string());
-        return findings;
-    };
     let _slot = open_slot(format!("{} {}", path.display(), probes.budget));
-    let (mut memo, text) = Memo::new(probes, &source);
+    let (mut memo, text) = Memo::resume(probes, shared, source);
     let mut broken: BTreeSet<RuleId> = BTreeSet::new();
     for (&rule, &seat) in &probes.solo {
         let label = || format!("`{rule}` alone {}", probes.budget);
@@ -638,11 +767,8 @@ fn probe(probes: &Probes, path: &Path) -> Findings {
             continue;
         }
         if memo.editing(&seats, text).len() == 2 {
-            let agrees = |spliced: &Pipeline| {
-                spliced_matches(spliced, memo.source(text), memo.text(forward))
-            };
             if declared {
-                if !agrees(&probe.folded) {
+                if !memo.agrees(probe, text, forward) {
                     file(
                         &mut findings.divergent,
                         format!(
@@ -652,11 +778,10 @@ fn probe(probes: &Probes, path: &Path) -> Findings {
                     );
                 }
             } else if let Some(spliced) = &probe.spliced {
-                findings
-                    .sharing
-                    .entry(pair)
-                    .or_default()
-                    .record(agrees(spliced), path);
+                findings.sharing.entry(pair).or_default().record(
+                    spliced_matches(spliced, memo.source(text), memo.text(forward)),
+                    path,
+                );
             }
         }
         let left = memo.editing(&seats, forward);
@@ -705,8 +830,103 @@ fn probe(probes: &Probes, path: &Path) -> Findings {
             memo.apply(seat, text);
         }
     }
-    check_trees(probes, &memo, solo, memo.source(text), path, &mut findings);
+    check_trees(probes, &mut memo, solo, text, path, &mut findings);
+    (findings, memo.shared)
+}
+
+/// Sweeps the file at `path` at every budget in `groups`, each group
+/// holding the budgets of one `target-version`, reading it once per
+/// target the way the CLI does. A run a pipeline makes is shared with
+/// every budget at its target whose pipeline matches it, and a settle
+/// walk with every budget at any target. A budget whose reader refuses
+/// the file passes over it.
+fn probe_budgets(groups: &[Vec<&Probes>], path: &Path) -> Findings {
+    let mut findings = Findings::default();
+    let mut common = Common::default();
+    for group in groups {
+        let (found, held) = probe_target(group, path, common);
+        findings.absorb(found);
+        common = held;
+    }
     findings
+}
+
+/// Sweeps the file at `path` at every budget in `group`, which share one
+/// `target-version`, as [`probe_budgets`] sets out, carrying `common`.
+fn probe_target(group: &[&Probes], path: &Path, common: Common) -> (Findings, Common) {
+    let mut findings = Findings::default();
+    let mut shared = Shared {
+        common,
+        ..Shared::default()
+    };
+    let first = group.first().map(|probes| probes.reader.read_path(path));
+    for probes in group {
+        let read = match &first {
+            Some(Ok(Some(source))) => {
+                Some(source.clone()).filter(|source| probes.reader.refusal(source).is_none())
+            }
+            Some(Ok(None)) => probes.reader.read_path(path).ok().flatten(),
+            _ => None,
+        };
+        let Some(source) = read else {
+            findings.skipped.insert(path.display().to_string());
+            continue;
+        };
+        let (found, held) = probe(probes, path, &source, shared);
+        findings.absorb(found);
+        shared = held;
+    }
+    (findings, shared.common)
+}
+
+/// The budgets a sweep builds, folded in the order it lists them.
+#[derive(Default)]
+struct Built(Vec<Probes>);
+
+impl Absorbing for Built {
+    fn absorb(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+}
+
+/// Groups `built` by `target-version`, seating every single-rule
+/// pipeline and every pair's fold among those of its group, and every
+/// single-rule settle walk among those of every group, so two budgets
+/// whose pipelines match by fingerprint share each run.
+fn share_seats(built: Vec<Probes>) -> Vec<Vec<Probes>> {
+    fn seat<K: Eq + Hash>(seats: &mut FxHashMap<K, usize>, key: K) -> usize {
+        let next = seats.len();
+        *seats.entry(key).or_insert(next)
+    }
+    let mut groups: Vec<Vec<Probes>> = Vec::new();
+    for probes in built {
+        match groups.iter_mut().find(|group| group[0].target == probes.target) {
+            Some(group) => group.push(probes),
+            None => groups.push(vec![probes]),
+        }
+    }
+    let (mut prints, mut globals, mut folds, mut joints) = Default::default();
+    for probes in groups.iter_mut().flatten() {
+        let target = probes.target;
+        let (seated, global) = probes
+            .singles
+            .iter()
+            .map(|single| {
+                (
+                    seat(&mut prints, (single.rule, single.print.clone())),
+                    seat(&mut globals, (target, single.rule, single.print.clone())),
+                )
+            })
+            .unzip();
+        (probes.prints, probes.global) = (seated, global);
+        for pair in &mut probes.pairs {
+            pair.fold = seat(&mut folds, (target, pair.print.clone()));
+        }
+        if let Some(joint) = &probes.joint {
+            probes.joint_seat = seat(&mut joints, (target, joint.fingerprint()));
+        }
+    }
+    groups
 }
 
 /// The probes one budget builds over the fixture tree, at the shipped
@@ -887,7 +1107,7 @@ fn every_rule_subset_settles_declares_its_seating_and_keeps_its_declared_tree() 
         .cartesian_product(&lengths)
         .map(|(&target, &length)| (target, length))
         .collect_vec();
-    let findings = swept(&budgets, |&(target, length)| {
+    let built = swept(&budgets, |&(target, length)| {
         let probes = Probes::build(length, target, fixtures);
         eprintln!(
             "{} single-rule pipelines serve {} solos and {} pairs at width {length} with \
@@ -897,8 +1117,25 @@ fn every_rule_subset_settles_declares_its_seating_and_keeps_its_declared_tree() 
             probes.pairs.len(),
             target_name(target),
         );
-        probes.sweep(&files)
-    });
+        Built(vec![probes])
+    })
+    .0;
+    let groups = share_seats(built);
+    let mut findings = groups
+        .iter()
+        .flatten()
+        .map(Probes::opening)
+        .fold(Findings::default(), |mut held, next| {
+            held.absorb(next);
+            held
+        });
+    let groups = groups
+        .iter()
+        .map(|group| group.iter().collect_vec())
+        .collect_vec();
+    let mut order = files.clone();
+    order.sort_by_cached_key(|path| Reverse(fs::metadata(path).map_or(0, |meta| meta.len())));
+    findings.absorb(swept(&order, |path| probe_budgets(&groups, path)));
     report_verified("chained pairs against the two-rule fold");
     if !fixtures {
         eprintln!("{}", findings.render_sharing());

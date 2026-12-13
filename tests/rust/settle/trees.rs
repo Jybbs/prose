@@ -39,9 +39,9 @@ impl<'a> StatementVisitor<'a> for Statements<'a> {
 /// `false` rule's runs changed the tree.
 pub(super) fn check_trees(
     probes: &Probes,
-    memo: &Memo,
+    memo: &mut Memo,
     solo: usize,
-    source: &Source,
+    text: Buffer,
     path: &Path,
     findings: &mut Findings,
 ) {
@@ -49,11 +49,11 @@ pub(super) fn check_trees(
         .runs
         .iter()
         .enumerate()
-        .filter_map(|(at, ((seat, input), applied))| {
-            let Applied::Changed(output) = applied else {
+        .filter_map(|(at, (&(seat, input), applied))| {
+            let &Applied::Changed(output) = applied else {
                 return None;
             };
-            let rule = probes.singles[*seat].rule;
+            let rule = probes.singles[seat].rule;
             let preserves = preserves_tree(rule.as_str());
             let reported = probes.reported.contains(&rule);
             let checks = if preserves {
@@ -65,13 +65,12 @@ pub(super) fn check_trees(
         })
         .into_group_map();
     for (input, runs) in checked {
-        let before = memo.source(*input);
         for (rule, preserves, output) in runs {
-            let after = memo.source(*output);
-            let reshaped = reshapes(before, after);
+            let reshaped = memo.reshapes(input, output);
             if !preserves {
                 *findings.changing.entry(rule).or_default() |= reshaped;
             } else if reshaped {
+                let (before, after) = (memo.source(input), memo.source(output));
                 findings.reshaped.record_hit(
                     format!("`{rule}` changes the tree it rewrites {}", probes.budget),
                     path,
@@ -90,11 +89,15 @@ pub(super) fn check_trees(
         "every rule declaring `PRESERVES_TREE` together {}",
         probes.budget
     );
-    let (defect, detail) = match joint.format(source.clone()) {
+    let (defect, detail) = match memo.joint(joint, text) {
         Err(error) => (format!("{together} was rejected: {error}"), None),
-        Ok(after) if reshapes(source, &after) => (
+        Ok(after) if memo.reshapes(text, after) => (
             format!("{together} changes the tree it rewrites"),
-            Some(reshaping(source, &after, "after every rule together")),
+            Some(reshaping(
+                memo.source(text),
+                memo.source(after),
+                "after every rule together",
+            )),
         ),
         Ok(_) => return,
     };
@@ -137,7 +140,7 @@ fn parsed(text: &str) -> Source {
 /// True where the body of `after` differs from the body of `before`
 /// statement by statement under `ComparableStmt`, which ignores positions,
 /// parentheses, comments, and implicit string concatenation.
-fn reshapes(before: &Source, after: &Source) -> bool {
+pub(super) fn reshapes(before: &Source, after: &Source) -> bool {
     let (old, new) = (&before.ast().body, &after.ast().body);
     old.iter()
         .map(ComparableStmt::from)
@@ -177,14 +180,14 @@ fn statements(source: &Source) -> Vec<&Stmt> {
 fn check_trees_files_a_joint_run_that_changes_the_tree(mut probes: Probes) {
     probes.joint = Some(subset(&Config::default(), &[rule("strip-none-return")]));
     let source = parsed("def f() -> None:\n    pass\n");
-    let (memo, _) = Memo::new(&probes, &source);
+    let (mut memo, _) = Memo::new(&probes, &source);
     let mut findings = Findings::default();
 
     check_trees(
         &probes,
-        &memo,
+        &mut memo,
         0,
-        &source,
+        Buffer(0),
         Path::new("case.py"),
         &mut findings,
     );
@@ -217,14 +220,14 @@ fn check_trees_files_a_run_in_the_sweep_that_reports_it(
     probes.joint = None;
     probes.reported = reported.iter().copied().map(rule).collect();
     let rule = rule(slug);
-    let memo = rewriting(&probes, rule, "x = 1\n", "x = 2\n");
+    let mut memo = rewriting(&probes, rule, "x = 1\n", "x = 2\n");
     let mut findings = Findings::default();
 
     check_trees(
         &probes,
-        &memo,
+        &mut memo,
         solo,
-        &parsed("x = 1\n"),
+        Buffer(0),
         Path::new("case.py"),
         &mut findings,
     );
@@ -250,14 +253,14 @@ fn check_trees_holds_each_run_to_its_rules_declaration(
     let rule = rule(slug);
     probes.fixtures = true;
     probes.reported = BTreeSet::from([rule]);
-    let memo = rewriting(&probes, rule, input, output);
+    let mut memo = rewriting(&probes, rule, input, output);
     let mut findings = Findings::default();
 
     check_trees(
         &probes,
-        &memo,
+        &mut memo,
         1,
-        &parsed(input),
+        Buffer(0),
         Path::new("case.py"),
         &mut findings,
     );

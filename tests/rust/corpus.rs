@@ -14,8 +14,10 @@ use std::{
     num::NonZeroUsize,
     panic::{self, AssertUnwindSafe},
     path::Path,
+    sync::{Mutex, PoisonError},
 };
 
+use indexmap::IndexSet;
 use itertools::{Itertools, iproduct};
 use prose::{
     config::Config,
@@ -30,7 +32,7 @@ use prose_harness::{
     verifying, widths_or,
 };
 use ruff_python_ast::PythonVersion;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 /// The environment variable narrowing the axes by name.
 const AXES_VAR: &str = "PROSE_SETTLE_AXES";
@@ -148,6 +150,9 @@ impl Absorbing for Findings {
 struct Plan {
     children: Vec<Vec<usize>>,
     roots: Vec<usize>,
+    /// Every distinct single-rule pipeline the slices carry, one per
+    /// target and rule fingerprint, which [`Slice::singles`] seats.
+    singles: Vec<Pipeline>,
     slices: Vec<Slice>,
     stops: Vec<Vec<usize>>,
 }
@@ -162,7 +167,9 @@ impl Plan {
     /// default at its target keeps the lint pass.
     fn build(targets: &[Option<PythonVersion>], axes: &[Axis], widths: &[usize]) -> Self {
         let mut slices: Vec<Slice> = Vec::new();
-        for &target in targets {
+        let mut singles = Vec::new();
+        let mut seats = FxHashMap::default();
+        for (at, &target) in targets.iter().enumerate() {
             let shipped = Config {
                 target_version: target,
                 ..Config::default()
@@ -170,7 +177,8 @@ impl Plan {
             let default_print = Pipeline::with_defaults(&shipped).fingerprint();
             let first = slices.len();
             for (&axis, &width) in iproduct!(axes, widths) {
-                let pipeline = Pipeline::with_defaults(&axis.config(width, &shipped)).trips(1);
+                let config = axis.config(width, &shipped);
+                let pipeline = Pipeline::with_defaults(&config).trips(1);
                 let prints = pipeline.fingerprints();
                 let peers = &slices[first..];
                 if peers.iter().any(|held| held.prints == prints) {
@@ -194,6 +202,17 @@ impl Plan {
                     parent.is_none_or(|seat| slices[seat].cut < cut),
                     "invariant: a slice resumes behind its parent's own entry",
                 );
+                let alone = Pipeline::with_defaults(&config).trips(1).split();
+                let seated = prints
+                    .iter()
+                    .zip(alone)
+                    .map(|(print, (_, single))| {
+                        *seats.entry((at, print.clone())).or_insert_with(|| {
+                            singles.push(single);
+                            singles.len() - 1
+                        })
+                    })
+                    .collect();
                 slices.push(Slice {
                     axis,
                     cut,
@@ -201,6 +220,7 @@ impl Plan {
                     parent,
                     pipeline,
                     prints,
+                    singles: seated,
                     target,
                     width,
                 });
@@ -219,12 +239,68 @@ impl Plan {
             roots: (0..slices.len())
                 .filter(|&seat| slices[seat].parent.is_none())
                 .collect(),
+            singles,
             stops: stops
                 .into_iter()
                 .map(|depths| depths.into_iter().collect())
                 .collect(),
             slices,
         }
+    }
+}
+
+/// Each single-rule settle walk one file's sweep makes, keyed by the
+/// rule's seat in [`Plan::singles`] and the text it walked, shared by
+/// every slice whose fold writes that text, since a settle walk reads
+/// each rule apart from the rest.
+#[derive(Default)]
+struct Reports(Mutex<Walks>);
+
+/// The texts and walks [`Reports`] holds behind its lock.
+#[derive(Default)]
+struct Walks {
+    /// Every distinct text a slice's fold wrote.
+    texts: IndexSet<Box<str>, FxBuildHasher>,
+    /// Each walk, keyed by the rule's seat and the text's seat.
+    walks: FxHashMap<(usize, usize), SettleReport>,
+}
+
+impl Reports {
+    /// The settle report `slice`'s pipeline reads off `formatted`, each
+    /// rule's part walked once per text.
+    fn read(&self, plan: &Plan, slice: &Slice, formatted: &Source) -> SettleReport {
+        let text = formatted.text();
+        let (at, missing) = {
+            let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let Walks { texts, walks } = &mut *held;
+            let at = texts
+                .get_index_of(text)
+                .unwrap_or_else(|| texts.insert_full(Box::from(text)).0);
+            let missing = slice
+                .singles
+                .iter()
+                .copied()
+                .filter(|&seat| !walks.contains_key(&(seat, at)))
+                .collect_vec();
+            (at, missing)
+        };
+        let walked = missing
+            .into_iter()
+            .map(|seat| ((seat, at), plan.singles[seat].settle_report(formatted)))
+            .collect_vec();
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let walks = &mut held.walks;
+        walks.extend(walked);
+        let mut report = SettleReport::default();
+        for seat in &slice.singles {
+            let part = &walks[&(*seat, at)];
+            report.editing.extend(&part.editing);
+            report.unlanded.extend(&part.unlanded);
+            if report.witness.is_none() {
+                report.witness.clone_from(&part.witness);
+            }
+        }
+        report
     }
 }
 
@@ -237,6 +313,9 @@ struct Slice {
     parent: Option<usize>,
     pipeline: Pipeline,
     prints: Vec<String>,
+    /// The seat in [`Plan::singles`] of each rule `pipeline` carries, in
+    /// its order.
+    singles: Vec<usize>,
     target: Option<PythonVersion>,
     width: usize,
 }
@@ -275,18 +354,21 @@ fn axes() -> Vec<Axis> {
     })
 }
 
-/// Runs one slice's fold over `entry` from seat `from`, records the
-/// stop texts its dependents resume from, and files what the output
-/// leaves behind, the run wrapped so a panic files against the file it
-/// read. Returns the recorded stops, `None` where the fold failed.
+/// Runs the fold of the slice at `seat` over `entry` from seat `from`,
+/// records the stop texts its dependents resume from, and files what
+/// the output leaves behind, the run wrapped so a panic files against
+/// the file it read. Returns the recorded stops, `None` where the fold
+/// failed.
 fn probe(
-    slice: &Slice,
-    stops: &[usize],
+    plan: &Plan,
+    seat: usize,
+    reports: &Reports,
     entry: Source,
     from: usize,
     path: &Path,
     findings: &mut Findings,
 ) -> Option<BTreeMap<usize, String>> {
+    let (slice, stops) = (&plan.slices[seat], &plan.stops[seat]);
     let hit = |detail: Option<String>| Hit {
         clause: Some((slice.label(), slice.width)),
         detail,
@@ -310,7 +392,7 @@ fn probe(
         if slice.lint {
             let _ = slice.pipeline.diagnose(&formatted);
         }
-        let report = slice.pipeline.settle_report(&formatted);
+        let report = reports.read(plan, slice, &formatted);
         Ok::<_, PipelineError>((formatted, report))
     }));
     drop(slot);
@@ -378,6 +460,7 @@ fn fold(
     seat: usize,
     path: &Path,
     read: &FxHashMap<Target, Option<Source>>,
+    reports: &Reports,
     parent: Option<&BTreeMap<usize, String>>,
 ) -> Findings {
     let slice = &plan.slices[seat];
@@ -396,9 +479,9 @@ fn fold(
         folded: 1,
         ..Findings::default()
     };
-    let recorded = probe(slice, &plan.stops[seat], entry, from, path, &mut findings);
+    let recorded = probe(plan, seat, reports, entry, from, path, &mut findings);
     findings.absorb(swept(&plan.children[seat], |&child| {
-        fold(plan, child, path, read, recorded.as_ref())
+        fold(plan, child, path, read, reports, recorded.as_ref())
     }));
     findings
 }
@@ -418,7 +501,10 @@ fn sweep(plan: &Plan, path: &Path) -> Findings {
             source
         });
     }
-    let folded = swept(&plan.roots, |&seat| fold(plan, seat, path, &read, None));
+    let reports = Reports::default();
+    let folded = swept(&plan.roots, |&seat| {
+        fold(plan, seat, path, &read, &reports, None)
+    });
     assert_eq!(
         folded.folded,
         plan.slices
