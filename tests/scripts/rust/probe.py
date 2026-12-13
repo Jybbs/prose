@@ -47,6 +47,26 @@ def sourced(
     )
 
 
+def test_built_binary_builds_profiling_by_default(
+    monkeypatch : MonkeyPatch,
+    stand_in    : Callable[..., Path]
+):
+    """
+    Pins that `built_binary` builds the `profiling` profile over the packages
+    `rust:probe` builds its binaries over where `PROSE_DELTA_PROFILE` is unset.
+    """
+    monkeypatch.delenv("PROSE_DELTA_PROFILE", raising = False)
+    finished = sourced("built_binary", stand_in)
+
+    assert (finished.returncode, finished.stderr.splitlines()) == (
+        0,
+        [
+            f"{SELECTION} --bin prose --message-format json-render-diagnostics "
+            "--profile profiling"
+        ]
+    )
+
+
 def test_built_binary_builds_release_where_the_tree_lacks_the_profile(
     monkeypatch : MonkeyPatch,
     stand_in    : Callable[..., Path]
@@ -100,8 +120,8 @@ def test_probe_builds_the_harnesses_over_the_workspace_without_wasm(
     [
         param(
             "built_binary",
-            "--bin prose --message-format json-render-diagnostics --profile probe",
-            id = "probe binary"
+            "--bin prose --message-format json-render-diagnostics --profile profiling",
+            id = "profiling binary"
         ),
         param("corpus_build", "--bins --profile probe --quiet", id="corpus binaries"),
         param(
