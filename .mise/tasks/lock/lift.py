@@ -93,6 +93,7 @@ ECOSYSTEMS = {
 }
 INPUTS = {"maturin-version": ("maturin", ""), "wranglerVersion": ("wrangler", "npm")}
 LOGS   = Path(".cache/lift")
+PINACT = 3
 PYPI   = "https://pypi.org/pypi"
 RUFF   = "ruff"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?P<content>(?:^#(?:| .*)$\s)+)^# ///$"
@@ -1027,11 +1028,22 @@ def toml(path: str) -> dict:
 
 def release(repo: str) -> Release:
     """
-    Fetches the latest GitHub release of `repo`, its version being the tag
-    the release names.
+    Fetches the newest published GitHub release of `repo` that `pinact`'s
+    window has cleared, its version being the tag the release names.
     """
-    latest = from_json(output("gh", "api", f"repos/{repo}/releases/latest"))
-    return Release(latest["tag_name"], stamp(latest["published_at"]))
+    now   = datetime.now(UTC)
+    found = [
+        Release(each["tag_name"], stamp(each["published_at"]))
+        for page in from_json(
+            output("gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases")
+        )
+        for each in page
+        if not each["draft"] and not each["prerelease"]
+    ]
+    return max(
+        (each for each in found if (each.cleared(f"{PINACT} days") or now) <= now),
+        key = lambda each: each.published or now
+    )
 
 
 def agreed(name: str, pins: list[Pin]) -> str:
@@ -1358,7 +1370,7 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
             "run",
             "--update",
             "--min-age",
-            "3",
+            str(PINACT),
             *flagged("--include", {f"^{escape(repo)}(/|$)" for repo in actions})
         )
         lifts = followed(

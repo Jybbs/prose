@@ -1410,14 +1410,35 @@ def test_published_commit_reads_the_archive_cargo_uploaded(
     assert lift.published_commit("ruff_text_size", "0.0.17") == NEW
 
 
-def test_release_reads_the_latest_tag_and_time(fp: FakeProcess, lift: ModuleType):
+def test_release_reads_the_newest_cleared_tag_and_time(
+    fp   : FakeProcess,
+    lift : ModuleType
+):
     """
-    Pins that an action's latest release is the tag and the time `gh` reads
-    off the repository's latest GitHub release.
+    Pins that an action's release is the newest published one `pinact`'s
+    window has cleared, skipping a draft, a prerelease, and a release
+    younger than the window.
     """
+    def entry(tag: str, when: datetime, **flags: bool) -> dict:
+        return {
+            "draft"        : False,
+            "prerelease"   : False,
+            "published_at" : when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "tag_name"     : tag,
+            **flags
+        }
+
     fp.register(
-        ["gh", "api", "repos/owner/action/releases/latest"],
-        stdout = dumps({"published_at": "2026-10-01T00:00:00Z", "tag_name": "v2.0.0"})
+        ["gh", "api", "--paginate", "--slurp", "repos/owner/action/releases"],
+        stdout = dumps(
+            [[
+                entry("v4.0.0", datetime.now(UTC)),
+                entry("v3.0.0", WHEN + timedelta(days=9), prerelease=True),
+                entry("v2.1.0", WHEN + timedelta(days=8), draft=True),
+                entry("v2.0.0", WHEN),
+                entry("v1.0.0", WHEN - timedelta(days=9))
+            ]]
+        )
     )
 
     assert lift.release("owner/action") == lift.Release("v2.0.0", WHEN)
@@ -2307,6 +2328,9 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
     manifest = tree / "site/package.json"
     workflow = tree / ".github/workflows/ci.yml"
     before   = manifest.read_text()
+    (tree / ".github/workflows/deploy.yml").write_text(
+        f"steps:\n  - uses : &r actions/cache/save@{OLD}\n"
+    )
 
     def resolve(_: object):
         """
@@ -2368,6 +2392,31 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
         written = OLD
     )
     anchored = lift.Pin(action.home, action.name, action.package, "action", OLD, True)
+    badge    = pin(
+        lift    = lift,
+        name    = "maturin",
+        parts   = 2,
+        path    = ".github/README.md",
+        pattern = "x",
+        source  = "",
+        written = "1.15"
+    )
+    ruff = row(
+        current = "0.15.22",
+        lift    = lift,
+        name    = "ruff",
+        newest  = "0.17.0",
+        pins    = (
+            pin(
+                keys    = ("tools", "ruff"),
+                lift    = lift,
+                name    = "ruff",
+                path    = ".mise/config.toml",
+                source  = "mise",
+                written = "0.15.22"
+            ),
+        )
+    )
 
     moved = lift.upgraded(
         [
@@ -2390,7 +2439,7 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
                 lift    = lift,
                 name    = "maturin",
                 newest  = "1.17.0",
-                pins    = (maturin, wheel)
+                pins    = (maturin, wheel, badge)
             ),
             row(
                 current = "7.1.0-beta",
@@ -2398,7 +2447,8 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
                 name    = "typescript",
                 newest  = "7.2.0-dev",
                 pins    = (beta,)
-            )
+            ),
+            ruff
         ]
     )
 
@@ -2414,7 +2464,8 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
     assert manifest.read_text() == before
     assert moved[0].targets == {"8.3.0": "8.3.2"}
     assert moved[1].targets == {OLD: NEW}
-    assert moved[2].targets == {"1.15.0": "1.16.0"}
+    assert moved[2].targets == {"1.15.0": "1.16.0", "1.15": "1.16"}
+    assert moved[4] == ruff
     assert moved[3].targets == {"7.1.0-beta": "7.2.0-dev"}
 
 
