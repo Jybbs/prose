@@ -57,24 +57,6 @@ impl RenderedText {
     }
 }
 
-/// What an insert writes for a rendered text report, borrowing the
-/// compressed bytes the run holds. Postcard encodes it byte for byte
-/// as [`RenderedText`].
-#[derive(Debug, Serialize)]
-pub struct RenderedTextRef<'a> {
-    pub color: bool,
-    pub compressed: &'a [u8],
-}
-
-impl<'a> From<&'a RenderedText> for RenderedTextRef<'a> {
-    fn from(text: &'a RenderedText) -> Self {
-        Self {
-            color: text.color,
-            compressed: &text.compressed,
-        }
-    }
-}
-
 /// What [`Cache::insert`](crate::cache::Cache::insert) writes, borrowing
 /// the outcome the run already holds. Postcard encodes it byte for byte
 /// as [`CacheEntry`], so the two share one on-disk shape.
@@ -84,7 +66,7 @@ pub struct CacheEntryRef<'a> {
     pub diagnostics: &'a [Diagnostic],
     pub notebook: Option<NotebookCellsRef<'a>>,
     pub rewrite: &'a Rewrite,
-    pub text: Option<RenderedTextRef<'a>>,
+    pub text: Option<&'a RenderedText>,
     pub unstable: Option<&'a UnstableRewrite>,
 }
 
@@ -258,4 +240,24 @@ pub struct NotebookRewrite {
     pub after: Vec<String>,
     pub before: Vec<String>,
     pub json: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_round_trips_through_its_compression() {
+        let block = b"warning: a report\n".repeat(8);
+
+        assert_eq!(RenderedText::new(&block, false).block(), Some(block));
+    }
+
+    #[test]
+    fn bytes_that_do_not_decompress_read_as_no_block() {
+        let mut stored = RenderedText::new(&b"warning: a report\n".repeat(8), false);
+        stored.compressed.truncate(6);
+
+        assert_eq!(stored.block(), None);
+    }
 }

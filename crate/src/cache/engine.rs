@@ -421,7 +421,7 @@ mod tests {
     use super::*;
     use crate::{
         cache::{
-            NotebookCells, NotebookCellsRef, RenderedTextRef, Rewrite,
+            NotebookCells, NotebookCellsRef, Rewrite,
             key::tests::{CONFIG_A, key, rules},
             records::RenderedText,
         },
@@ -492,7 +492,7 @@ mod tests {
                     index: cells.index.as_ref(),
                 }),
                 rewrite: &entry.rewrite,
-                text: entry.text.as_ref().map(RenderedTextRef::from),
+                text: entry.text.as_ref(),
                 unstable: entry.unstable.as_deref(),
             },
         );

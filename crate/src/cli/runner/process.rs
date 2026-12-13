@@ -10,8 +10,7 @@ use ruff_source_file::{SourceFile, SourceFileBuilder};
 use super::{FileOutcome, Pass, RunSetup, notebook, resolve::Resolved};
 use crate::{
     cache::{
-        Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, RenderedText,
-        RenderedTextRef, Rewrite,
+        Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, RenderedText, Rewrite,
     },
     cli::emit::{RefusedEntry, Text},
     cli::exit_status::ExitStatus,
@@ -23,9 +22,25 @@ use crate::{
 
 thread_local! {
     /// The diagnostics a run over the output of the module this worker's
-    /// `run_and_assemble` just settled would report, which `process_path`
+    /// `run_and_assemble` just settled would report, which `process_rendered`
     /// takes on the same thread to store the output's own entry.
     static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
+}
+
+/// One file's outcome beside the text block a `check` rendered for it,
+/// `None` where no block was rendered or stored under the run's color.
+pub(super) struct Processed {
+    pub(super) block: Option<Vec<u8>>,
+    pub(super) outcome: FileOutcome,
+}
+
+impl From<FileOutcome> for Processed {
+    fn from(outcome: FileOutcome) -> Self {
+        Self {
+            block: None,
+            outcome,
+        }
+    }
 }
 
 /// Dispatches `source` by `pass`, collecting the as-written diagnostics
@@ -86,22 +101,6 @@ pub(super) fn process_path(
     pass: Pass,
 ) -> FileOutcome {
     process_rendered(path, source_type, setup, pass, None).outcome
-}
-
-/// One file's outcome beside the text block a `check` rendered for it,
-/// `None` where no block was rendered or stored under the run's color.
-pub(super) struct Processed {
-    pub(super) block: Option<Vec<u8>>,
-    pub(super) outcome: FileOutcome,
-}
-
-impl From<FileOutcome> for Processed {
-    fn from(outcome: FileOutcome) -> Self {
-        Self {
-            block: None,
-            outcome,
-        }
-    }
 }
 
 /// Processes `path` as [`process_path`] does, rendering its text block
@@ -196,7 +195,7 @@ pub(super) fn process_rendered(
                         index: notebook_index.as_deref(),
                     }),
                     rewrite,
-                    text: kept.as_ref().map(RenderedTextRef::from),
+                    text: kept.as_ref(),
                     unstable: unstable.as_deref(),
                 },
             );
@@ -566,8 +565,8 @@ mod tests {
     /// Runs `pass` over the file at `path` against the cache under `store`,
     /// opening it afresh as the CLI does.
     fn processed(store: &Path, path: &Path, pass: Pass, text: Option<&Text>) -> Processed {
-        let pipeline = Pipeline::for_rule("align-equals", &Config::default())
-            .expect("rule is registered");
+        let pipeline =
+            Pipeline::for_rule("align-equals", &Config::default()).expect("rule is registered");
         let resolver = ConfigResolver::over(Resolved::over(pipeline));
         let setup = RunSetup {
             cache: Some(Cache::in_store(store.to_path_buf())),
