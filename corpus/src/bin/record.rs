@@ -26,13 +26,12 @@ struct Args {
 /// The fields of one stream line the reduction reads.
 #[derive(Deserialize)]
 struct Line<'a> {
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     code: Option<Cow<'a, str>>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     filename: Option<Cow<'a, str>>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     kind: Option<Cow<'a, str>>,
-    #[serde(default)]
     schema_version: Option<u64>,
 }
 
@@ -51,11 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn reduce(
-    input: impl BufRead,
-    out: &mut impl Write,
-    prefix: &str,
-) -> Result<(), Box<dyn Error>> {
+fn reduce(input: impl BufRead, out: &mut impl Write, prefix: &str) -> Result<(), Box<dyn Error>> {
     for text in input.lines() {
         let text = text?;
         let line: Line = serde_json::from_str(&text)?;
@@ -88,11 +83,19 @@ mod tests {
 
     #[test]
     fn diagnostic_keeps_code_and_filename_without_the_prefix() {
-        let input =
-            r#"{"code":"E1","filename":"/stage/a/b.py","fix":{"x":1},"kind":"diagnostic"}"#;
+        let input = r#"{"code":"E1","filename":"/stage/a/b.py","fix":{"x":1},"kind":"diagnostic"}"#;
         assert_eq!(
             reduced(input),
             "{\"code\":\"E1\",\"filename\":\"a/b.py\"}\n"
+        );
+    }
+
+    #[test]
+    fn escaped_filename_is_cut_after_unescaping() {
+        let input = r#"{"code":"E1","filename":"/stage/a\"b.py"}"#;
+        assert_eq!(
+            reduced(input),
+            "{\"code\":\"E1\",\"filename\":\"a\\\"b.py\"}\n"
         );
     }
 
@@ -106,11 +109,21 @@ mod tests {
     }
 
     #[test]
+    fn malformed_line_fails() {
+        assert!(reduce("not json\n".as_bytes(), &mut Vec::new(), "/stage/").is_err());
+    }
+
+    #[test]
     fn missing_fields_become_null() {
         assert_eq!(
             reduced(r#"{"kind":"syntax-error"}"#),
             "{\"code\":null,\"filename\":null}\n"
         );
+    }
+
+    #[test]
+    fn summary_without_a_schema_is_dropped() {
+        assert_eq!(reduced(r#"{"kind":"summary"}"#), "");
     }
 
     #[test]
