@@ -123,12 +123,17 @@ impl Pipeline {
         }
         let mut diagnostics = Vec::new();
         let mut edits_at = None;
-        let read = read_each(&self.rules, |rule| prepared_groups(&**rule, source));
-        for (seat, (rule, groups)) in self.rules.iter().zip(read).enumerate() {
-            let reports = rule.reports_as_written();
-            if !reports && edits_at.is_some() {
-                continue;
-            }
+        let read = read_each(&self.rules, |rule| {
+            rule.reports_as_written()
+                .then(|| prepared_groups(&**rule, source))
+        });
+        for (seat, (rule, read)) in self.rules.iter().zip(read).enumerate() {
+            let reports = read.is_some();
+            let groups = match read {
+                Some(groups) => groups,
+                None if edits_at.is_some() => continue,
+                None => prepared_groups(&**rule, source),
+            };
             if !groups.is_empty() {
                 edits_at.get_or_insert(seat);
             }
