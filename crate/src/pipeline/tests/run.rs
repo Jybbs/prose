@@ -1,5 +1,7 @@
 //! Run-surface tests over the fold, its reparse, and its compile gate.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 #[test]
@@ -62,10 +64,21 @@ fn rules_run_in_registration_order() {
 }
 
 #[test]
+fn run_accepts_a_module_whose_later_batch_repairs_an_earlier_compile_error() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    let (result, _, _) = pipeline
+        .run(parse(FUTURE_LEAD))
+        .expect("the text the last batch leaves compiles");
+
+    assert_eq!(result.text(), FUTURE_LEAD);
+}
+
+#[test]
 fn run_applies_a_reordering_rule_on_a_notebook() {
     // A sibling reorder runs cell-aware on a notebook, so its
     // rewrite lands inside the cell that holds the members.
-    let pipeline = Pipeline::from_rules(vec![sentinel(
+    let pipeline = one_trip(vec![sentinel(
         "rewrite-x-to-y",
         vec![replacement("y", 0, 1)],
     )]);
@@ -103,11 +116,11 @@ fn run_drops_a_whole_group_holding_one_suppressed_edit() {
     )]);
     let source = parse("# fmt: off\nx = 1\n# fmt: on\nz = 9\n");
 
-    let (result, diagnostics, fired) = pipeline.run(source).expect("filtered run succeeds");
+    let (result, diagnostics, trips) = pipeline.run(source).expect("filtered run succeeds");
 
     assert_eq!(result.text(), "# fmt: off\nx = 1\n# fmt: on\nz = 9\n");
     assert!(diagnostics.is_empty());
-    assert!(fired.is_empty());
+    assert!(trips.fired.is_empty());
 }
 
 #[test]
@@ -117,7 +130,7 @@ fn run_drops_edits_whose_range_overlaps_a_suppressed_span() {
     // Edit at 11..16 (`x = 1`) sits inside the suppressed
     // [0..17) span and must be dropped, leaving the unsuppressed
     // edit at 27..32 (`z = 9`) in its own group to apply.
-    let pipeline = Pipeline::from_rules(vec![Box::new(GroupSentinelRule {
+    let pipeline = one_trip(vec![Box::new(GroupSentinelRule {
         groups: singleton_groups(vec![replacement("y", 11, 16), replacement("Z", 27, 32)]),
         id: RuleId::from("rewrite-x-and-z"),
     })]);
@@ -138,11 +151,11 @@ fn run_emits_lint_diagnostic_without_fix_per_lint_range() {
     })]);
     let source = parse("x = 1\ny = 2\n");
 
-    let (result, diagnostics, fired) = pipeline.run(source).expect("lint-only run succeeds");
+    let (result, diagnostics, trips) = pipeline.run(source).expect("lint-only run succeeds");
 
     assert_eq!(result.text(), "x = 1\ny = 2\n");
     assert_eq!(diagnostics.len(), 2);
-    assert!(fired.is_empty());
+    assert!(trips.fired.is_empty());
     for diagnostic in &diagnostics {
         assert_eq!(diagnostic.severity, Severity::Lint);
         assert!(diagnostic.fix.is_none());
@@ -153,7 +166,7 @@ fn run_emits_lint_diagnostic_without_fix_per_lint_range() {
 
 #[test]
 fn run_emits_one_diagnostic_per_group_carrying_every_edit() {
-    let pipeline = Pipeline::from_rules(vec![sentinel(
+    let pipeline = one_trip(vec![sentinel(
         "rewrite-x-and-1",
         vec![replacement("Y", 0, 1), replacement("Z", 4, 5)],
     )]);
@@ -173,7 +186,7 @@ fn run_emits_one_diagnostic_per_group_carrying_every_edit() {
 
 #[test]
 fn run_emits_one_diagnostic_per_surviving_edit() {
-    let pipeline = Pipeline::from_rules(vec![sentinel(
+    let pipeline = one_trip(vec![sentinel(
         "rewrite-x-to-y",
         vec![replacement("y", 0, 1)],
     )]);
@@ -201,6 +214,65 @@ fn run_flags_a_byte_identical_duplicate_edit() {
 }
 
 #[test]
+fn run_keeps_the_check_after_every_batch_in_a_notebook() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(breaks_compile()), repairs_compile()]);
+
+    assert_matches!(
+        pipeline.run(notebook(&[FUTURE_LEAD])),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_keeps_one_diagnostic_where_the_per_batch_rerun_replaces_the_first_fold() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(BreaksOnce(AtomicBool::new(false)))]);
+    let source = parse(FUTURE_LEAD);
+
+    let (result, diagnostics, _) = pipeline.run(source).expect("the rerun's edit compiles");
+
+    assert_eq!(
+        result.text(),
+        "from __future__ import annotations\nimport sys\n"
+    );
+    assert_eq!(diagnostics.len(), 1);
+}
+
+#[test]
+fn run_names_the_breaking_rule_where_a_later_batch_leaves_the_error_standing() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        sentinel(
+            "appends-line",
+            vec![Edit::insertion(
+                "\nx = 1".to_owned(),
+                FUTURE_LEAD.trim_end().text_len(),
+            )],
+        ),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
+fn run_names_the_compile_error_ahead_of_a_later_parse_failure() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(breaks_compile()),
+        Box::new(GroupSentinelRule {
+            groups: vec![vec![replacement("def foo(", 0, 5)]],
+            id: RuleId::from("breaks-parse"),
+        }),
+    ]);
+
+    assert_matches!(
+        pipeline.run(parse(FUTURE_LEAD)),
+        Err(PipelineError::Compile { rule, .. }) if rule.as_str() == "breaks-compile"
+    );
+}
+
+#[test]
 fn run_rejects_output_that_breaks_a_nested_scope() {
     let pipeline = Pipeline::from_rules(vec![sentinel(
         "breaks-a-loop",
@@ -220,7 +292,7 @@ fn run_resolves_a_lint_range_against_the_settled_source() {
     // inserts a line above the ignored statement. Collecting lints
     // after the rewrites settle keeps the lint's range on the row
     // carrying the directive, so the ignore still matches.
-    let pipeline = Pipeline::from_rules(vec![
+    let pipeline = one_trip(vec![
         Box::new(NeedleLintRule {
             id: RuleId::from("inlinable-bindings"),
             needle: "y = 2",
@@ -250,11 +322,11 @@ fn run_short_circuits_when_file_is_suppressed() {
     })]);
     let source = parse("# prose: off\nx = 1\n");
 
-    let (result, diagnostics, fired) = pipeline.run(source).expect("short-circuit run");
+    let (result, diagnostics, trips) = pipeline.run(source).expect("short-circuit run");
 
     assert_eq!(result.text(), "# prose: off\nx = 1\n");
     assert!(diagnostics.is_empty());
-    assert!(fired.is_empty());
+    assert!(trips.fired.is_empty());
     assert!(log.lock().expect("log mutex").is_empty());
 }
 
@@ -291,7 +363,7 @@ fn run_skips_the_compile_gate_when_the_input_does_not_compile() {
     // The demoted `__future__` import arrives in the source, so the
     // rewrite of `os` to `sys` leaves the module exactly as
     // uncompilable as it was found and the run carries it through.
-    let pipeline = Pipeline::from_rules(vec![sentinel(
+    let pipeline = one_trip(vec![sentinel(
         "rewrite-os-to-sys",
         vec![replacement("sys", 7, 9)],
     )]);
@@ -305,4 +377,49 @@ fn run_skips_the_compile_gate_when_the_input_does_not_compile() {
         result.text(),
         "import sys\nfrom __future__ import annotations\n"
     );
+}
+
+/// Returns a rule that rewrites the leading `import os` and `__future__`
+/// lines back to [`FUTURE_LEAD`]'s order, the repair of [`breaks_compile`].
+fn repairs_compile() -> Box<dyn Rule> {
+    sentinel(
+        "repairs-compile",
+        vec![Edit::range_replacement(
+            "from __future__ import annotations\nimport os".to_owned(),
+            TextRange::up_to(FUTURE_LEAD.trim_end().text_len()),
+        )],
+    )
+}
+
+/// A rule whose first fold breaks the compile and whose rerun emits an
+/// edit that compiles.
+#[derive(Debug)]
+struct BreaksOnce(AtomicBool);
+
+impl Rule for BreaksOnce {
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        let trimmed = source.text().trim_end();
+        let text = if self.0.swap(true, Ordering::SeqCst) {
+            "from __future__ import annotations\nimport sys"
+        } else {
+            "import os\nfrom __future__ import annotations"
+        };
+        if trimmed == text {
+            return Vec::new();
+        }
+        let range = TextRange::up_to(trimmed.text_len());
+        vec![vec![Edit::range_replacement(text.to_owned(), range)]]
+    }
+
+    fn id(&self) -> RuleId {
+        RuleId::from("breaks-once")
+    }
+
+    fn message(&self) -> &'static str {
+        "breaks-once test rule"
+    }
+
+    fn preserves_bindings(&self) -> bool {
+        false
+    }
 }

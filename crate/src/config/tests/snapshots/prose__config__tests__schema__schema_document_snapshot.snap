@@ -906,6 +906,19 @@ expression: "serde_json::to_string_pretty(&schema).expect(\"renders\")"
             "max-params": 4
           }
         },
+        "reflow-spanning-parentheses": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ToggleOnly"
+            }
+          ],
+          "default": {
+            "enabled": true
+          }
+        },
         "restated-types": {
           "anyOf": [
             {
@@ -1327,6 +1340,9 @@ expression: "serde_json::to_string_pretty(&schema).expect(\"renders\")"
         "reflow-signatures": {
           "enabled": true,
           "max-params": 4
+        },
+        "reflow-spanning-parentheses": {
+          "enabled": true
         },
         "restated-types": {
           "enabled": true

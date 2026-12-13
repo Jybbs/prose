@@ -4,6 +4,7 @@ description = "Full local CI sweep"
 run         = [
   "mise doctor project",
   { tasks = [
+    "lock:audit",
     "lock:check",
     "py:lint",
     "repo:audit",
