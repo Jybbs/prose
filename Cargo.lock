@@ -1372,7 +1372,6 @@ name = "prose_unify"
 version = "0.0.0"
 dependencies = [
  "bstr",
- "getrandom",
  "once_cell",
  "rand",
  "regex",

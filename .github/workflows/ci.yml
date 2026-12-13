@@ -58,6 +58,9 @@ jobs:
           - task       : rust:build
             name       : 🗜️ Build
             shared-key : &debug-key prose-debug
+          - task       : rust:parity
+            name       : 🧬 Parity
+            shared-key : *debug-key
           - task       : rust:suite
             name       : 🪚 Suite
             shared-key : *debug-key

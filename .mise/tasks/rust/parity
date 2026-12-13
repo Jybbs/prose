@@ -1,22 +1,21 @@
 #!/usr/bin/env -S bash -euo pipefail
-#MISE description = "Fail where the tests resolve features the binaries do not"
+#MISE description = "Fail where building the binaries after the tests compiles the `prose` library again"
 #MISE sources     = [
 #MISE   "Cargo.lock",
 #MISE   "Cargo.toml",
-#MISE   "crate/Cargo.toml",
-#MISE   "unify/Cargo.toml"
+#MISE   "crate/**/*",
+#MISE   "unify/**/*"
 #MISE ]
 
-resolved() {
-  cargo tree --locked --edges "$1" --format '{p} {f}' --package prose \
-    --package prose_unify --prefix none \
-    | grep -v ' feature "' \
-    | sort -u
-}
+cargo test --exclude prose_wasm --locked --no-run --quiet --workspace
 
-drift=$(comm -23 <(resolved normal,build,features) <(resolved normal,build,dev,features))
+rebuilt=$(
+  cargo build --bin prose --locked --package prose --package prose_unify \
+    --verbose 2>&1 \
+    | grep -E '^ +Compiling prose v' || true
+)
 
-if [[ -n $drift ]]; then
-  printf 'The tests build these without the binaries'"'"' features:\n%s\n' "$drift" >&2
+if [[ -n $rebuilt ]]; then
+  printf 'The binaries compiled the library again:\n%s\n' "$rebuilt" >&2
   exit 1
 fi

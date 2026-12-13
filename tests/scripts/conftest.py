@@ -207,8 +207,8 @@ def delta(
         monkeypatch.setenv(name, str(value))
     stand_in(
         "cargo",
-        'probe="build --locked -p prose -p prose_corpus"\n'
-        'binary="${CARGO_TARGET_DIR:-$PWD/target}/probe/$8"\n'
+        'probe="build --locked -p prose -p prose_corpus -p prose_unify"\n'
+        'binary="${CARGO_TARGET_DIR:-$PWD/target}/probe/${10}"\n'
         'case "$*" in\n'
         '  "$probe --bin prose --message-format json-render-diagnostics'
         ' --profile probe")\n'
@@ -225,7 +225,7 @@ def delta(
         '  "$probe --bins --profile probe --quiet") exit ;;\n'
         '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
-        'printf \'{"executable":"%s","target":{"name":"%s"}}\' "$binary" "$8"\n'
+        'printf \'{"executable":"%s","target":{"name":"%s"}}\' "$binary" "${10}"\n'
     )
     stand_in(
         "mise",
