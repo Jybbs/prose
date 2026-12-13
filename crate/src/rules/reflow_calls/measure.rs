@@ -16,6 +16,7 @@ use super::{CollectionLayout, Exploder, Seat};
 use crate::primitives::{
     edit::{apply_inline_edits, placed_head},
     inline::{display_width, indent_width, last_line, settled_head_column, spans_rows},
+    layout::is_fractured,
     slots::holds_exactly,
     tokens::{is_closer, is_opener},
     travel::{Travel, shifted_block},
@@ -168,7 +169,8 @@ impl<'a> Exploder<'a> {
     /// The column `call`'s `(` reaches once this walk's earlier edits
     /// place the text ahead of it, a call whose rendered callee holds
     /// no break starting from the column `align_equals` shifts its row
-    /// to in a module walk.
+    /// to in a module walk. A callee spanning rows takes the column
+    /// [`Self::joined_open_paren_column`] reads where it applies.
     pub(super) fn open_paren_column(&self, call: &ExprCall) -> usize {
         let callee = apply_inline_edits(self.source, call.func.range(), &self.edits);
         if spans_rows(&callee)
@@ -181,8 +183,8 @@ impl<'a> Exploder<'a> {
 
     /// The column `call`'s `(` reaches where the only rows its callee
     /// spans lie inside the construct opening the callee's chain, one
-    /// `reflow-collections` rejoins onto its row: the column the chain's
-    /// start reaches, aligned, plus the rejoined form and the one-row
+    /// `reflow-collections` rejoins onto its row. It sums the column the
+    /// chain's start reaches, aligned, the rejoined form, and the one-row
     /// text between that construct and the `(`. Read only for an
     /// argument list written exploded one per row, which this walk keeps
     /// exploded, so the rejoin measures its tail through the `(` as
@@ -194,7 +196,7 @@ impl<'a> Exploder<'a> {
         if self.indent.is_some()
             || !self.one_row.joins_literals()
             || !self.source.contains_line_break(call.arguments.range())
-            || crate::primitives::layout::is_fractured(self.source, call.arguments.range())
+            || is_fractured(self.source, call.arguments.range())
             || self
                 .edits
                 .iter()
