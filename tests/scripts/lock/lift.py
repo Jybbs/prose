@@ -18,7 +18,7 @@ from subprocess        import run
 from tarfile           import TarInfo, open as tar_open
 from types             import ModuleType
 
-CRATES   = "https://crates.io/api/v1/crates/toml"
+CRATES   = "https://index.crates.io/to/ml/toml"
 CUTOFF   = ["mise", "settings", "get", "minimum_release_age"]
 EVERY    = "with-every-lift"
 MAJORS   = "holding-back-every-major-lift"
@@ -1425,7 +1425,7 @@ def test_release_reads_the_latest_tag_and_time(fp: FakeProcess, lift: ModuleType
         param(
             "cargo",
             "1.1.8+spec-1.1.0",
-            [f"{CRATES}/1.1.8%2Bspec-1.1.0"],
+            [CRATES],
             id = "crate"
         ),
         param("bun", "1.1.8+spec-1.1.0", [], id = "npm at a version"),
@@ -1447,10 +1447,10 @@ def test_released_reads_the_release_from_its_registry(
     version     : str | None
 ):
     """
-    Pins that a release comes from crates.io for a crate, its version
-    escaped in the path, from the npm registry's `time` map for an npm
-    package, its `latest` tag standing in for no version, and from the
-    earliest file PyPI lists for a Python package, PyPI's newest release
+    Pins that a release comes from the `pubtime` the crates.io sparse index
+    lists beside a crate's version, from the npm registry's `time` map for
+    an npm package, its `latest` tag standing in for no version, and from
+    the earliest file PyPI lists for a Python package, PyPI's newest release
     standing in for no version.
     """
     newest = "1.1.8+spec-1.1.0"
@@ -1462,12 +1462,19 @@ def test_released_reads_the_release_from_its_registry(
         ]
     }
     documents = {
-        f"{CRATES}/1.1.8%2Bspec-1.1.0"  : {"version": {"created_at": stamp}},
-        f"{PYPI}/1.1.8+spec-1.1.0/json" : {"info": {"version": newest}, **files},
+        f"{PYPI}/1.1.8+spec-1.1.0/json": {"info": {"version": newest}, **files},
         f"{PYPI}/json": {"info": {"version": newest}, **files}
     }
     fetched = []
-    monkeypatch.setattr(lift, "sleep", lambda seconds: None)
+    lines   = [
+        {"pubtime": "2026-09-01T00:00:00Z", "vers": "1.1.6"},
+        {"pubtime": stamp, "vers": "1.1.8+spec-1.1.0"}
+    ]
+    monkeypatch.setattr(
+        lift,
+        "downloaded",
+        lambda url: fetched.append(url) or "\n".join(map(dumps, lines)).encode()
+    )
     monkeypatch.setattr(
         lift,
         "fetched",
@@ -1488,6 +1495,27 @@ def test_released_reads_the_release_from_its_registry(
 
     assert found == lift.Release(newest, WHEN)
     assert fetched == asked
+
+
+@mark.parametrize(
+    ("crate", "path"),
+    [
+        param("a", "1/a", id = "one letter"),
+        param("ab", "2/ab", id = "two letters"),
+        param("fnv", "3/f/fnv", id = "three letters"),
+        param("Serde", "se/rd/serde", id = "mixed case")
+    ]
+)
+def test_index_shards_the_sparse_index_path_by_the_name(
+    crate : str,
+    lift  : ModuleType,
+    path  : str
+):
+    """
+    Pins that a crate's sparse-index file sits under the lowercased name,
+    sharded by its length and leading letters.
+    """
+    assert lift.index(crate) == f"https://index.crates.io/{path}"
 
 
 def test_released_reads_the_time_mise_lists_for_a_tool(
@@ -1516,6 +1544,30 @@ def test_released_reads_the_time_mise_lists_for_a_tool(
     assert tool.released("1.99.0") == lift.Release("1.99.0", WHEN)
     assert tool.released("3.15.0") == lift.Release("3.15.0")
     assert fp.call_count(REMOTE) == 1
+
+
+def test_released_reports_no_time_for_a_crate_the_index_lists_without_one(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch
+):
+    """
+    Pins that a crate version the sparse index lists with no `pubtime`
+    reports no time rather than failing the lookup.
+    """
+    monkeypatch.setattr(
+        lift,
+        "downloaded",
+        lambda url: dumps({"vers": "1.1.6"}).encode()
+    )
+
+    found = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = "cargo",
+        written = "1.1.6"
+    ).released("1.1.6")
+
+    assert found == lift.Release("1.1.6", None)
 
 
 @mark.parametrize(
