@@ -57,14 +57,31 @@ impl Candidate<'_> {
         self.pair == self.inner
     }
 
-    /// The two edits taking the pair's parenthesis characters out and
-    /// nothing else, the removal a pair inside an open fold earns.
-    pub(super) fn lone_paren_removals(&self) -> [Edit; 2] {
+    /// The edits taking the pair's parenthesis characters out, the
+    /// removal a pair inside an open fold earns: the outermost layer's
+    /// two characters alone, and where the pair wraps further redundant
+    /// layers, the span from the next layer's `(` to the interior and
+    /// from the interior through the next layer's `)`, the removal a
+    /// one-row pair earns once the fold has closed.
+    pub(super) fn lone_paren_removals(&self, source: &Source) -> Vec<Edit> {
         let paren = TextSize::of('(');
-        self.flush.flanking(
-            TextRange::at(self.pair.start(), paren),
-            TextRange::at(self.pair.end() - paren, paren),
-        )
+        let mut edits = self
+            .flush
+            .flanking(
+                TextRange::at(self.pair.start(), paren),
+                TextRange::at(self.pair.end() - paren, paren),
+            )
+            .to_vec();
+        let opens = tokens_within(source, TextRange::new(self.pair.start() + paren, self.inner.start()))
+            .find(|token| token.kind() == TokenKind::Lpar);
+        let closes = tokens_within(source, TextRange::new(self.inner.end(), self.pair.end() - paren))
+            .filter(|token| token.kind() == TokenKind::Rpar)
+            .last();
+        if let (Some(open), Some(close)) = (opens, closes) {
+            edits.insert(1, Edit::range_deletion(TextRange::new(open.start(), self.inner.start())));
+            edits.insert(2, Edit::range_deletion(TextRange::new(self.inner.end(), close.end())));
+        }
+        edits
     }
 
     /// The two edits taking the pair's own parentheses out, each

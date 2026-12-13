@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Every Layer of a Doubled Pair Is Removed Inside a Join"
+
+description = '''
+`ready = (` opens a multi-line pair whose first row, `((server.up))`, carries two redundant layers. **Both layers are removed as the interior joins in one pass**, so the condition reads `ready = server.up and cache.warm`.
+'''

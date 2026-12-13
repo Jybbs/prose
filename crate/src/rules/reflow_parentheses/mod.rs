@@ -571,16 +571,16 @@ impl Shedder<'_> {
             }
             let mut folding = !collapsing && self.source.contains_line_break(pair);
             let removals = if collapsing {
-                candidate.lone_paren_removals()
+                candidate.lone_paren_removals(self.source)
             } else if folding && !self.fits(candidate, candidates) {
                 let Some((open, close)) = self.shed_in_place_spans(candidate) else {
                     self.push_opened_edits(candidate, candidates);
                     continue;
                 };
                 folding = false;
-                candidate.flush.flanking(open, close)
+                candidate.flush.flanking(open, close).to_vec()
             } else {
-                candidate.paren_removals()
+                candidate.paren_removals().to_vec()
             };
             if !collapsing && !folding {
                 push_reseat_edits(self.source, &removals, &mut self.edits);
