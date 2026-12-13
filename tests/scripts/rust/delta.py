@@ -137,37 +137,6 @@ def test_delta_stops_at_a_deleted_main_worktree(
     assert not (tmp_path / "main").exists()
 
 
-def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
-    """
-    Pins that the stage commits every Python source of the corpus at any
-    depth, and nothing else, in the stage's own index.
-    """
-    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
-    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
-        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
-        (corpus / name).write_text("x = 1\n", encoding="utf-8")
-    stage.mkdir()
-    run(
-        [
-            "bash",
-            "-euc",
-            'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"',
-            "bash",
-            str(ROOT),
-            str(corpus)
-        ],
-        check = True,
-        env   = {**environ, "stage": str(stage)}
-    )
-
-    assert git(stage, "ls-files").splitlines() == [
-        "a.py",
-        "b.pyi",
-        "c.pyw",
-        "pkg/d.py"
-    ]
-
-
 def test_delta_stops_at_a_moved_main_worktree(
     delta    : Callable[..., CompletedProcess],
     tmp_path : Path
@@ -188,3 +157,38 @@ def test_delta_stops_at_a_moved_main_worktree(
     assert not main.exists()
     assert git(moved, "branch", "--show-current") == "main\n"
     assert git(moved, "status", "--porcelain") == "A  new.py\n"
+
+
+def test_delta_writes_its_scratch_under_the_project_root(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
+    """
+    Pins that the stage and the per-width worktrees land in the project's
+    `.cache/scratch`, and none in the temporary directory.
+    """
+    scratch = tmp_path / "clone/.cache/scratch"
+
+    assert delta("rust/delta").returncode == 0
+    assert [path.name.split(".")[0] for path in scratch.iterdir()] == ["delta"]
+    assert not list(tmp_path.glob("prose-*"))
+
+
+def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
+    """
+    Pins that the stage commits every Python source of the corpus at any
+    depth, and nothing else, in the stage's own index.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
+        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
+        (corpus / name).write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    script = 'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"'
+    run(
+        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
+        check = True,
+        env   = {**environ, "stage": str(stage)}
+    )
+
+    assert git(stage, "ls-files").splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
