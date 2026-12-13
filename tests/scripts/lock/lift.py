@@ -18,6 +18,7 @@ from subprocess        import run
 from tarfile           import TarInfo, open as tar_open
 from types             import ModuleType
 
+BUN      = ["bun", "update", "--latest", "vite"]
 CRATES   = "https://index.crates.io/to/ml/toml"
 CUTOFF   = ["mise", "settings", "get", "minimum_release_age"]
 EVERY    = "with-every-lift"
@@ -32,6 +33,7 @@ STOPPED  = "the failure remains with every major lift held back, so nothing is w
 SYNC     = ["mise", "run", "--force", "lock:sync"]
 TOOLS    = [["mise", "lock"], ["mise", "install"]]
 UNTAGGED = "c" * 40
+UPGRADE  = ["mise", "upgrade", "--bump", "maturin"]
 TREE     = {
     ".github/README.md": (
         "[![Rust](rust.svg)![1.98+](https://img.shields.io/badge/1.98+-8a80cb)]"
@@ -1354,12 +1356,13 @@ def test_pins_reads_every_home(fp: FakeProcess, lift: ModuleType, tree: Path):
     """
     fp.register(SCRIPTS, stdout=".mise/tasks/repo/audit.py\n")
 
+    read  = lift.pins()
     found = {
         (
             each.name, each.package, each.source, each.written,
             each.home and each.home.path
         )
-        for each in lift.pins()
+        for each in read
     }
 
     assert found == {
@@ -1385,6 +1388,7 @@ def test_pins_reads_every_home(fp: FakeProcess, lift: ModuleType, tree: Path):
         ("wasm-bindgen", "wasm-bindgen", "cargo", "0.2.128", "crate/Cargo.toml"),
         ("wrangler", "wrangler", "npm", "4.137.0", ".github/actions/wheel/action.yml")
     }
+    assert {each.package for each in read if each.anchored} == {"actions/cache"}
 
 
 def test_published_commit_reads_the_archive_cargo_uploaded(
@@ -2231,6 +2235,107 @@ def test_tried_stops_where_the_failure_remains_with_every_major_lift_held_back(
     assert [log.stem for log in logs] == attempts
 
 
+@mark.parametrize(
+    ("name", "source", "anchored", "upgraded"),
+    [
+        param("maturin", "mise", False, True, id = "mise tool"),
+        param("ruff", "mise", False, False, id = "ruff tool moving with its crates"),
+        param("actions/cache", "action", False, True, id = "unanchored action"),
+        param("actions/cache", "action", True, False, id = "anchored action"),
+        param("vite", "bun", False, False, id = "site package"),
+        param("toml", "cargo", False, False, id = "crate")
+    ]
+)
+def test_upgraded_names_the_pins_a_command_writes(
+    anchored : bool,
+    lift     : ModuleType,
+    name     : str,
+    source   : str,
+    upgraded : bool
+):
+    """
+    Pins that a mise tool and an unanchored Action are the pins whose home a
+    command writes, while the `ruff` tool, an anchored Action, and a pin of
+    any other source stay for the lift to write.
+    """
+    assert lift.Pin(None, name, name, source, "1.0.0", anchored).upgraded is upgraded
+
+
+def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
+    fp   : FakeProcess,
+    lift : ModuleType,
+    tree : Path
+):
+    """
+    Pins that the upgrade commands run for a site package and an Action, and
+    that a site package's row takes the version bun wrote while the manifest
+    keeps its own text.
+    """
+    manifest = tree / "site/package.json"
+    before   = manifest.read_text()
+
+    def resolve(_: object):
+        """
+        Writes the manifest `bun update` leaves, a caret ahead of the
+        version.
+        """
+        manifest.write_text('{"devDependencies": {"vite": "^8.3.2"}}')
+
+    fp.register(BUN, callback=resolve)
+    fp.register(
+        [
+            "mise", "x", "--", "pinact", "run",
+            "--update", "--min-age", "3", "--include", "^actions/cache(/|$)"
+        ]
+    )
+    vite = pin(
+        lift    = lift,
+        name    = "vite",
+        path    = "site/package.json",
+        source  = "bun",
+        written = "8.3.0"
+    )
+    action = pin(
+        lift    = lift,
+        name    = "actions/cache",
+        path    = ".github/workflows/ci.yml",
+        source  = "action",
+        written = OLD
+    )
+    anchored = lift.Pin(action.home, action.name, action.package, "action", OLD, True)
+
+    moved = lift.upgraded(
+        [
+            row(
+                current = "8.3.0",
+                lift    = lift,
+                name    = "vite",
+                newest  = "8.3.4",
+                pins    = (vite,)
+            ),
+            row(
+                current = OLD,
+                lift    = lift,
+                name    = "actions/cache",
+                newest  = "v5",
+                pins    = (action,)
+            )
+        ]
+    )
+
+    assert moved[1].edits == set()
+    assert row(
+        current = OLD,
+        lift    = lift,
+        name    = "actions/cache",
+        newest  = "v5",
+        pins    = (anchored,)
+    ).edits == {(action.home, "v5", OLD)}
+    assert manifest.read_text() == before
+    assert moved[0].targets == {"8.3.0": "8.3.2"}
+    assert moved[1].targets == {OLD: "v5"}
+
+
 def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):
     """
     Pins the sentence naming each window above the held table, and each row
@@ -2332,23 +2437,27 @@ def test_write_moves_every_home_and_each_lifted_package(
             )
         )
     ]
-    for command in [*TOOLS, cargo, uv]:
+    for command in [UPGRADE, *TOOLS, cargo, uv]:
         fp.register(command)
+    fp.register(
+        BUN,
+        callback = lambda _: (tree / "site/package.json").write_text(
+            '{"devDependencies": {"vite": "^8.3.4"}}'
+        )
+    )
     fp.register(SYNC, stdout=" M Cargo.lock\n")
     (tree / "crate/.venv").mkdir(parents=True)
 
     lift.write(lifted)
 
-    assert (tree / ".mise/config.toml").read_text() == (
-        TREE[".mise/config.toml"].replace('"1.15.0"', '"1.16.0"')
-    )
+    assert (tree / ".mise/config.toml").read_text() == TREE[".mise/config.toml"]
     assert (tree / "Cargo.toml").read_text() == (
         TREE["Cargo.toml"].replace('"1.0.229"', '"1.0.230"')
     )
     assert (tree / "site/package.json").read_text() == (
         TREE["site/package.json"].replace("8.3.0", "8.3.4")
     )
-    assert [list(call) for call in fp.calls] == [*TOOLS, cargo, uv, SYNC]
+    assert [list(call) for call in fp.calls] == [UPGRADE, BUN, *TOOLS, cargo, uv, SYNC]
     assert capsys.readouterr().out == " M Cargo.lock\n"
     assert (tree / "crate/.venv").is_dir()
 
@@ -2363,7 +2472,7 @@ def test_write_removes_the_virtualenv_where_python_moves(
     mise config declares once the new Python is installed, so mise creates
     it again on that Python rather than keeping the one it replaced.
     """
-    for command in [*TOOLS, SYNC]:
+    for command in [["mise", "upgrade", "--bump", "python"], *TOOLS, SYNC]:
         fp.register(command)
     (tree / "crate/.venv/bin").mkdir(parents=True)
 
@@ -2383,7 +2492,11 @@ def test_write_removes_the_virtualenv_where_python_moves(
     )
 
     assert not (tree / "crate/.venv").exists()
-    assert [list(call) for call in fp.calls] == [*TOOLS, SYNC]
+    assert [list(call) for call in fp.calls] == [
+        ["mise", "upgrade", "--bump", "python"],
+        *TOOLS,
+        SYNC
+    ]
 
 
 def test_write_runs_only_the_relock_for_an_npm_lift(
@@ -2393,8 +2506,9 @@ def test_write_runs_only_the_relock_for_an_npm_lift(
 ):
     """
     Pins that a lift touching no mise pin, crate, or locked Python package
-    runs `mise relock` alone, since bun re-resolves an exact pin there.
+    runs `bun update --latest` and `mise relock` alone.
     """
+    fp.register(BUN)
     fp.register(SYNC)
     vite = pin(
         lift    = lift,
@@ -2415,4 +2529,4 @@ def test_write_runs_only_the_relock_for_an_npm_lift(
         )]
     )
 
-    assert [list(call) for call in fp.calls] == [SYNC]
+    assert [list(call) for call in fp.calls] == [BUN, SYNC]

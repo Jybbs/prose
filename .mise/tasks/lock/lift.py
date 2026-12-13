@@ -31,11 +31,14 @@ left to hold back, ends the trial with a report that the failure remains
 with every major lift held back. Where holding back two or more major lifts
 passes, it retries with each one held back in turn and stops at the first
 that passes, keeping every major lift held back where none does. `--write`
-writes each lift into its homes, locks and installs each tool a lifted mise
-pin names, moves each lifted package in its manager's lockfile, and runs
-`mise relock`, taking the holds the trial settles on when `--try` is given
-too. `--hold <pin>` leaves a pin where it stands, and a name the table omits
-exits 2 before any trial or write.
+moves each tool through `mise upgrade --bump`, each site package through
+`bun update --latest`, and each action not written through a YAML anchor
+through `pinact`, each under its own release window, then writes every other
+pin into its homes, locks and installs each tool a lifted mise pin names,
+moves each lifted package in its manager's lockfile, and runs `mise relock`,
+taking the holds the trial settles on when `--try` is given too. `--hold
+<pin>` leaves a pin where it stands, and a name the table omits exits 2
+before any trial or write.
 """
 
 from argparse           import ArgumentParser
@@ -95,7 +98,7 @@ RUFF   = "ruff"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?P<content>(?:^#(?:| .*)$\s)+)^# ///$"
 SPANS        = ("days", "hours", "minutes", "seconds", "weeks")
 USES         = (
-    r"uses\s*:\s*(?:&[\w-]+\s+)?(?P<repo>[\w.-]+/[\w.-]+)(?:/[\w./-]*)?"
+    r"uses\s*:\s*(?P<anchor>&[\w-]+\s+)?(?P<repo>[\w.-]+/[\w.-]+)(?:/[\w./-]*)?"
     r"@(?P<written>[0-9a-f]{40})\b"
 )
 
@@ -148,14 +151,16 @@ class Pin:
     a manager whose report covers the pin (`bun`, `cargo`, `mise`, `uv`), a
     registry read for the pin alone (`action`, `npm`, `pypi`), or empty for
     a home that follows the rest of its row. A pin the lockfile alone holds
-    carries no home.
+    carries no home. An action whose `uses` line carries a YAML anchor is
+    marked, since `pinact` leaves it unchanged.
     """
 
-    home    : Home | None
-    name    : str
-    package : str
-    source  : str
-    written : str
+    home     : Home | None
+    name     : str
+    package  : str
+    source   : str
+    written  : str
+    anchored : bool = False
 
     @property
     def covered(self) -> bool:
@@ -187,6 +192,19 @@ class Pin:
         `None` where another home or the lockfile alone holds it.
         """
         return self.home.path if self.home and self.home.path.endswith(".py") else None
+
+    @property
+    def upgraded(self) -> bool:
+        """
+        Checks whether a command writes this pin, which is `mise upgrade
+        --bump` for every mise tool but the `ruff` tool that moves with its
+        crates, and `pinact` for every action whose `uses` line carries no
+        YAML anchor, which it leaves unchanged.
+        """
+        return (
+            self.source == "mise" and self.name != RUFF
+            or self.source == "action" and not self.anchored
+        )
 
     @property
     def windowed(self) -> str:
@@ -524,7 +542,7 @@ class Lift:
         return {
             (pin.home, self.targets[pin.written], pin.written)
             for pin in self.pins
-            if pin.home
+            if pin.home and not pin.upgraded
         }
 
     @property
@@ -1274,6 +1292,52 @@ def site_pins() -> list[Pin]:
     ]
 
 
+def upgraded(lifts: list[Lift]) -> list[Lift]:
+    """
+    Moves each tool, site package, and Action the `lifts` name through
+    the command that owns it, which is `mise upgrade --bump`, `bun update
+    --latest`, and `pinact run --update --min-age 3`, each under its own
+    release window. A site package takes the version bun resolved, written
+    back in the manifest's own layout, so the lifts returned carry the
+    version each command chose.
+    """
+    moved = [pin for lift in lifts for pin in lift.pins]
+    tools = {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}
+    if tools:
+        output("mise", "upgrade", "--bump", *sorted(tools))
+
+    if actions := {pin.package for pin in moved if pin.source == "action"}:
+        output(
+            "mise",
+            "x",
+            "--",
+            "pinact",
+            "run",
+            "--update",
+            "--min-age",
+            "3",
+            *flagged("--include", {f"^{escape(repo)}(/|$)" for repo in actions})
+        )
+
+    if not (packages := sorted({pin.package for pin in moved if pin.source == "bun"})):
+        return lifts
+    path   = Path("site/package.json")
+    before = read(str(path))
+    output("bun", "update", "--latest", *packages, cwd="site")
+    after = from_json(read(str(path)))
+    path.write_text(before, encoding="utf-8")
+    chosen = after.get("dependencies", {}) | after.get("devDependencies", {})
+    return [
+        replace(
+            lift,
+            targets = {old: chosen[lift.name].lstrip("^~") for old in lift.targets}
+        )
+        if lift.name in chosen and any(pin.source == "bun" for pin in lift.pins)
+        else lift
+        for lift in lifts
+    ]
+
+
 def waiting(held: list[Held]) -> str:
     """
     Renders the Markdown table listing each release in `held` beside when
@@ -1299,7 +1363,14 @@ def workflow_pins() -> Iterator[Pin]:
         for match in finditer(USES, text):
             repo = match["repo"]
             home = Home(path, pattern=rf"{escape(repo)}(?:/[\w./-]*)?@[0-9a-f]{{40}}")
-            yield Pin(home, repo, repo, "action", match["written"])
+            yield Pin(
+                home,
+                repo,
+                repo,
+                "action",
+                match["written"],
+                bool(match["anchor"])
+            )
         for key, (name, source) in INPUTS.items():
             for match in finditer(rf'\b{key}\s*:\s*"?v?(\d[^"\s]*)"?', text):
                 home = Home(path, pattern=rf"\b{key}\s*:\s*\S+")
@@ -1308,15 +1379,15 @@ def workflow_pins() -> Iterator[Pin]:
 
 def write(lifts: list[Lift]):
     """
-    Writes each of `lifts` into every home of its pins, locks and installs
-    the tools a lifted mise pin names, moves each lifted package in its
-    manager's lockfile under the written toolset, and runs `mise relock`.
-    Where the `python` pin moves, it removes the virtualenv the mise config
-    declares, which mise creates again on the new Python the next time it
-    loads the config.
+    Writes each of `lifts` into every home of its pins the commands of
+    `upgraded` leave, locks and installs the tools a lifted mise pin names,
+    moves each lifted package in its manager's lockfile under the written
+    toolset, and runs `mise relock`. Where the `python` pin moves, it
+    removes the virtualenv the mise config declares, which mise creates
+    again on the new Python the next time it loads the config.
     """
     edits = defaultdict(set)
-    for home, new, old in (edit for lift in lifts for edit in lift.edits):
+    for home, new, old in (edit for lift in upgraded(lifts) for edit in lift.edits):
         edits[home.path].add((home, new, old))
 
     for path, changes in sorted(edits.items()):
