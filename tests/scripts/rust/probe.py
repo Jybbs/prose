@@ -47,22 +47,35 @@ def sourced(
     )
 
 
-def test_built_binary_builds_profiling_by_default(
+@mark.parametrize(
+    ("variable", "profile"),
+    [
+        param(None, "profiling", id = "unset"),
+        param("probe", "probe", id = "named")
+    ]
+)
+def test_built_binary_builds_the_profile_the_variable_names_or_profiling(
     monkeypatch : MonkeyPatch,
-    stand_in    : Callable[..., Path]
+    profile     : str,
+    stand_in    : Callable[..., Path],
+    variable    : str | None
 ):
     """
-    Pins that `built_binary` builds the `profiling` profile over the packages
-    `rust:probe` builds its binaries over where `PROSE_DELTA_PROFILE` is unset.
+    Pins that `built_binary` builds the profile `PROSE_DELTA_PROFILE` names
+    where the tree defines it, and `profiling` where it is unset, over the
+    packages `rust:probe` builds its binaries over.
     """
-    monkeypatch.delenv("PROSE_DELTA_PROFILE", raising = False)
+    if variable is None:
+        monkeypatch.delenv("PROSE_DELTA_PROFILE", raising = False)
+    else:
+        monkeypatch.setenv("PROSE_DELTA_PROFILE", variable)
     finished = sourced("built_binary", stand_in)
 
     assert (finished.returncode, finished.stderr.splitlines()) == (
         0,
         [
             f"{SELECTION} --bin prose --message-format json-render-diagnostics "
-            "--profile profiling"
+            f"--profile {profile}"
         ]
     )
 
@@ -140,7 +153,7 @@ def test_rows_build_over_the_probe_selection(
     """
     Pins that each binary the delta, mutation, and bake rows build or run
     comes from a build over the packages `rust:probe` builds its binaries
-    over, so a full cache hit compiles no dependency again.
+    over, so each resolves the same feature set the probe build does.
     """
     finished = sourced(call, stand_in)
 
