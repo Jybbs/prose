@@ -8,7 +8,7 @@ description: "Covers the per-user cache, the `[cache]` keys, the `--no-cache` fl
 
 The cache is on by default, with the `[cache]` table tuning it, `--no-cache` bypassing it for one run, and `prose cache clean` emptying it.
 
-A `prose format` run that rewrites a file stores no entry for it, because the rewrite replaces the bytes the key was computed from, so that file's next run computes a new key. A file the run leaves unchanged does get an entry, which is why a second `prose format` over an already-formatted tree hits on every file. The rewriting run records the key of the bytes it wrote in the generation's ledger, so a later `prose format` run whose eighth pass still edits those bytes raises the [**unstable-output**](/reference/cli#unstable-output) notice and names the rules editing them.
+A `prose format` run that rewrites a file stores no entry under the key of the bytes it replaces, because the rewrite changes them. When the run settled, it stores an entry under the key of the bytes it wrote, so that file's next run hits as well. A run with a `json`, `sarif`, or `github` output format stores none, and neither does one that hit the trip cap, reported an unstable output, wrote a notebook, or wrote syntax the configured `target-version` refuses. A file the run leaves unchanged also gets an entry, which is why a second `prose format` over an already-formatted tree hits on every file. The rewriting run records the key of the bytes it wrote in the generation's ledger, so a later `prose format` run whose eighth pass still edits those bytes raises the [**unstable-output**](/reference/cli#unstable-output) notice and names the rules editing them.
 
 ## Location
 

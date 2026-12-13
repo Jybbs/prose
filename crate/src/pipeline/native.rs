@@ -58,8 +58,16 @@ impl Pipeline {
             return Ok((source, diagnostics, Trips::default()));
         };
         let mut fold = Vec::new();
-        let (formatted, capped) = self.fold_trips(source, Some(&mut fold), first)?;
+        let (formatted, capped, _) = self.fold_trips(source, Some(&mut fold), first)?;
         let fired = fired_rules(&fold);
-        Ok((formatted, diagnostics, Trips { capped, fired }))
+        Ok((
+            formatted,
+            diagnostics,
+            Trips {
+                capped,
+                fired,
+                last_trip_at: 0,
+            },
+        ))
     }
 }
