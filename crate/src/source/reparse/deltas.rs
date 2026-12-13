@@ -12,8 +12,8 @@ use ruff_text_size::{TextRange, TextSize};
 /// Each lookup opens on the marker count the last lookup of its kind
 /// ended at, which the token merge's ascending reads keep current, and
 /// searches the whole map only where the offset lies outside that count
-/// and the next, as at each step the tree slide takes from a node's end
-/// back to its children.
+/// and the next, as where the tree slide steps from a node's end back to
+/// a child opening before a marker that end passed.
 pub(super) struct Deltas<'map> {
     markers: &'map [SourceMarker],
     /// The count of markers strictly before the last offset
