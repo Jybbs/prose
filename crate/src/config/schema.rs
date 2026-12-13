@@ -1,7 +1,7 @@
 //! The per-rule config sub-tables, the alignment-config and rule-toggle
 //! macros, and the shared `MaxShift` and docstring-policy enums.
 
-use std::{borrow::Cow, fmt, num::NonZeroUsize, str::FromStr};
+use std::{borrow::Cow, fmt, num::NonZeroUsize, str::FromStr, sync::LazyLock};
 
 use globset::{Glob, GlobMatcher};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -73,6 +73,12 @@ alignment_config! {
 /// pattern matches no name.
 #[derive(Clone)]
 pub struct AllowPattern(GlobMatcher);
+
+/// The `_*` default `inlinable-bindings` exempts, compiled once.
+static UNDERSCORED: LazyLock<AllowPattern> = LazyLock::new(|| "_*".parse().expect("`_*` parses"));
+
+/// The empty default `miscased-constants` exempts, compiled once.
+static EMPTY: LazyLock<AllowPattern> = LazyLock::new(|| "".parse().expect("empty pattern parses"));
 
 impl AllowPattern {
     /// Returns the pattern as written.
@@ -282,7 +288,7 @@ pub struct InlinableBindingsConfig {
 impl Default for InlinableBindingsConfig {
     fn default() -> Self {
         Self {
-            allow_pattern: "_*".parse().expect("`_*` parses"),
+            allow_pattern: UNDERSCORED.clone(),
             enabled: true,
         }
     }
@@ -410,7 +416,7 @@ pub struct MiscasedConstantsConfig {
 impl Default for MiscasedConstantsConfig {
     fn default() -> Self {
         Self {
-            allow_pattern: "".parse().expect("empty pattern parses"),
+            allow_pattern: EMPTY.clone(),
             enabled: true,
         }
     }

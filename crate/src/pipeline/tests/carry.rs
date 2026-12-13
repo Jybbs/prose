@@ -3,8 +3,10 @@
 //! fixture input.
 
 use std::{
+    collections::BTreeMap,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use itertools::Itertools;
@@ -47,6 +49,22 @@ fn carrying_reaches_each_table() {
     );
 }
 
+/// The config and default pipeline at each width the splice cases
+/// sweep, built once for every fixture.
+static WIDTH_PIPELINES: LazyLock<BTreeMap<usize, (Config, Pipeline)>> = LazyLock::new(|| {
+    [40, 50, 60, 79, 88, 100]
+        .into_iter()
+        .map(|width| {
+            let config = Config {
+                code_line_length: NonZeroUsize::new(width),
+                ..Config::default()
+            };
+            let pipeline = Pipeline::with_defaults(&config);
+            (width, (config, pipeline))
+        })
+        .collect()
+});
+
 #[rstest]
 fn column_tables_hold_at_run_granularity_across_every_splice(
     #[files("../tests/rust/fixtures/**/input.py")]
@@ -54,11 +72,7 @@ fn column_tables_hold_at_run_granularity_across_every_splice(
     path: PathBuf,
     #[values(40, 50, 60, 79, 88, 100)] width: usize,
 ) {
-    let config = Config {
-        code_line_length: NonZeroUsize::new(width),
-        ..Config::default()
-    };
-    let pipeline = Pipeline::with_defaults(&config);
+    let (config, pipeline) = &WIDTH_PIPELINES[&width];
     let reservations = config.equals_reservations();
     let Ok(Some(mut source)) = pipeline.read_path(&path) else {
         return;

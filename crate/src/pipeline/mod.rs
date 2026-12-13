@@ -27,7 +27,7 @@ use ruff_python_parser::ParseError;
 
 use crate::{
     diagnostics::{Diagnostic, fired_rules},
-    rules::{Rule, RuleId, independent},
+    rules::{Rule, RuleId, shares_of},
     source::{BUFFER_NAME, Refusal, Source, SourceError, Target},
 };
 
@@ -67,17 +67,7 @@ impl Pipeline {
     }
 
     pub(crate) fn from_rules(rules: Vec<Box<dyn Rule>>) -> Self {
-        let shares = rules
-            .iter()
-            .enumerate()
-            .map(|(seat, rule)| {
-                let later = rule.id();
-                rules[..seat]
-                    .iter()
-                    .positions(|earlier| independent(later.as_str(), earlier.id().as_str()))
-                    .collect()
-            })
-            .collect();
+        let shares = shares_of(&rules.iter().map(|rule| rule.id()).collect_vec());
         Self {
             rules,
             shares,
