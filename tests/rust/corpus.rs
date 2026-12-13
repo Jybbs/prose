@@ -390,14 +390,7 @@ fn fold(
         None => (source.clone(), 0),
     };
     let mut findings = Findings::default();
-    let recorded = probe(
-        slice,
-        &plan.stops[seat],
-        entry,
-        from,
-        path,
-        &mut findings,
-    );
+    let recorded = probe(slice, &plan.stops[seat], entry, from, path, &mut findings);
     findings.absorb(swept(&plan.children[seat], |&child| {
         fold(plan, child, path, read, recorded.as_ref())
     }));
