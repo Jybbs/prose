@@ -10,7 +10,8 @@ Lists every pin behind its newest release as one Markdown table, then
 tries the lifts in a scratch clone under `--try` and writes them under
 `--write`. A second table lists each newer release a cooldown holds back,
 under mise's `minimum_release_age`, Cargo's `global-min-publish-age`, Bun's
-`minimumReleaseAge`, or uv's `exclude-newer`, beside the time each clears.
+`minimumReleaseAge`, uv's `exclude-newer`, or `pinact`'s `--min-age`, beside
+the time each clears.
 
 A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
@@ -244,10 +245,12 @@ class Pin:
         Lists each release a cooldown holds back from this pin, beside the
         time it clears. A crate's is the release Cargo's report names under
         `global-min-publish-age`, a tool's is each release newer than the
-        one mise's report gives under `minimum_release_age`, and a docs-site
-        or crate package's is each release newer than its manager's report
-        that is still younger than the window `window` reads. A prerelease
-        counts only for a pin standing on one.
+        one mise's report gives under `minimum_release_age`, an action's
+        is each release younger than `pinact`'s window above the newest
+        one that has cleared it, and a docs-site or crate package's is
+        each release newer than its manager's report that is still younger
+        than the window `window` reads. A prerelease counts only for a pin
+        standing on one.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -257,6 +260,16 @@ class Pin:
                 self.name,
                 version
             )]
+        if self.source == "action":
+            age   = f"{PINACT} days"
+            now   = datetime.now(UTC)
+            floor = release(self.package)
+            return [
+                Held(each.cleared(age), self.name, each.version)
+                for each in published(self.package)
+                if (each.cleared(age) or now) > now
+                if not floor or ordered(each.version) > ordered(floor.version)
+            ]
         if (
             self.windowed not in {"bun", "mise", "uv"}
             or (self.source == "uv" and self.script)
@@ -564,12 +577,14 @@ class Lift:
     def action(cls, pins: list[Pin], repo: str) -> "Lift | None":
         """
         Builds the row moving every home of the `repo` action from the
-        commit it pins to the commit its latest release tags, each shown as
-        the most specific tag naming it.
+        commit it pins to the commit tagged by its newest release that
+        `pinact`'s window has cleared, each shown as the most specific tag
+        naming it, giving `None` where no release has cleared it.
         """
-        commit  = agreed(repo, pins)
-        tags    = tagged(repo)
-        latest  = release(repo)
+        commit = agreed(repo, pins)
+        tags   = tagged(repo)
+        if not (latest := release(repo)):
+            return None
         current = max(
             (tag for tag, sha in tags.items() if sha == commit),
             default = commit[:12],
@@ -1026,13 +1041,13 @@ def toml(path: str) -> dict:
     return from_toml(read(path))
 
 
-def release(repo: str) -> Release:
+@cache
+def published(repo: str) -> list[Release]:
     """
-    Fetches the newest published GitHub release of `repo` that `pinact`'s
-    window has cleared, its version being the tag the release names.
+    Lists every published, non-prerelease GitHub release of `repo`, its
+    version being the tag the release names.
     """
-    now   = datetime.now(UTC)
-    found = [
+    return [
         Release(each["tag_name"], stamp(each["published_at"]))
         for page in from_json(
             output("gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases")
@@ -1040,9 +1055,21 @@ def release(repo: str) -> Release:
         for each in page
         if not each["draft"] and not each["prerelease"]
     ]
+
+
+def release(repo: str) -> Release | None:
+    """
+    Picks the highest version among the releases of `repo` that `pinact`'s
+    window has cleared, as `pinact` does, giving `None` where none has.
+    """
+    now = datetime.now(UTC)
     return max(
-        (each for each in found if (each.cleared(f"{PINACT} days") or now) <= now),
-        key = lambda each: each.published or now
+        (
+            each for each in published(repo)
+            if (each.cleared(f"{PINACT} days") or now) <= now
+        ),
+        default = None,
+        key     = lambda each: ordered(each.version)
     )
 
 
@@ -1223,7 +1250,7 @@ def table() -> tuple[list[Lift], list[Held]]:
         grouped[pin.name].append(pin)
 
     cooled = {pin.reported: pin for pin in found if pin.windowed in {
-        "bun", "cargo", "mise", "uv"
+        "action", "bun", "cargo", "mise", "uv"
     }}
     with ThreadPoolExecutor() as pool:
         newer = pool.map(lambda pin: pin.held(reports), cooled.values())
@@ -1413,8 +1440,8 @@ def waiting(held: list[Held]) -> str:
     listed = padded([header, *(each.cells() for each in held)])
     return (
         "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
-        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
-        f"these releases back from every write until each clears:\n\n{listed}"
+        "`minimumReleaseAge`, uv's `exclude-newer`, and `pinact`'s `--min-age` "
+        f"hold these releases back from every write until each clears:\n\n{listed}"
     )
 
 

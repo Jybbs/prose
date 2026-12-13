@@ -680,6 +680,53 @@ def test_clearing_names_each_alert_the_newest_release_patches(lift: ModuleType):
     assert lifted.clearing(alerts).alerts == (1, 5)
 
 
+def test_held_lists_each_action_release_younger_than_the_window(
+    fp   : FakeProcess,
+    lift : ModuleType
+):
+    """
+    Pins that an action holds back each release younger than `pinact`'s
+    window that is above the newest release the window has cleared, beside
+    the time it clears, and nothing older.
+    """
+    stamp = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fp.register(
+        ["gh", "api", "--paginate", "--slurp", "repos/owner/held/releases"],
+        stdout = dumps(
+            [[
+                {
+                    "draft"        : False,
+                    "prerelease"   : False,
+                    "published_at" : stamp,
+                    "tag_name"     : "v3.0.0"
+                },
+                {
+                    "draft"        : False,
+                    "prerelease"   : False,
+                    "published_at" : stamp,
+                    "tag_name"     : "v1.5.0"
+                },
+                {
+                    "draft"        : False,
+                    "prerelease"   : False,
+                    "published_at" : "2026-10-01T00:00:00Z",
+                    "tag_name"     : "v2.0.0"
+                }
+            ]]
+        )
+    )
+    action = pin(
+        lift    = lift,
+        name    = "owner/held",
+        source  = "action",
+        written = OLD
+    )
+
+    assert [(each.name, each.version) for each in action.held(lift.Reports({}))] == [
+        ("owner/held", "v3.0.0")
+    ]
+
+
 def test_held_lists_each_young_prerelease_newer_than_a_prerelease_pin(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -722,6 +769,30 @@ def test_held_lists_each_young_prerelease_newer_than_a_prerelease_pin(
     )]
 
 
+@mark.parametrize("source", ["bun", "uv"])
+def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    source      : str
+):
+    """
+    Pins that the held table reads the window of a `bun` or `uv` pin beside
+    those of mise and Cargo.
+    """
+    trailing = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = source,
+        written = "1.1.0"
+    )
+    waiting = [lift.Held(None, "toml", "1.2.0")]
+    monkeypatch.setattr(lift, "pins", lambda: [trailing])
+    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
+    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
+
+    assert lift.table() == ([], waiting)
+
+
 def test_held_lists_nothing_at_the_newest_stable_release(
     fp   : FakeProcess,
     lift : ModuleType
@@ -745,30 +816,6 @@ def test_held_lists_nothing_at_the_newest_stable_release(
     )
 
     assert tool.held(lift.Reports({})) == []
-
-
-@mark.parametrize("source", ["bun", "uv"])
-def test_table_lists_the_held_releases_of_a_bun_or_uv_pin(
-    lift        : ModuleType,
-    monkeypatch : MonkeyPatch,
-    source      : str
-):
-    """
-    Pins that the held table reads the window of a `bun` or `uv` pin beside
-    those of mise and Cargo.
-    """
-    trailing = pin(
-        lift    = lift,
-        name    = "toml",
-        source  = source,
-        written = "1.1.0"
-    )
-    waiting = [lift.Held(None, "toml", "1.2.0")]
-    monkeypatch.setattr(lift, "pins", lambda: [trailing])
-    monkeypatch.setattr(lift.Pin, "held", lambda holder, reports: waiting)
-    monkeypatch.setattr(lift.Reports, "read", lambda scripts: lift.Reports({}))
-
-    assert lift.table() == ([], waiting)
 
 
 def test_held_lists_nothing_for_a_task_script_pin(
@@ -797,36 +844,6 @@ def test_held_lists_nothing_for_a_task_script_pin(
     )
 
     assert script.held(lift.Reports({})) == []
-
-
-def test_held_lists_nothing_where_the_manager_sets_no_window(
-    lift        : ModuleType,
-    monkeypatch : MonkeyPatch,
-    workdir     : Callable[[dict[str, str]], Path]
-):
-    """
-    Pins that a `uv` pin holds nothing back where `crate/pyproject.toml`
-    sets no `exclude-newer`, though the registry lists a newer release
-    published a day ago.
-    """
-    workdir({"crate/pyproject.toml": '[project]\nname = "crate"\n'})
-    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-    monkeypatch.setattr(
-        lift,
-        "fetched",
-        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
-    )
-
-    held = pin(
-        lift    = lift,
-        name    = "toml",
-        source  = "uv",
-        written = "1.1.0"
-    ).held(
-        lift.Reports({})
-    )
-
-    assert held == []
 
 
 @mark.parametrize(
@@ -880,6 +897,65 @@ def test_held_lists_the_crate_release_cargo_holds_back(
     assert released == [("clap", version) for version, _ in held]
 
 
+def test_held_lists_nothing_where_the_manager_sets_no_window(
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a `uv` pin holds nothing back where `crate/pyproject.toml`
+    sets no `exclude-newer`, though the registry lists a newer release
+    published a day ago.
+    """
+    workdir({"crate/pyproject.toml": '[project]\nname = "crate"\n'})
+    stamped = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(
+        lift,
+        "fetched",
+        lambda url: {"releases": {"1.2.0": [{"upload_time_iso_8601": stamped}]}}
+    )
+
+    held = pin(
+        lift    = lift,
+        name    = "toml",
+        source  = "uv",
+        written = "1.1.0"
+    ).held(
+        lift.Reports({})
+    )
+
+    assert held == []
+
+
+@mark.parametrize(
+    ("current", "newest", "major"),
+    [
+        param("0.33.1", "0.34.0", True, id = "zero major"),
+        param("2026.7.0", "2026.9.0", False, id = "calendar"),
+        param("0.0.5", "0.0.17", True, id = "patch leads"),
+        param("1.20.0", "2.0.0", True, id = "major"),
+        param("v5.0.1", "v5.1.2", False, id = "tag"),
+        param("3.14.6", "3.15.0", False, id = "minor")
+    ]
+)
+def test_major_reads_the_left_most_non_zero_part(
+    current : str,
+    lift    : ModuleType,
+    major   : bool,
+    newest  : str
+):
+    """
+    Asserts that a lift is major exactly where it changes the left-most
+    non-zero part of the version.
+    """
+    assert row(
+        current = current,
+        lift    = lift,
+        name    = "tool",
+        newest  = newest
+    ).major is major
+
+
 def test_isolated_drops_what_the_checkout_set(
     fp          : FakeProcess,
     lift        : ModuleType,
@@ -921,51 +997,6 @@ def test_isolated_drops_what_the_checkout_set(
 
 
 @mark.parametrize(
-    ("current", "newest", "major"),
-    [
-        param("0.33.1", "0.34.0", True, id = "zero major"),
-        param("2026.7.0", "2026.9.0", False, id = "calendar"),
-        param("0.0.5", "0.0.17", True, id = "patch leads"),
-        param("1.20.0", "2.0.0", True, id = "major"),
-        param("v5.0.1", "v5.1.2", False, id = "tag"),
-        param("3.14.6", "3.15.0", False, id = "minor")
-    ]
-)
-def test_major_reads_the_left_most_non_zero_part(
-    current : str,
-    lift    : ModuleType,
-    major   : bool,
-    newest  : str
-):
-    """
-    Asserts that a lift is major exactly where it changes the left-most
-    non-zero part of the version.
-    """
-    assert row(
-        current = current,
-        lift    = lift,
-        name    = "tool",
-        newest  = newest
-    ).major is major
-
-
-def test_isolated_names_no_repository_gh_cannot_resolve(
-    fp          : FakeProcess,
-    lift        : ModuleType,
-    monkeypatch : MonkeyPatch,
-    tree        : Path
-):
-    """
-    Pins that a checkout whose remote `gh` cannot read passes no `GH_REPO`
-    on to the clone, leaving its own unset.
-    """
-    monkeypatch.delenv("GH_REPO", raising=False)
-    fp.register(NAMED, returncode=1)
-
-    assert "GH_REPO" not in lift.isolated(Path("/clone"), tree)
-
-
-@mark.parametrize(
     "held",
     [
         param([], id = "none held"),
@@ -993,29 +1024,20 @@ def test_main_lists_the_held_releases_apart_from_the_lifts(
     assert capsys.readouterr().out == f"{lift.rendered([], WHEN)}\n{tail}"
 
 
-def test_main_exits_2_on_a_hold_the_table_omits(
-    capsys      : CaptureFixture[str],
+def test_isolated_names_no_repository_gh_cannot_resolve(
+    fp          : FakeProcess,
     lift        : ModuleType,
-    monkeypatch : MonkeyPatch
+    monkeypatch : MonkeyPatch,
+    tree        : Path
 ):
     """
-    Pins that a `--hold` naming no row of the table exits 2 once the table
-    prints, before any trial or write.
+    Pins that a checkout whose remote `gh` cannot read passes no `GH_REPO`
+    on to the clone, leaving its own unset.
     """
-    argv = ["lift", "--try", "--write", "--hold", "vite", "--hold", "nope"]
-    ran  = []
-    monkeypatch.setattr(lift, "table", lambda: (lifting(lift, ["vite"]), []))
-    monkeypatch.setattr(lift, "tried", lambda *args: ran.append("tried"))
-    monkeypatch.setattr(lift, "write", lambda *args: ran.append("write"))
-    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    fp.register(NAMED, returncode=1)
 
-    with raises(SystemExit) as stopped:
-        lift.main()
-
-    printed = capsys.readouterr()
-    assert (stopped.value.code, ran) == (2, [])
-    assert "`vite`" in printed.out
-    assert "--hold names pins the table omits: nope" in printed.err
+    assert "GH_REPO" not in lift.isolated(Path("/clone"), tree)
 
 
 @mark.usefixtures("logs")
@@ -1076,6 +1098,31 @@ def test_main_writes_what_the_trial_settles_on(
         lift.main()
 
     assert wrote == written
+
+
+def test_main_exits_2_on_a_hold_the_table_omits(
+    capsys      : CaptureFixture[str],
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch
+):
+    """
+    Pins that a `--hold` naming no row of the table exits 2 once the table
+    prints, before any trial or write.
+    """
+    argv = ["lift", "--try", "--write", "--hold", "vite", "--hold", "nope"]
+    ran  = []
+    monkeypatch.setattr(lift, "table", lambda: (lifting(lift, ["vite"]), []))
+    monkeypatch.setattr(lift, "tried", lambda *args: ran.append("tried"))
+    monkeypatch.setattr(lift, "write", lambda *args: ran.append("write"))
+    monkeypatch.setattr("sys.argv", argv)
+
+    with raises(SystemExit) as stopped:
+        lift.main()
+
+    printed = capsys.readouterr()
+    assert (stopped.value.code, ran) == (2, [])
+    assert "`vite`" in printed.out
+    assert "--hold names pins the table omits: nope" in printed.err
 
 
 def test_of_lifts_every_home_of_a_row_to_its_newest_release(
@@ -1174,36 +1221,6 @@ def test_of_returns_a_row_only_behind_the_newest_release(
     assert lift.Lift.of("serde", pinned, behind).newest == "1.0.230"
 
 
-def test_of_stops_where_the_homes_of_a_row_disagree(lift: ModuleType):
-    """
-    Pins that two sourced homes of one row written at different versions
-    stop the task naming both.
-    """
-    pins = [
-        pin(
-            keys    = ("tools",),
-            lift    = lift,
-            name    = "insta",
-            path    = "config",
-            source  = "mise",
-            written = "1.48.0"
-        ),
-        pin(
-            lift    = lift,
-            name    = "insta",
-            source  = "cargo",
-            written = "1.47.0"
-        )
-    ]
-
-    with raises(SystemExit) as stopped:
-        lift.Lift.of("insta", pins, lift.Reports({}))
-
-    assert stopped.value.code == (
-        "the homes of insta disagree: a lockfile at 1.47.0, config at 1.48.0"
-    )
-
-
 @mark.parametrize(
     ("text", "home", "old", "new", "written"),
     [
@@ -1258,6 +1275,36 @@ def test_rewrite_moves_the_pin_alone(
     assert lift.Home("file", **home).rewrite(new, old, text) == written
 
 
+def test_of_stops_where_the_homes_of_a_row_disagree(lift: ModuleType):
+    """
+    Pins that two sourced homes of one row written at different versions
+    stop the task naming both.
+    """
+    pins = [
+        pin(
+            keys    = ("tools",),
+            lift    = lift,
+            name    = "insta",
+            path    = "config",
+            source  = "mise",
+            written = "1.48.0"
+        ),
+        pin(
+            lift    = lift,
+            name    = "insta",
+            source  = "cargo",
+            written = "1.47.0"
+        )
+    ]
+
+    with raises(SystemExit) as stopped:
+        lift.Lift.of("insta", pins, lift.Reports({}))
+
+    assert stopped.value.code == (
+        "the homes of insta disagree: a lockfile at 1.47.0, config at 1.48.0"
+    )
+
+
 def test_output_stops_with_everything_a_failing_command_printed(
     fp   : FakeProcess,
     lift : ModuleType
@@ -1278,18 +1325,6 @@ def test_output_stops_with_everything_a_failing_command_printed(
     assert stopped.value.code == (
         "cargo update exited 101:\nerror: no matching package\n"
     )
-
-
-def test_packument_escapes_a_scoped_package(lift: ModuleType, monkeypatch: MonkeyPatch):
-    """
-    Pins that a scoped npm package's `/` is escaped in the registry path
-    while its `@` stays.
-    """
-    monkeypatch.setattr(lift, "fetched", lambda url: url)
-
-    assert lift.packument(
-        "@iconify-json/logos"
-    ) == "https://registry.npmjs.org/@iconify-json%2Flogos"
 
 
 @mark.parametrize(
@@ -1342,6 +1377,18 @@ def test_tried_finds_the_hold_a_major_lift_needs(
     """
     assert lift.tried({"uv"}, lifting(lift, names)) == settled
     assert [log.stem for log in logs] == attempts
+
+
+def test_packument_escapes_a_scoped_package(lift: ModuleType, monkeypatch: MonkeyPatch):
+    """
+    Pins that a scoped npm package's `/` is escaped in the registry path
+    while its `@` stays.
+    """
+    monkeypatch.setattr(lift, "fetched", lambda url: url)
+
+    assert lift.packument(
+        "@iconify-json/logos"
+    ) == "https://registry.npmjs.org/@iconify-json%2Flogos"
 
 
 def test_pins_reads_every_home(fp: FakeProcess, lift: ModuleType, tree: Path):
@@ -1432,16 +1479,20 @@ def test_release_reads_the_newest_cleared_tag_and_time(
         ["gh", "api", "--paginate", "--slurp", "repos/owner/action/releases"],
         stdout = dumps(
             [[
-                entry("v4.0.0", datetime.now(UTC)),
+                entry("v4.0.0", datetime.now(UTC) - timedelta(days=2)),
                 entry("v3.0.0", WHEN + timedelta(days=9), prerelease=True),
                 entry("v2.1.0", WHEN + timedelta(days=8), draft=True),
                 entry("v2.0.0", WHEN),
+                entry("v1.9.0", WHEN + timedelta(days=1)),
                 entry("v1.0.0", WHEN - timedelta(days=9))
             ]]
         )
     )
 
     assert lift.release("owner/action") == lift.Release("v2.0.0", WHEN)
+    assert [each.version for each in lift.published("owner/action")] == [
+        "v4.0.0", "v2.0.0", "v1.9.0", "v1.0.0"
+    ]
 
 
 @mark.parametrize(
@@ -2481,8 +2532,8 @@ def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):
 
     assert lift.waiting(held).splitlines() == [
         "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
-        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
-        "these releases back from every write until each clears:",
+        "`minimumReleaseAge`, uv's `exclude-newer`, and `pinact`'s `--min-age` "
+        "hold these releases back from every write until each clears:",
         "",
         "| **Pin**  | **Release** | **Clears**           |",
         "|----------|-------------|----------------------|",
