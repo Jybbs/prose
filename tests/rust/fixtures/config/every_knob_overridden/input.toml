@@ -42,6 +42,7 @@ reflow-collections           = { enabled = false, explode = false, keep-multilin
 reflow-imports               = { enabled = false, merge-members = false, split-multi-module = false }
 reflow-parentheses           = false
 reflow-signatures            = { enabled = false, max-params = false }
+reflow-spanning-parentheses  = false
 restated-types               = false
 shed-backslash-continuations = false
 shed-redundant-base          = false
