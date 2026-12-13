@@ -157,6 +157,11 @@ impl Pipeline {
     /// Folds the rules seated in `seats` over `source` in batches, each
     /// checked against `gate` where it is set.
     ///
+    /// `held` carries the fix groups a diagnose pass computed against
+    /// `source`. Until a close splices a member, each rule takes its
+    /// groups from there instead of reading the buffer again, and every
+    /// rule behind such a close reads the buffer.
+    ///
     /// # Errors
     ///
     /// Returns the `PipelineError`

@@ -36,11 +36,13 @@ impl Pipeline {
     ///
     /// The first trip opens at the first rule the diagnose pass found
     /// editing and leaves every rule ahead of it to that pass, and a
-    /// buffer no rule edits skips the trips outright. No lint pass runs
-    /// against the rewritten buffer, leaving the reported diagnostics
-    /// resolved against the source as written. `check --validate` reads
-    /// this in place of the full [`run`](Self::run) and keeps the rewrite
-    /// for its settle check.
+    /// buffer no rule edits skips the trips outright. That trip's first
+    /// batch takes the fix groups the diagnose pass holds rather than
+    /// applying those rules again. No lint pass runs against the
+    /// rewritten buffer, leaving the reported diagnostics resolved
+    /// against the source as written. `check --validate` reads this in
+    /// place of the full [`run`](Self::run) and keeps the rewrite for its
+    /// settle check.
     ///
     /// # Errors
     ///
