@@ -1,6 +1,7 @@
 """
-Pins that every tool a task calls comes from a `[tools]` pin, and that the
-lockfile holds an entry for each pin on every platform its `os` allows.
+Pins that every tool a task calls comes from a `[tools]` pin, that the
+lockfile holds an entry for each pin on every platform its `os` allows, and
+that each manager holds releases back for the same three days.
 """
 
 from pathlib import Path
@@ -53,6 +54,30 @@ def test_lockfile_holds_each_pin_on_every_platform_its_os_allows(tool: str):
 
     assert {p for p in WANTED if allowed(os, p)} <= held
     assert not {p for p in held if not allowed(os, p)}
+
+
+def test_every_manager_holds_releases_back_for_three_days():
+    """
+    Pins that mise, uv, Bun, and Cargo each set a release age window of
+    three days, so a lift run in CI or in any clone resolves the same
+    releases.
+    """
+    def read(path: str) -> dict:
+        return loads((ROOT / path).read_text(encoding="utf-8"))
+
+    windows = {
+        "bun"   : read("site/bunfig.toml")["install"]["minimumReleaseAge"],
+        "cargo" : read(".cargo/config.toml")["registry"]["global-min-publish-age"],
+        "mise"  : read(".mise/config.toml")["settings"]["minimum_release_age"],
+        "uv"    : read("crate/pyproject.toml")["tool"]["uv"]["exclude-newer"]
+    }
+
+    assert windows == {
+        "bun"   : 259200,
+        "cargo" : "3 days",
+        "mise"  : "3d",
+        "uv"    : "3 days"
+    }
 
 
 def test_gh_comes_from_a_pin():

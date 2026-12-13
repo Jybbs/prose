@@ -22,7 +22,7 @@ mkdir -p "$stage"
 stage_corpus "$corpus"
 echo "$baseline" > "$stage/.git/baseline"
 
-format_widths base "$binary" "$target"
+format_widths "$target" "base=$binary"
 staged gc -q --prune=now
 
 if [[ -n "${PROSE_SETTLE_MUTATIONS:-}" ]]; then

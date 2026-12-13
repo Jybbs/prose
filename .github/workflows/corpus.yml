@@ -59,7 +59,7 @@ jobs:
     steps:
       - &checkout
         name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - &provision-uv
@@ -84,7 +84,6 @@ jobs:
         name : Provision Cargo
         uses : $/.github/actions/provision-cargo
         with:
-          probe      : 'true'
           save       : *no-save
           shared-key : prose-probe-workspace
 
@@ -177,7 +176,7 @@ jobs:
           key  : *mutations-key
           path : *mutations-dir
 
-      - name : Format every mutation of the corpus
+      - name : Sweep every mutation of the corpus
         env:
           CORPUS                 : ${{ steps.python.outputs.corpus }}
           PROSE_SETTLE_MUTATIONS : *mutations-dir

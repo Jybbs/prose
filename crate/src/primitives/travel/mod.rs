@@ -138,6 +138,15 @@ fn ends_on_an_opener(tokens: impl Iterator<Item = (TokenKind, TextSize)>) -> boo
         .is_some_and(is_opener)
 }
 
+/// Returns `true` where `block`'s first row ends on an opening bracket,
+/// the row its continuation rows hang from.
+pub(crate) fn opens_on_its_first_row(block: &str) -> bool {
+    block
+        .universal_newlines()
+        .next()
+        .is_some_and(|head| ends_on_an_opener(row_tokens(head.as_str())))
+}
+
 /// Lexes `row`, yielding the kind and start of each token ahead of the
 /// row's end.
 fn row_tokens(row: &str) -> impl Iterator<Item = (TokenKind, TextSize)> + '_ {

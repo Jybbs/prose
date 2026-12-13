@@ -85,13 +85,12 @@ jobs:
     steps:
       - &checkout
         name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
         with:
-          probe      : ${{ matrix.probe }}
           save       : &no-save 'false'
           shared-key : ${{ matrix.shared-key }}
           tools      : ${{ matrix.tools }}

@@ -46,13 +46,13 @@ jobs:
     steps:
       - &checkout
         name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - &provision-uv
         name : Provision uv
         uses : $/.github/actions/provision-uv
-        with : { save: &no-save 'false' }
+        with : { save: 'false' }
 
       - name : Emit build matrix
         id   : matrix
@@ -85,7 +85,6 @@ jobs:
           command   : build
           manylinux : ${{ matrix.manylinux }}
           name      : ${{ matrix.name }}
-          save      : *no-save
           target    : ${{ matrix.target }}
 
   sdist:
@@ -148,11 +147,11 @@ jobs:
         with : { cache: 'false' }
 
       - name : Attest SLSA provenance to GitHub
-        uses : actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        uses : actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with : { show-summary: false, subject-path: "dist/*" }
 
       - name : Attest PEP 740 provenance to PyPI
-        uses : astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a
+        uses : astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
 
       - name : Publish to PyPI
         run  : mise run gha:publish

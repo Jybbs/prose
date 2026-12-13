@@ -1,5 +1,6 @@
-//! Corpus sweep at every configured line length: the text the formatter
-//! writes leaves no rule rewriting it and no reported fix unapplied.
+//! Corpus sweep at every configured line length: the text one trip
+//! through the rules writes leaves no rule rewriting it and no reported
+//! fix unapplied, so a file taking a second editing trip fails the sweep.
 //! [`Pipeline::settle_report`] reads both defects off one walk over
 //! every file's output. A run that panics or is rejected is recorded
 //! against its file rather than ending the sweep, and a file passing
@@ -111,6 +112,8 @@ impl Axis {
 /// The defects one width's pass over the corpus found.
 #[derive(Default)]
 struct Findings {
+    /// Slice folds this pass ran over a file it could read.
+    folded: usize,
     /// Runs that panicked, keyed by the message.
     panicked: Tally,
     /// Runs the pipeline rejected.
@@ -131,6 +134,7 @@ impl Findings {
 
 impl Absorbing for Findings {
     fn absorb(&mut self, other: Self) {
+        self.folded += other.folded;
         self.panicked.absorb(other.panicked);
         self.rejected.absorb(other.rejected);
         self.skipped += other.skipped;
@@ -142,6 +146,8 @@ impl Absorbing for Findings {
 /// Every slice one sweep runs, with the checkpoint depths each must
 /// record for the slices resuming behind it.
 struct Plan {
+    children: Vec<Vec<usize>>,
+    roots: Vec<usize>,
     slices: Vec<Slice>,
     stops: Vec<Vec<usize>>,
 }
@@ -164,7 +170,7 @@ impl Plan {
             let default_print = Pipeline::with_defaults(&shipped).fingerprint();
             let first = slices.len();
             for (&axis, &width) in iproduct!(axes, widths) {
-                let pipeline = Pipeline::with_defaults(&axis.config(width, &shipped));
+                let pipeline = Pipeline::with_defaults(&axis.config(width, &shipped)).trips(1);
                 let prints = pipeline.fingerprints();
                 let peers = &slices[first..];
                 if peers.iter().any(|held| held.prints == prints) {
@@ -201,12 +207,18 @@ impl Plan {
             }
         }
         let mut stops = vec![BTreeSet::new(); slices.len()];
-        for slice in &slices {
+        let mut children = vec![Vec::new(); slices.len()];
+        for (seat, slice) in slices.iter().enumerate() {
             if let Some(parent) = slice.parent {
                 stops[parent].insert(slice.cut);
+                children[parent].push(seat);
             }
         }
         Self {
+            children,
+            roots: (0..slices.len())
+                .filter(|&seat| slices[seat].parent.is_none())
+                .collect(),
             stops: stops
                 .into_iter()
                 .map(|depths| depths.into_iter().collect())
@@ -358,43 +370,64 @@ fn probe(
     Some(recorded.into_inner())
 }
 
+/// Folds the slice at `seat` over the file at `path`, then each slice
+/// resuming behind it in parallel, once its recorded text exists. A
+/// slice whose parent failed folds from the top on its own.
+fn fold(
+    plan: &Plan,
+    seat: usize,
+    path: &Path,
+    read: &FxHashMap<Target, Option<Source>>,
+    parent: Option<&BTreeMap<usize, String>>,
+) -> Findings {
+    let slice = &plan.slices[seat];
+    let Some(source) = &read[&slice.pipeline.target()] else {
+        return Findings::default();
+    };
+    let (entry, from) = match parent {
+        Some(stops) => (
+            Source::parse_named(stops[&slice.cut].clone(), &path.display().to_string())
+                .expect("invariant: a recorded checkpoint reparses"),
+            slice.cut,
+        ),
+        None => (source.clone(), 0),
+    };
+    let mut findings = Findings {
+        folded: 1,
+        ..Findings::default()
+    };
+    let recorded = probe(slice, &plan.stops[seat], entry, from, path, &mut findings);
+    findings.absorb(swept(&plan.children[seat], |&child| {
+        fold(plan, child, path, read, recorded.as_ref())
+    }));
+    findings
+}
+
 /// Sweeps every slice of `plan` over the file at `path`, each fold
 /// resuming behind its parent's recorded text parsed under the file's
-/// own name and a slice whose parent failed folding from the top on
-/// its own. The file is read once per target the way the CLI reads it,
-/// and a target the file fails to read under, or whose syntax check it
-/// fails, skips every slice at that target.
+/// own name. The file is read once per target the way the CLI reads
+/// it, and a target the file fails to read under, or whose syntax
+/// check it fails, skips every slice at that target.
 fn sweep(plan: &Plan, path: &Path) -> Findings {
     let mut findings = Findings::default();
     let mut read: FxHashMap<Target, Option<Source>> = FxHashMap::default();
-    let name = path.display().to_string();
-    let mut recorded: Vec<Option<BTreeMap<usize, String>>> = Vec::with_capacity(plan.slices.len());
-    for (seat, slice) in plan.slices.iter().enumerate() {
-        let Some(source) = read.entry(slice.pipeline.target()).or_insert_with(|| {
+    for slice in &plan.slices {
+        read.entry(slice.pipeline.target()).or_insert_with(|| {
             let source = slice.pipeline.read_path(path).ok().flatten();
             findings.skipped += usize::from(source.is_none());
             source
-        }) else {
-            recorded.push(None);
-            continue;
-        };
-        let (entry, from) = match slice.parent.map(|parent| &recorded[parent]) {
-            Some(Some(stops)) => (
-                Source::parse_named(stops[&slice.cut].clone(), &name)
-                    .expect("invariant: a recorded checkpoint reparses"),
-                slice.cut,
-            ),
-            _ => (source.clone(), 0),
-        };
-        recorded.push(probe(
-            slice,
-            &plan.stops[seat],
-            entry,
-            from,
-            path,
-            &mut findings,
-        ));
+        });
     }
+    let folded = swept(&plan.roots, |&seat| fold(plan, seat, path, &read, None));
+    assert_eq!(
+        folded.folded,
+        plan.slices
+            .iter()
+            .filter(|slice| read[&slice.pipeline.target()].is_some())
+            .count(),
+        "invariant: every slice at a readable target folds",
+    );
+    findings.absorb(folded);
     findings
 }
 

@@ -30,10 +30,7 @@ printf 'baseline %s\nhead     %s\ncorpus   %d files\ntarget   %s\nstage    %s\n\
   "$target" \
   "$stage"
 
-if [[ -n "${base_bin:-}" ]]; then
-  format_widths base "$base_bin" "$target"
-fi
-format_widths head "$head_bin" "$target"
+format_widths "$target" ${base_bin:+"base=$base_bin"} "head=$head_bin"
 
 printf '\n'
 corpus_run delta "$stage" $(delta_widths)
