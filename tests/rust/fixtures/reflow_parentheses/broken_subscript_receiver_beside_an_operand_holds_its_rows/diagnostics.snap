@@ -1,0 +1,5 @@
+---
+source: crate/tests/integration.rs
+expression: render(&diagnostics)
+input_file: crate/tests/fixtures/reflow_parentheses/broken_subscript_receiver_beside_an_operand_holds_its_rows/input.py
+---

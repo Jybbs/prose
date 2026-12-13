@@ -31,6 +31,7 @@ PYTHONPYCACHEPREFIX = "{{config_root}}/.cache/pycache"
 [settings]
 auto_install = false
 experimental = true
+minimum_release_age = "3d"
 task.source_freshness_hash_contents = true
 
 [task_config.input_groups]
@@ -98,6 +99,7 @@ bun                                = "1.4.4"
 maturin                            = "1.16.0"
 mr-boxington                       = { version = "1.31.0", os = ["linux", "macos/arm64", "windows"] }
 node                               = "26.13.1"
+pinact                             = "5.0.2"
 python                             = "3.15.2"
 ruff                               = "0.17.5"
 rust                               = { version = "1.100.0", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }

@@ -1515,6 +1515,29 @@ mod tests {
         }
     }
 
+    #[rstest]
+    fn a_broken_receiver_beside_an_operand_settles_in_one_run(
+        #[values(
+            "table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)\nor b",
+            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b",
+            "b\nor table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)"
+        )]
+        value: &str,
+        #[values(false, true)] returns: bool,
+    ) {
+        settled_at_every_width(value, returns, true);
+    }
+
+    #[test]
+    fn an_operand_opening_on_a_bracket_rehangs_its_rows_beside_an_operator() {
+        let src = "value = (\n    lookup_table[\n          first_key_name\n    ]\n    and fallback_value_name\n)\n";
+        assert_eq!(
+            configured(src, |config| config.code_line_length =
+                NonZeroUsize::new(30)),
+            "value = (\n    lookup_table[\n        first_key_name\n    ]\n    and fallback_value_name\n)\n",
+        );
+    }
+
     #[test]
     fn a_module_of_paired_dict_calls_measures_every_rewrite_against_one_reparse() {
         let src: String = (0..PAIRED_DICT_CALLS)
