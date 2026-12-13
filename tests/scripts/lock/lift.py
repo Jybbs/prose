@@ -2261,17 +2261,51 @@ def test_upgraded_names_the_pins_a_command_writes(
     assert lift.Pin(None, name, name, source, "1.0.0", anchored).upgraded is upgraded
 
 
+def test_upgraded_leaves_the_ruff_tool_to_its_crates(
+    fp   : FakeProcess,
+    lift : ModuleType
+):
+    """
+    Pins that a row holding the `ruff` tool runs no upgrade command, since
+    the tool moves with the crates of its row, and comes back unchanged.
+    """
+    lifted = [
+        row(
+            current = "0.15.22",
+            lift    = lift,
+            name    = "ruff",
+            newest  = "0.17.0",
+            pins    = (
+                pin(
+                    keys    = ("tools", "ruff"),
+                    lift    = lift,
+                    name    = "ruff",
+                    path    = ".mise/config.toml",
+                    source  = "mise",
+                    written = "0.15.22"
+                ),
+            )
+        )
+    ]
+
+    assert lift.upgraded(lifted) == lifted
+    assert not fp.calls
+
+
 def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
     fp   : FakeProcess,
     lift : ModuleType,
     tree : Path
 ):
     """
-    Pins that the upgrade commands run for a site package and an Action, and
-    that a site package's row takes the version bun wrote while the manifest
-    keeps its own text.
+    Pins that the upgrade commands run once for a tool, an Action, and the
+    site packages off a prerelease, that each row takes the version its
+    command wrote for every other home, and that the manifest keeps its
+    own text.
     """
+    config   = tree / ".mise/config.toml"
     manifest = tree / "site/package.json"
+    workflow = tree / ".github/workflows/ci.yml"
     before   = manifest.read_text()
 
     def resolve(_: object):
@@ -2281,12 +2315,43 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
         """
         manifest.write_text('{"devDependencies": {"vite": "^8.3.2"}}')
 
-    fp.register(BUN, callback=resolve)
     fp.register(
-        [
-            "mise", "x", "--", "pinact", "run",
-            "--update", "--min-age", "3", "--include", "^actions/cache(/|$)"
-        ]
+        UPGRADE,
+        callback = lambda _: config.write_text(
+            config.read_text().replace('"1.15.0"', '"1.16.0"')
+        )
+    )
+    fp.register(BUN, callback=resolve)
+    pinact = [
+        "mise", "x", "--", "pinact", "run",
+        "--update", "--min-age", "3", "--include", "^actions/cache(/|$)"
+    ]
+    fp.register(
+        pinact,
+        callback = lambda _: workflow.write_text(
+            workflow.read_text().replace(f"save@{OLD}", f"save@{NEW}")
+        )
+    )
+    maturin = pin(
+        lift    = lift,
+        name    = "maturin",
+        path    = ".mise/config.toml",
+        source  = "mise",
+        written = "1.15.0"
+    )
+    wheel = pin(
+        lift    = lift,
+        name    = "maturin",
+        path    = ".github/actions/wheel/action.yml",
+        source  = "",
+        written = "1.15.0"
+    )
+    beta = pin(
+        lift    = lift,
+        name    = "typescript",
+        path    = "site/package.json",
+        source  = "bun",
+        written = "7.1.0-beta"
     )
     vite = pin(
         lift    = lift,
@@ -2319,10 +2384,25 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
                 name    = "actions/cache",
                 newest  = "v5",
                 pins    = (action,)
+            ),
+            row(
+                current = "1.15.0",
+                lift    = lift,
+                name    = "maturin",
+                newest  = "1.17.0",
+                pins    = (maturin, wheel)
+            ),
+            row(
+                current = "7.1.0-beta",
+                lift    = lift,
+                name    = "typescript",
+                newest  = "7.2.0-dev",
+                pins    = (beta,)
             )
         ]
     )
 
+    assert [list(call) for call in fp.calls] == [UPGRADE, pinact, BUN]
     assert moved[1].edits == set()
     assert row(
         current = OLD,
@@ -2333,7 +2413,9 @@ def test_upgraded_takes_the_version_bun_resolved_and_runs_pinact(
     ).edits == {(action.home, "v5", OLD)}
     assert manifest.read_text() == before
     assert moved[0].targets == {"8.3.0": "8.3.2"}
-    assert moved[1].targets == {OLD: "v5"}
+    assert moved[1].targets == {OLD: NEW}
+    assert moved[2].targets == {"1.15.0": "1.16.0"}
+    assert moved[3].targets == {"7.1.0-beta": "7.2.0-dev"}
 
 
 def test_waiting_lists_each_held_release_under_each_window(lift: ModuleType):

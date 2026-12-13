@@ -623,6 +623,18 @@ class Lift:
         )
         return replace(self, alerts=cleared)
 
+    def moved_to(self, version: str) -> "Lift":
+        """
+        Builds this row with every home of its pins moving to `version`, as
+        each home writes it.
+        """
+        return replace(
+            self,
+            targets = {
+                pin.written: pin.home.shown(version) for pin in self.pins if pin.home
+            }
+        )
+
     @classmethod
     def of(cls, name: str, pins: list[Pin], reports: Reports) -> "Lift | None":
         """
@@ -821,6 +833,28 @@ def flagged(option: str, values: set[str]) -> list[str]:
     command takes a flag once per value.
     """
     return [each for value in sorted(values) for each in (option, value)]
+
+
+def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[Lift]:
+    """
+    Moves each of `lifts` holding a pin of `source` whose package `versions`
+    names to that version, so every home of the row follows the version the
+    command of that source wrote.
+    """
+    return [
+        lift.moved_to(versions[pin.package])
+        if (
+            pin := next(
+                (
+                    each for each in lift.pins
+                    if each.source == source and each.package in versions
+                ),
+                None
+            )
+        )
+        else lift
+        for lift in lifts
+    ]
 
 
 def index(crate: str) -> str:
@@ -1297,14 +1331,23 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
     Moves each tool, site package, and Action the `lifts` name through
     the command that owns it, which is `mise upgrade --bump`, `bun update
     --latest`, and `pinact run --update --min-age 3`, each under its own
-    release window. A site package takes the version bun resolved, written
-    back in the manifest's own layout, so the lifts returned carry the
-    version each command chose.
+    release window, and reads back the version each command wrote, so every
+    other home of the row follows it. A site package on a prerelease stays
+    with the lift, since `bun update --latest` keeps its prerelease track,
+    and a site package's manifest keeps its own layout.
     """
     moved = [pin for lift in lifts for pin in lift.pins]
-    tools = {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}
-    if tools:
+    if tools := {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}:
         output("mise", "upgrade", "--bump", *sorted(tools))
+        lifts = followed(
+            lifts    = lifts,
+            source   = "mise",
+            versions = {
+                pin.package: pin.written
+                for pin in mise_pins()
+                if pin.package in tools
+            }
+        )
 
     if actions := {pin.package for pin in moved if pin.source == "action"}:
         output(
@@ -1318,24 +1361,35 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
             "3",
             *flagged("--include", {f"^{escape(repo)}(/|$)" for repo in actions})
         )
+        lifts = followed(
+            lifts    = lifts,
+            source   = "action",
+            versions = {
+                pin.package: pin.written
+                for pin in workflow_pins()
+                if pin.source == "action" and not pin.anchored
+            }
+        )
 
-    if not (packages := sorted({pin.package for pin in moved if pin.source == "bun"})):
+    stable = {
+        pin.package for pin in moved
+        if pin.source == "bun" and not ordered(pin.written).is_prerelease
+    }
+    if not stable:
         return lifts
     path   = Path("site/package.json")
     before = read(str(path))
-    output("bun", "update", "--latest", *packages, cwd="site")
+    output("bun", "update", "--latest", *sorted(stable), cwd="site")
     after = from_json(read(str(path)))
     path.write_text(before, encoding="utf-8")
     chosen = after.get("dependencies", {}) | after.get("devDependencies", {})
-    return [
-        replace(
-            lift,
-            targets = {old: chosen[lift.name].lstrip("^~") for old in lift.targets}
-        )
-        if lift.name in chosen and any(pin.source == "bun" for pin in lift.pins)
-        else lift
-        for lift in lifts
-    ]
+    return followed(
+        lifts    = lifts,
+        source   = "bun",
+        versions = {name: version.lstrip(
+            "^~"
+        ) for name, version in chosen.items() if name in stable}
+    )
 
 
 def waiting(held: list[Held]) -> str:
