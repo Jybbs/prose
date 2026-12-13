@@ -15,10 +15,10 @@ use ruff_text_size::{TextRange, TextSize};
 /// and the next, as where the tree slide steps from a node's end back to
 /// a child opening before a marker that end passed.
 pub(super) struct Deltas<'map> {
-    markers: &'map [SourceMarker],
     /// The count of markers strictly before the last offset
     /// [`shift_before`](Self::shift_before) read.
     before: Cell<usize>,
+    markers: &'map [SourceMarker],
     /// The count of markers at or before the last offset
     /// [`shift`](Self::shift) read.
     past: Cell<usize>,
@@ -27,8 +27,8 @@ pub(super) struct Deltas<'map> {
 impl<'map> Deltas<'map> {
     pub(super) fn new(map: &'map SourceMap) -> Self {
         Self {
-            markers: map.markers(),
             before: Cell::new(0),
+            markers: map.markers(),
             past: Cell::new(0),
         }
     }
