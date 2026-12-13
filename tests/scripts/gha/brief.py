@@ -180,6 +180,22 @@ def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]])
     assert URL in summary
 
 
+def test_every_job_succeeding_passes_the_warm_gate(
+    gate        : Callable[..., tuple[int, str]],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Asserts that the Warm gate passes once every job its `needs` in
+    `warm.yml` names succeeded, so it reads no job beyond those.
+    """
+    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().warm()
+    assert stopped.value.code == 0
+
+
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
