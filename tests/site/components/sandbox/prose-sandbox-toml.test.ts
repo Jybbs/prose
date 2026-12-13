@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, ref }        from 'vue'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { nextTick, ref }                     from 'vue'
 
-import { ProseSandboxToml }               from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
-import type { ProseSandbox }              from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
+import { ProseSandboxToml }                 from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
+import type { ProseSandbox }                from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
 import { AXE_TIMEOUT_MS, expectAccessible } from '../../axe'
 import { domTest, fakeSandbox, isHidden }   from '../../dom'
 
@@ -57,6 +57,14 @@ describe('ProseSandboxToml', () => {
     expect(display.attributes('aria-description')).toBeUndefined()
     await expectAccessible(display.element.outerHTML)
   }, AXE_TIMEOUT_MS)
+
+  domTest('opens the editor on Enter', async () => {
+    const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
+
+    await wrapper.get('.sandbox-toml-display').trigger('keydown', { key: 'Enter' })
+
+    expect(isHidden(new DOMWrapper(wrapper.get('.sandbox-toml-display').element.parentElement!))).toBe(true)
+  })
 
   domTest('keeps a notice the source cannot place beside the parse error', async () => {
     const sandbox = tomlSandbox('[this is not valid', ['warning: unknown key `absent`'])
