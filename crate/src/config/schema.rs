@@ -12,6 +12,12 @@ use super::{
     json_schema::{cap_or_false_schema, optional_cap_schema},
 };
 
+/// The empty default `miscased-constants` exempts, compiled once.
+static EMPTY: LazyLock<AllowPattern> = LazyLock::new(|| "".parse().expect("empty pattern parses"));
+
+/// The `_*` default `inlinable-bindings` exempts, compiled once.
+static UNDERSCORED: LazyLock<AllowPattern> = LazyLock::new(|| "_*".parse().expect("`_*` parses"));
+
 /// Declares the sub-table of an alignment rule that pads a column, with
 /// the `enabled` and `max-shift` facets every such rule reads. Any
 /// facets listed in the braces come first, and `Default` sets each one
@@ -73,12 +79,6 @@ alignment_config! {
 /// pattern matches no name.
 #[derive(Clone)]
 pub struct AllowPattern(GlobMatcher);
-
-/// The `_*` default `inlinable-bindings` exempts, compiled once.
-static UNDERSCORED: LazyLock<AllowPattern> = LazyLock::new(|| "_*".parse().expect("`_*` parses"));
-
-/// The empty default `miscased-constants` exempts, compiled once.
-static EMPTY: LazyLock<AllowPattern> = LazyLock::new(|| "".parse().expect("empty pattern parses"));
 
 impl AllowPattern {
     /// Returns the pattern as written.

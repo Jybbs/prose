@@ -432,7 +432,9 @@ pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
             seats[..position]
                 .iter()
                 .positions(|earlier| {
-                    matches!((later, earlier), (Some(later), Some(earlier)) if INDEPENDENT[*later][*earlier])
+                    later
+                        .zip(*earlier)
+                        .is_some_and(|(later, earlier)| INDEPENDENT[later][earlier])
                 })
                 .collect()
         })
@@ -586,6 +588,16 @@ mod tests {
                 .collect();
             assert_eq!(shares_of(ids), expected);
         }
+    }
+
+    #[test]
+    fn shares_of_gives_an_id_outside_the_registry_no_seat_to_share() {
+        let ids = [
+            RuleId::from("normalize-literals"),
+            RuleId::from("outside-the-registry"),
+            RuleId::from("strip-trailing-commas"),
+        ];
+        assert_eq!(shares_of(&ids), vec![vec![], vec![], vec![0]]);
     }
 
     #[rstest]

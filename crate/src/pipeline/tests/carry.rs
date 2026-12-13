@@ -16,6 +16,22 @@ use crate::{
     pipeline::error::reparse_or_reject, primitives::edit::apply_edits_mapped, source::slid_range,
 };
 
+/// The config and default pipeline at each width the splice cases
+/// sweep, built once for every fixture.
+static WIDTH_PIPELINES: LazyLock<BTreeMap<usize, (Config, Pipeline)>> = LazyLock::new(|| {
+    [40, 50, 60, 79, 88, 100]
+        .into_iter()
+        .map(|width| {
+            let config = Config {
+                code_line_length: NonZeroUsize::new(width),
+                ..Config::default()
+            };
+            let pipeline = Pipeline::with_defaults(&config);
+            (width, (config, pipeline))
+        })
+        .collect()
+});
+
 /// Whether the binding table was carried, the padding walk rebuilt, and
 /// the column table rebuilt past any rule over one input.
 #[derive(Debug, Default, PartialEq)]
@@ -48,22 +64,6 @@ fn carrying_reaches_each_table() {
         },
     );
 }
-
-/// The config and default pipeline at each width the splice cases
-/// sweep, built once for every fixture.
-static WIDTH_PIPELINES: LazyLock<BTreeMap<usize, (Config, Pipeline)>> = LazyLock::new(|| {
-    [40, 50, 60, 79, 88, 100]
-        .into_iter()
-        .map(|width| {
-            let config = Config {
-                code_line_length: NonZeroUsize::new(width),
-                ..Config::default()
-            };
-            let pipeline = Pipeline::with_defaults(&config);
-            (width, (config, pipeline))
-        })
-        .collect()
-});
 
 #[rstest]
 fn column_tables_hold_at_run_granularity_across_every_splice(
