@@ -1162,6 +1162,18 @@ mod tests {
         }
     }
 
+    #[rstest]
+    fn a_broken_receiver_beside_an_operand_settles_in_one_run(
+        #[values(
+            "table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)\nor b",
+            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b"
+        )]
+        value: &str,
+        #[values(false, true)] returns: bool,
+    ) {
+        settled_at_every_width(value, returns, true);
+    }
+
     #[test]
     fn a_module_of_paired_dict_calls_measures_every_rewrite_against_one_reparse() {
         let src: String = (0..PAIRED_DICT_CALLS)

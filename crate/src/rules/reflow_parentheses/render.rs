@@ -7,6 +7,7 @@
 //! rows where it fits one.
 
 use ruff_diagnostics::Edit;
+use ruff_source_file::UniversalNewlines;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{
@@ -20,13 +21,13 @@ use crate::{
         comparison::narrowing_edits_within,
         edit::{apply_inline_edits, forward_start, insert_edit},
         fracture::outermost,
-        inline::{display_width, folded_line_form, settled_width, spans_rows},
+        inline::{display_width, folded_line_form, indent_width, settled_width, spans_rows},
         layout::{Separator, explode_parens, item_indent},
         range::blocks_span,
         slots::starting_within,
         splice::splice_preserves_tree,
         tokens::{open_brackets, tokens_within},
-        travel::{hanging_block_through, hung_block_through},
+        travel::{frozen_rows, hanging_block_through, hung_block_through, is_movable},
     },
     source::Source,
 };
@@ -149,7 +150,7 @@ impl Shedder<'_> {
                     operand.range,
                     &outermost([nested, &folds].concat()),
                 );
-                let lead = operand.lead.map_or(0, |operator| operator.len() + 1);
+                let lead = operand_lead(operand.lead);
                 let width = settled_width(
                     self.source,
                     self.padding,
@@ -296,10 +297,40 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
                 out.push_str(operator);
                 out.push(' ');
             }
-            out.push_str(&hung_block_through(source, range, nested, item));
+            let column = item + operand_lead(lead);
+            if stays_seated(source, range, column) {
+                out.push_str(&apply_inline_edits(source, range, nested));
+            } else {
+                out.push_str(&hung_block_through(source, range, nested, item));
+            }
         },
         Separator::None,
     )
+}
+
+/// The columns the operator joining an operand to the row above takes
+/// ahead of it, `0` for the first operand.
+fn operand_lead(lead: Option<&str>) -> usize {
+    lead.map_or(0, |operator| operator.len() + 1)
+}
+
+/// True where the operand at `range` lands on the column its first row
+/// already starts at, and a continuation row sits at or left of that
+/// row's indent, the shape of a closing row a call on the operand's
+/// own opening row leaves there. Hanging such rows one step in would
+/// move them off the closer's seat a later rule restores, so they stay.
+fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
+    if source.column_of(range.start()) != column {
+        return false;
+    }
+    let indent = source.line_indent_width(range.start());
+    let block = source.slice(range);
+    let frozen = frozen_rows(source, range);
+    block
+        .universal_newlines()
+        .enumerate()
+        .filter(|(row, line)| is_movable(*row, line, &frozen))
+        .any(|(_, line)| indent_width(&line) <= indent)
 }
 
 /// Builds the test of whether a range sits inside one of `edits`, which
