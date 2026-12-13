@@ -104,33 +104,23 @@ where
 }
 
 /// Runs `handle` over the file one walk entry names. A rejected path or
-/// a walk error fails without reaching `handle`, its outcome wrapped
-/// through `lift`, and a passed-over symlink returns `None` after a note
-/// on stderr.
-fn handled<T>(
-    entry: Result<Found, ignore::Error>,
-    pass: Pass,
-    handle: impl FnOnce(&Path, PySourceType) -> T,
-    lift: impl FnOnce(FileOutcome) -> T,
-) -> Option<T> {
-    match entry {
-        Ok(Found::Formattable(path, source_type)) => Some(handle(&path, source_type)),
-        Ok(Found::PassedLink(path)) => {
-            passed_link(&path);
-            None
-        }
-        Ok(Found::Rejected(path)) => Some(lift(rejected(&path, pass))),
-        Err(e) => Some(lift(walk_error(e))),
-    }
-}
-
-/// Runs `handle` over one walk entry, landing a failure the walk reaches
-/// without `handle` beside an empty block.
+/// a walk error lands as a failure beside an empty block without reaching
+/// `handle`, and a passed-over symlink lands `None` after a note on
+/// stderr.
 fn landed<F>(handle: &F, entry: Result<Found, ignore::Error>, pass: Pass) -> Landed
 where
     F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)>,
 {
-    handled(entry, pass, handle, |outcome| Ok((outcome, Vec::new()))).transpose()
+    let failed = |outcome| Ok(Some((outcome, Vec::new())));
+    match entry {
+        Ok(Found::Formattable(path, source_type)) => handle(&path, source_type).map(Some),
+        Ok(Found::PassedLink(path)) => {
+            passed_link(&path);
+            Ok(None)
+        }
+        Ok(Found::Rejected(path)) => failed(rejected(&path, pass)),
+        Err(e) => failed(walk_error(e)),
+    }
 }
 
 /// Reports a symlink the walk passed over.

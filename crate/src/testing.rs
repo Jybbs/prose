@@ -75,6 +75,33 @@ impl Rule for GroupSentinelRule {
     }
 }
 
+/// Test-only rule holding the fix groups supplied at construction out of
+/// the report over the source as written.
+#[derive(Debug)]
+pub(crate) struct QuietRule(pub(crate) GroupSentinelRule);
+
+impl Rule for QuietRule {
+    fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        self.0.apply(source)
+    }
+
+    fn id(&self) -> RuleId {
+        self.0.id()
+    }
+
+    fn message(&self) -> &'static str {
+        "quiet test rule"
+    }
+
+    fn preserves_bindings(&self) -> bool {
+        false
+    }
+
+    fn reports_as_written(&self) -> bool {
+        false
+    }
+}
+
 /// A rule emitting `edit` only while the buffer's text opens with
 /// `guard`. An `edit` that keeps the opening matching `guard` edits its
 /// own output forever, and one that breaks the match settles after a

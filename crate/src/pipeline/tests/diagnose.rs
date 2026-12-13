@@ -109,6 +109,42 @@ fn diagnosed_stops_at_the_first_rule_holding_a_fix_group() {
     assert_eq!(edits_at, Some(1));
 }
 
+fn quiet(slug: &'static str, edits: Vec<Edit>) -> Box<dyn Rule> {
+    Box::new(QuietRule(GroupSentinelRule {
+        groups: vec![edits],
+        id: RuleId::from(slug),
+    }))
+}
+
+#[test]
+fn diagnosed_names_the_seat_of_a_quiet_rule_ahead_of_every_edit_and_reports_nothing_of_it() {
+    let pipeline = Pipeline::from_rules(vec![
+        quiet("quiet", vec![replacement("y", 0, 1)]),
+        sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+    ]);
+
+    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+
+    assert_eq!(edits_at, Some(0));
+    assert_eq!(
+        diagnostics.iter().map(|d| d.rule.as_str()).collect_vec(),
+        ["rewrite-1-to-2"]
+    );
+}
+
+#[test]
+fn diagnosed_leaves_a_quiet_rule_behind_an_edit_unread() {
+    let pipeline = Pipeline::from_rules(vec![
+        sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+        quiet("quiet", vec![replacement("y", 0, 1)]),
+    ]);
+
+    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+
+    assert_eq!(edits_at, Some(0));
+    assert_eq!(diagnostics.len(), 1);
+}
+
 #[test]
 fn diagnosed_keeps_seat_order_and_names_the_lowest_editing_seat() {
     let slugs = ["a", "b", "c", "d", "e", "f", "g", "h"];
