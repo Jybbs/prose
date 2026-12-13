@@ -16,7 +16,17 @@ type Rendered<T, K extends string & keyof T> = Suffixed<T, K, 'Html', string>
 
 type Walked<T, K extends string & keyof T> = Suffixed<T, K, 'Nodes', InlineNode[]>
 
-export async function getRenderer(): Promise<MarkdownRenderer> {
+let renderer: Promise<MarkdownRenderer> | undefined
+
+// VitePress keeps one renderer per process and returns it to any later caller
+// whatever options that caller passes, so a site build renders every loader's
+// fields with the page renderer, and every `getRenderer` call shares one result.
+export function getRenderer(): Promise<MarkdownRenderer> {
+  renderer ??= buildRenderer()
+  return renderer
+}
+
+async function buildRenderer(): Promise<MarkdownRenderer> {
   const md = await createMarkdownRenderer(pagesDir(import.meta.url), {
     codeTransformers  : [(await TokenClasses.read()).transformer()],
     colorReplacements : SHIKI_COLOR_REPLACEMENTS,
