@@ -57,7 +57,7 @@ export function rulesDir(metaUrl: string): string {
 function resolveProseBinary(root: string): string {
   const binary = proseBinaryPath(root)
   if (fs.existsSync(binary)) return binary
-  throw new Error(`prose binary not found at ${binary}. Run \`mise run rust:build\` first.`)
+  throw new Error(`prose binary not found at ${binary}. Run \`mise run rust:binary\` first.`)
 }
 
 // Returns `CARGO_TARGET_DIR` resolved against `root`, first setting it to the

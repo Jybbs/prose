@@ -28,8 +28,21 @@ if [[ -z "$mutations" || ! -f "$mutations/.generated" ]]; then
   mutate_corpus "$corpus" "$mutations" "$budget"
 fi
 
+variants=()
 while IFS= read -r variant; do
-  mutation_pass "$variant"
+  variants+=("$variant")
 done < <(find "$mutations" -mindepth 1 -maxdepth 1 -type d | sort)
+pids=()
+for variant in ${variants[@]+"${variants[@]}"}; do
+  mutation_pass "$variant" > "$variant.report" 2>&1 &
+  pids+=("$!")
+done
+
+failed=0
+for ((i = 0; i < ${#variants[@]}; i++)); do
+  wait "${pids[i]}" || failed=1
+  cat "${variants[i]}.report"
+done
+(( ! failed )) || exit 1
 
 printf '\neach mutation survives as written under %s\n' "$mutations"
