@@ -3,5 +3,5 @@ previewable = false
 title       = "A Broken Subscript Receiver Beside an Operand Holds Its Rows"
 
 description = '''
-Under `code-line-length = 30`, the pair around `table[alpha, item.name].first(...)` and an `or` operand holds a subscript receiver broken across rows. **The receiver's second row keeps its column**, so the pair and `reflow-calls` agree on where each row sits and the file settles on the first run instead of moving that row four columns right on every run.
+Under `code-line-length = 30`, the pair around `table[alpha, item.name].first(...)` and an `or` operand holds a subscript receiver broken across rows. **The receiver's second row keeps its column**, so the pair and `reflow-calls` agree on where each row sits and the file settles on the first run instead of moving that row 32 columns right on every run.
 '''

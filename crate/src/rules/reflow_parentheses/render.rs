@@ -150,7 +150,7 @@ impl Shedder<'_> {
                     operand.range,
                     &outermost([nested, &folds].concat()),
                 );
-                let lead = operand_lead(operand.lead);
+                let lead = operand.lead_width();
                 let width = settled_width(
                     self.source,
                     self.padding,
@@ -297,7 +297,7 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
                 out.push_str(operator);
                 out.push(' ');
             }
-            let column = item + operand_lead(lead);
+            let column = item + chain[row].lead_width();
             if stays_seated(source, range, column) {
                 out.push_str(&apply_inline_edits(source, range, nested));
             } else {
@@ -308,17 +308,11 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
     )
 }
 
-/// The columns the operator joining an operand to the row above takes
-/// ahead of it, `0` for the first operand.
-fn operand_lead(lead: Option<&str>) -> usize {
-    lead.map_or(0, |operator| operator.len() + 1)
-}
-
 /// True where the operand at `range` lands on the column its first row
 /// already starts at, and a continuation row sits at or left of that
 /// row's indent, the shape of a closing row a call on the operand's
-/// own opening row leaves there. Hanging such rows one step in would
-/// move them off the closer's seat a later rule restores, so they stay.
+/// own opening row leaves there. Such rows keep their columns, since
+/// hanging them one step in leaves a column a later rule moves back.
 fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
     if source.column_of(range.start()) != column {
         return false;

@@ -1166,7 +1166,8 @@ mod tests {
     fn a_broken_receiver_beside_an_operand_settles_in_one_run(
         #[values(
             "table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)\nor b",
-            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b"
+            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b",
+            "b\nor table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)"
         )]
         value: &str,
         #[values(false, true)] returns: bool,
