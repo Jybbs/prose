@@ -8,20 +8,17 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use prose_harness::setting;
+use wait_timeout::ChildExt;
 
 use crate::{
     corpus::VENDORED,
     outcome::{Kind, Outcome},
     stage::Stage,
 };
-
-/// How often the harness asks whether a run has finished.
-const POLL: Duration = Duration::from_millis(20);
 
 /// How many seconds one module may run for absent [`TIMEOUT_VAR`]. Every
 /// module of the pinned interpreter's library that imports at all lands
@@ -177,25 +174,19 @@ pub(crate) fn module_name(module: &str) -> String {
         .replace('/', ".")
 }
 
-/// How a child ended. The deadline kills a child that runs past it, and a
-/// wait that fails reports that separately, so a child the harness loses
-/// does not read as one that runs too long.
+/// How a child ended. The wait returns the moment the child exits, the
+/// deadline kills a child that runs past it, and a wait that fails reports
+/// that separately, so a child the harness loses does not read as one that
+/// runs too long.
 pub(crate) fn wait(child: &mut Child, seconds: f64) -> Waited {
-    let deadline = Instant::now() + Duration::from_secs_f64(seconds);
-    loop {
-        let ended = match child.try_wait() {
-            Ok(Some(status)) => return Waited::Ended(status),
-            Ok(None) if Instant::now() < deadline => {
-                thread::sleep(POLL);
-                continue;
-            }
-            Ok(None) => Waited::Deadline,
-            Err(_) => Waited::Lost,
-        };
-        let _ = child.kill();
-        let _ = child.wait();
-        return ended;
-    }
+    let ended = match child.wait_timeout(Duration::from_secs_f64(seconds)) {
+        Ok(Some(status)) => return Waited::Ended(status),
+        Ok(None) => Waited::Deadline,
+        Err(_) => Waited::Lost,
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    ended
 }
 
 /// The last line a run printed, or an empty string.
