@@ -4,10 +4,13 @@ it builds there stays apart from the head's build.
 """
 
 from collections.abc import Callable
+from os              import environ
 from pathlib         import Path
 from pytest          import mark, param
 from shutil          import rmtree
 from subprocess      import CompletedProcess, run
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def git(root: Path, *args: str) -> str:
@@ -132,6 +135,37 @@ def test_delta_stops_at_a_deleted_main_worktree(
     assert finished.returncode != 0
     assert "is a missing but already registered worktree" in finished.stderr
     assert not (tmp_path / "main").exists()
+
+
+def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
+    """
+    Pins that the stage commits every Python source of the corpus at any
+    depth, and nothing else, in the stage's own index.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
+        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
+        (corpus / name).write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    run(
+        [
+            "bash",
+            "-euc",
+            'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"',
+            "bash",
+            str(ROOT),
+            str(corpus)
+        ],
+        check = True,
+        env   = {**environ, "stage": str(stage)}
+    )
+
+    assert git(stage, "ls-files").splitlines() == [
+        "a.py",
+        "b.pyi",
+        "c.pyw",
+        "pkg/d.py"
+    ]
 
 
 def test_delta_stops_at_a_moved_main_worktree(

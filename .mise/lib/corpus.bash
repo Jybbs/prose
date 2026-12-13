@@ -38,7 +38,9 @@ probe_build() {
 }
 
 scratch_dir() {
-  mktemp -d "${TMPDIR:-/tmp}/prose-$1.XXXXXX"
+  local root="$MISE_PROJECT_ROOT/.cache/scratch"
+  mkdir -p "$root"
+  mktemp -d "$root/$1.XXXXXX"
 }
 
 settle_corpus() {

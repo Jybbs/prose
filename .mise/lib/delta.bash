@@ -88,15 +88,12 @@ git_in() {
 }
 
 stage_corpus() {
-  local glob
-
   staged init -b delta -q
+  mkdir -p "$stage/.git/info"
+  printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$stage/.git/info/exclude"
 
-  for glob in '*.py' '*.pyi' '*.pyw'; do
-    if [[ -n $(find "$1" -name "$glob" -print -quit) ]]; then
-      staged --work-tree="$1" add -f -- "$glob"
-    fi
-  done
+  GIT_INDEX_FILE="$stage/.git/index" \
+    git -C "$1" --git-dir="$stage/.git" --work-tree="$1" add -A .
 
   staged commit -m pristine -q
   staged tag pristine
