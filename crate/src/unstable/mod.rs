@@ -23,7 +23,7 @@ mod form;
 mod narrow;
 
 pub(crate) use form::report_url;
-use narrow::{editing_subset, reproducing_subset};
+use narrow::{Reading, editing_subset, reproducing_subset};
 
 /// One file's rewrite that a further trip would change.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -53,7 +53,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled(formatted);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, formatted, original, &editing)
+            narrowed(pipeline, filtered(config), formatted, original, &editing)
         })
     }
 
@@ -89,7 +89,7 @@ impl UnstableRewrite {
     ) -> Option<Self> {
         let editing = pipeline.unsettled_among(formatted, trips);
         Self::from_editing(pipeline, config, formatted, &editing, || {
-            narrowed(pipeline, config, formatted, original, &editing)
+            narrowed(pipeline, filtered(config), formatted, original, &editing)
         })
     }
 
@@ -194,15 +194,20 @@ fn filtered(config: &Config) -> impl Fn(&[RuleId]) -> Pipeline + '_ {
 /// where neither a rule alone nor a rule pair does.
 fn narrowed(
     pipeline: &Pipeline,
-    config: &Config,
+    build: impl Fn(&[RuleId]) -> Pipeline,
     formatted: &Source,
     original: &str,
     editing: &[RuleId],
 ) -> Option<Vec<RuleId>> {
+    let (file, source_type) = formatted.entry_buffer();
     reproducing_subset(
         &candidates(pipeline, formatted, original, editing),
-        original,
-        filtered(config),
+        Reading {
+            name: file.name(),
+            source_type,
+            text: original,
+        },
+        build,
     )
 }
 
@@ -249,10 +254,11 @@ fn subset(
 mod tests {
     use std::num::NonZeroUsize;
 
+    use rstest::rstest;
     use ruff_python_ast::PySourceType;
 
     use super::*;
-    use crate::testing::{breaks_parse, never_settles, notebook, parse, prefix_rule};
+    use crate::testing::{HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule};
 
     /// What `widening()` writes over `SOURCE`, standing in for the
     /// bytes a prior write-back run marked as its own output.
@@ -508,6 +514,86 @@ mod tests {
         assert_eq!(
             UnstableRewrite::sample("align-equals").invocation(None),
             "prose format --select align-equals -",
+        );
+    }
+
+    #[test]
+    fn narrowed_probes_the_files_text_rather_than_the_output() {
+        let pipeline = downstream();
+        let (formatted, _, _) = pipeline.run(parse(SOURCE)).expect("runs");
+        let editing = pipeline.unsettled(&formatted);
+        let build = |rules: &[RuleId]| {
+            Pipeline::from_rules(
+                rules
+                    .iter()
+                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
+                        Box::new(match rule.as_str() {
+                            "settles-once" => prefix_rule("settles-once", "x", "q"),
+                            _ => prefix_rule("widens-downstream", "q", "qq"),
+                        })
+                    })
+                    .collect(),
+            )
+        };
+
+        assert_eq!(
+            narrowed(&pipeline, build, &formatted, SOURCE, &editing),
+            Some(vec![
+                RuleId::from("widens-downstream"),
+                RuleId::from("settles-once"),
+            ]),
+            "`widens-downstream` alone leaves `SOURCE` untouched, so only the pair reproduces",
+        );
+    }
+
+    #[rstest]
+    #[case::an_init_path("pkg/__init__.py", PySourceType::Python, |source: &Source| {
+        source.source_file().name().ends_with("__init__.py")
+    })]
+    #[case::a_stub("pkg/mod.pyi", PySourceType::Stub, |source: &Source| {
+        source.entry_buffer().1.is_stub()
+    })]
+    fn narrowed_probes_the_rewrite_under_the_files_own_path_and_type(
+        #[case] name: &str,
+        #[case] source_type: PySourceType,
+        #[case] holds_back: fn(&Source) -> bool,
+    ) {
+        let held = RuleId::from("held");
+        let plain = RuleId::from("plain");
+        let build = |rules: &[RuleId]| {
+            Pipeline::from_rules(
+                rules
+                    .iter()
+                    .map(|&rule| -> Box<dyn crate::rules::Rule> {
+                        if rule == held {
+                            Box::new(HoldsBack {
+                                holds_back,
+                                id: rule,
+                            })
+                        } else {
+                            Box::new(never_settles(rule.as_str()))
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let formatted = Source::read(
+            SOURCE.to_owned(),
+            name,
+            source_type,
+            crate::source::Target::Unset,
+        )
+        .expect("parses");
+
+        assert_eq!(
+            narrowed(
+                &build(&[held, plain]),
+                build,
+                &formatted,
+                SOURCE,
+                &[held, plain]
+            ),
+            Some(vec![plain]),
         );
     }
 }

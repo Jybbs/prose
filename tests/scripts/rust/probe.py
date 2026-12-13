@@ -47,6 +47,39 @@ def sourced(
     )
 
 
+@mark.parametrize(
+    ("variable", "profile"),
+    [
+        param(None, "profiling", id = "unset"),
+        param("probe", "probe", id = "named")
+    ]
+)
+def test_built_binary_builds_the_profile_the_variable_names_or_profiling(
+    monkeypatch : MonkeyPatch,
+    profile     : str,
+    stand_in    : Callable[..., Path],
+    variable    : str | None
+):
+    """
+    Pins that `built_binary` builds the profile `PROSE_DELTA_PROFILE` names
+    where the tree defines it, and `profiling` where it is unset, over the
+    packages `rust:probe` builds its binaries over.
+    """
+    if variable is None:
+        monkeypatch.delenv("PROSE_DELTA_PROFILE", raising = False)
+    else:
+        monkeypatch.setenv("PROSE_DELTA_PROFILE", variable)
+    finished = sourced("built_binary", stand_in)
+
+    assert (finished.returncode, finished.stderr.splitlines()) == (
+        0,
+        [
+            f"{SELECTION} --bin prose --message-format json-render-diagnostics "
+            f"--profile {profile}"
+        ]
+    )
+
+
 def test_built_binary_builds_release_where_the_tree_lacks_the_profile(
     monkeypatch : MonkeyPatch,
     stand_in    : Callable[..., Path]
@@ -100,8 +133,8 @@ def test_probe_builds_the_harnesses_over_the_workspace_without_wasm(
     [
         param(
             "built_binary",
-            "--bin prose --message-format json-render-diagnostics --profile probe",
-            id = "probe binary"
+            "--bin prose --message-format json-render-diagnostics --profile profiling",
+            id = "profiling binary"
         ),
         param("corpus_build", "--bins --profile probe --quiet", id="corpus binaries"),
         param(
@@ -120,7 +153,7 @@ def test_rows_build_over_the_probe_selection(
     """
     Pins that each binary the delta, mutation, and bake rows build or run
     comes from a build over the packages `rust:probe` builds its binaries
-    over, so a full cache hit compiles no dependency again.
+    over, so each resolves the same feature set the probe build does.
     """
     finished = sourced(call, stand_in)
 

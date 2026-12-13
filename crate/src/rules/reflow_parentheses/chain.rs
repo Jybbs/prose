@@ -15,6 +15,14 @@ pub(super) struct Operand {
     pub(super) range: TextRange,
 }
 
+impl Operand {
+    /// The columns the operator takes ahead of the operand, `0` for the
+    /// first operand.
+    pub(super) fn lead_width(&self) -> usize {
+        self.lead.map_or(0, |operator| operator.len() + 1)
+    }
+}
+
 /// Reports whether a pair around a given range comes off in this pass.
 pub(super) type Sheds<'a> = &'a dyn Fn(TextRange) -> bool;
 

@@ -5,7 +5,7 @@
 use std::{
     assert_matches,
     os::unix::process::ExitStatusExt,
-    process::{Command, ExitStatus},
+    process::{Command, ExitStatus, Stdio},
 };
 
 use rstest::rstest;
@@ -197,11 +197,13 @@ fn the_probe_records_the_names_the_module_annotations_cover() {
 
 #[test]
 fn wait_kills_a_child_that_outruns_its_deadline() {
-    let mut child = Command::new("sleep")
-        .arg("30")
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
         .spawn()
-        .expect("sleep spawns");
+        .expect("cat spawns");
+    let input = child.stdin.take().expect("cat holds a piped input");
     assert_matches!(wait(&mut child, 0.05), Waited::Deadline);
+    drop(input);
 }
 
 #[test]
