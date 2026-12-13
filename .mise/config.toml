@@ -52,6 +52,7 @@ manifests = [
   "harness/Cargo.toml",
   "site/bunfig.toml",
   "site/package.json",
+  "unify/Cargo.toml",
   "wasm/Cargo.toml"
 ]
 site      = [

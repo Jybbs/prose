@@ -22,7 +22,10 @@ def parity(
     Returns:
         The finished run, its output captured as text.
     """
-    stand_in("cargo", f'[ "$1" = test ] && exit\n{build}\n')
+    stand_in(
+        "cargo",
+        f'[ "$1" = test ] && : > "$(dirname "$0")/tested" && exit\n{build}\n'
+    )
     return run([TASK], capture_output=True, text=True)
 
 
@@ -74,6 +77,21 @@ def test_parity_builds_the_binary_with_the_unify_package(
     finished = parity(stand_in, 'echo "   Compiling prose v0 $*" >&2')
 
     assert "--package prose --package prose_unify" in finished.stderr
+
+
+def test_parity_builds_the_binaries_after_the_tests(
+    stand_in : Callable[..., Path]
+):
+    """
+    Pins that the binary build runs after the test build, where a binary
+    build running first compiles the library on a cold target.
+    """
+    finished = parity(
+        stand_in,
+        '[ -e "$(dirname "$0")/tested" ] || echo "   Compiling prose v0" >&2'
+    )
+
+    assert finished.returncode == 0
 
 
 def test_parity_compiles_the_workspace_tests_first(
