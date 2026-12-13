@@ -1,7 +1,7 @@
 ---
-source: tests/integration.rs
+source: crate/tests/integration.rs
 expression: render(&diagnostics)
-input_file: tests/fixtures/reflow_calls/rejoined_callee_construct_measures_joined/input.py
+input_file: crate/tests/fixtures/reflow_calls/rejoined_callee_construct_measures_joined/input.py
 ---
-reflow-calls@52..81
-reflow-collections@20..29
+reflow-calls@77..110
+reflow-collections@37..50
