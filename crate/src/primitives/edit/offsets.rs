@@ -64,7 +64,7 @@ pub(crate) fn narrowed_replacement<'a>(
 
 /// `offset` moved by the delta of the last marker at or before it,
 /// left where it is when no marker precedes it.
-pub(crate) fn shifted_past(offset: TextSize, markers: &[SourceMarker]) -> TextSize {
+fn shifted_past(offset: TextSize, markers: &[SourceMarker]) -> TextSize {
     if let Some(last) = markers.last()
         && last.source() <= offset
     {

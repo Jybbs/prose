@@ -1,22 +1,62 @@
 //! The old-to-new offset slide a rule's applied edits describe.
 
+use std::cell::Cell;
+
 use itertools::Itertools;
 use ruff_diagnostics::{SourceMap, SourceMarker};
 use ruff_text_size::{TextRange, TextSize};
 
-use crate::primitives::edit::shifted_past;
-
 /// The old-to-new offset slide a rule's applied edits describe, read off
 /// the `SourceMap` the weave of those edits produced.
+///
+/// The token merge and the tree slide read offsets in ascending order,
+/// so each lookup opens on the marker count the last lookup of its kind
+/// ended at, searching the whole map only where the offset left it.
 pub(super) struct Deltas<'map> {
     markers: &'map [SourceMarker],
+    /// The count of markers strictly before the last offset
+    /// [`shift_before`](Self::shift_before) read.
+    before: Cell<usize>,
+    /// The count of markers at or before the last offset
+    /// [`shift`](Self::shift) read.
+    past: Cell<usize>,
 }
 
 impl<'map> Deltas<'map> {
     pub(super) fn new(map: &'map SourceMap) -> Self {
         Self {
             markers: map.markers(),
+            before: Cell::new(0),
+            past: Cell::new(0),
         }
+    }
+
+    /// The count of leading markers `ahead` admits, read at the count
+    /// `hint` holds or one past it before any search, and stored back.
+    fn leading(&self, hint: &Cell<usize>, ahead: impl Fn(&SourceMarker) -> bool) -> usize {
+        let markers = self.markers;
+        let holds = |count: usize| {
+            (count == 0 || ahead(&markers[count - 1]))
+                && markers.get(count).is_none_or(|marker| !ahead(marker))
+        };
+        let last = hint.get();
+        let count = if holds(last) {
+            last
+        } else if last < markers.len() && holds(last + 1) {
+            last + 1
+        } else {
+            markers.partition_point(ahead)
+        };
+        hint.set(count);
+        count
+    }
+
+    /// `offset` moved by the last of the first `count` markers, left
+    /// where it is when `count` is zero.
+    fn moved(&self, offset: TextSize, count: usize) -> TextSize {
+        self.markers[..count]
+            .last()
+            .map_or(offset, |marker| marker.dest() + (offset - marker.source()))
     }
 
     /// One span per marker pair, both endpoints read through `side`,
@@ -48,18 +88,15 @@ impl<'map> Deltas<'map> {
     /// `offset` moved by the delta of the last marker at or before it,
     /// left where it is when no marker precedes it.
     pub(super) fn shift(&self, offset: TextSize) -> TextSize {
-        shifted_past(offset, self.markers)
+        let count = self.leading(&self.past, |marker| marker.source() <= offset);
+        self.moved(offset, count)
     }
 
     /// `offset` moved by the delta of the last marker strictly before
     /// it, so an edit opening at `offset` lands past it.
     pub(super) fn shift_before(&self, offset: TextSize) -> TextSize {
-        let ahead = self
-            .markers
-            .partition_point(|marker| marker.source() < offset);
-        self.markers[..ahead]
-            .last()
-            .map_or(offset, |marker| marker.dest() + (offset - marker.source()))
+        let count = self.leading(&self.before, |marker| marker.source() < offset);
+        self.moved(offset, count)
     }
 
     /// `range` moved to where the woven text holds it.
@@ -171,5 +208,47 @@ mod tests {
         let map = mapped("abcdefghijkl", vec![Edit::range_deletion(range(3, 9))]);
 
         assert_eq!(Deltas::new(&map).slide_stmt(stmt), expected);
+    }
+
+    #[rstest]
+    #[case::no_edit(vec![])]
+    #[case::one_edit(vec![replacement("XX", 3, 4)])]
+    #[case::a_deletion_and_an_insertion(vec![
+        Edit::range_deletion(range(2, 4)),
+        Edit::insertion("Y".to_owned(), 8u32.into()),
+    ])]
+    #[case::adjacent_edits(vec![
+        replacement("X", 1, 2),
+        replacement("YY", 2, 3),
+        replacement("Z", 7, 9),
+    ])]
+    fn lookups_out_of_order_and_past_the_last_marker_match_the_full_search(
+        #[case] edits: Vec<Edit>,
+    ) {
+        let map = mapped("abcdefghijklmn", edits);
+        let markers = map.markers();
+        let full = |offset: TextSize, ahead: fn(&SourceMarker, TextSize) -> bool| {
+            let count = markers.partition_point(|marker| ahead(marker, offset));
+            markers[..count]
+                .last()
+                .map_or(offset, |marker| marker.dest() + (offset - marker.source()))
+        };
+        let ascending: Vec<u32> = (0..=14).chain([40, 100]).collect();
+        let descending: Vec<u32> = ascending.iter().rev().copied().collect();
+        let shuffled = vec![9, 2, 100, 0, 6, 6, 13, 1, 40, 11, 3, 14, 5, 0, 12, 7, 4, 10, 8];
+
+        for order in [ascending, descending, shuffled] {
+            let deltas = Deltas::new(&map);
+            for offset in order.into_iter().map(TextSize::from) {
+                assert_eq!(
+                    deltas.shift(offset),
+                    full(offset, |marker, offset| marker.source() <= offset)
+                );
+                assert_eq!(
+                    deltas.shift_before(offset),
+                    full(offset, |marker, offset| marker.source() < offset)
+                );
+            }
+        }
     }
 }
