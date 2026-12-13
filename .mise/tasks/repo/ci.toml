@@ -9,6 +9,7 @@ run         = [
     "py:lint",
     "repo:audit",
     "repo:lint",
+    "rust:build",
     "rust:check",
     "rust:cruft",
     "rust:deny",
