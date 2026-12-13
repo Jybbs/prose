@@ -1,0 +1,13 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/exploded_call_seats_after_an_indented_opener/input.py
+---
+x = [
+    fetch(
+        a,
+        another_value,
+        third_value
+    ),
+    other_long
+]

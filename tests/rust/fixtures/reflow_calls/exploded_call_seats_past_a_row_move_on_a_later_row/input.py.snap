@@ -1,0 +1,13 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/exploded_call_seats_past_a_row_move_on_a_later_row/input.py
+---
+x = [
+    (
+        a + compute(
+            first_argument,
+            second_argument
+        )).real,
+    other_long
+]
