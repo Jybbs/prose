@@ -194,6 +194,22 @@ def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: 
     assert gate(**{job: "failure"})[0] == 1
 
 
+def test_every_job_succeeding_passes_the_warm_gate(
+    gate        : Callable[..., tuple[int, str]],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Asserts that the Warm gate passes once every job its `needs` in
+    `warm.yml` names succeeded, so it reads no job beyond those.
+    """
+    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().warm()
+    assert stopped.value.code == 0
+
+
 def test_no_ci_row_runs_the_debug_build():
     """
     Asserts that no `ci.yml` row runs `rust:build`, whose targets the suite,
@@ -201,15 +217,6 @@ def test_no_ci_row_runs_the_debug_build():
     """
     matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
     assert "rust:build" not in {row["task"] for row in matrix["include"]}
-
-
-def test_the_draft_summary_runs_after_a_failed_cut():
-    """
-    Asserts that the Draft summary step runs unless the run was cancelled,
-    so a cut that failed still renders its line.
-    """
-    steps = {step["name"]: step for step in CUT["steps"]}
-    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -276,6 +283,15 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_the_draft_summary_runs_after_a_failed_cut():
+    """
+    Asserts that the Draft summary step runs unless the run was cancelled,
+    so a cut that failed still renders its line.
+    """
+    steps = {step["name"]: step for step in CUT["steps"]}
+    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
+
+
 def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
     """
     Asserts that the preview publishes on a pull request alone and the
@@ -285,22 +301,6 @@ def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
         "${{ github.event_name == 'pull_request' && "
     )
     assert JOBS["deploy"]["if"].startswith("${{ github.event_name != 'pull_request'")
-
-
-def test_every_job_succeeding_passes_the_warm_gate(
-    gate        : Callable[..., tuple[int, str]],
-    monkeypatch : MonkeyPatch,
-    task        : Callable[[str], ModuleType]
-):
-    """
-    Asserts that the Warm gate passes once every job its `needs` in
-    `warm.yml` names succeeded, so it reads no job beyond those.
-    """
-    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
-    monkeypatch.setenv("NEEDS", dumps(needs))
-    with raises(SystemExit) as stopped:
-        task("gha/brief").Summary().warm()
-    assert stopped.value.code == 0
 
 
 def test_the_preview_waits_on_press_alone():
