@@ -3,17 +3,23 @@
 #MISE sources     = [
 #MISE   "Cargo.lock",
 #MISE   "Cargo.toml",
+#MISE   "corpus/**/*",
 #MISE   "crate/**/*",
+#MISE   "harness/**/*",
 #MISE   "unify/**/*"
 #MISE ]
 
 cargo test --exclude prose_wasm --locked --no-run --quiet --workspace
 
-rebuilt=$(
+output=$(
   cargo build --bin prose --locked --package prose --package prose_unify \
-    --verbose 2>&1 \
-    | grep -E '^ +Compiling prose v' || true
-)
+    --verbose 2>&1
+) || {
+  printf '%s\n' "$output" >&2
+  exit 1
+}
+
+rebuilt=$(grep -E '^ +Compiling prose v' <<< "$output" || true)
 
 if [[ -n $rebuilt ]]; then
   printf 'The binaries compiled the library again:\n%s\n' "$rebuilt" >&2
