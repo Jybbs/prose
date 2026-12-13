@@ -281,9 +281,9 @@ mod tests {
     const SOURCE: &str = "x = 1\n";
 
     /// The registry's pipeline, except for a subset naming `READS_CONFIG`,
-    /// a rule the registry does not carry, which edits forever while
-    /// `config` sets a line length off the default and seats every other
-    /// rule silent.
+    /// a rule the registry does not carry, where every other rule seats
+    /// silent and `READS_CONFIG` edits forever while `config` sets a line
+    /// length off the default.
     pub(super) fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
         if !rules.contains(&RuleId::from(READS_CONFIG)) {
             return Pipeline::with_filters(config, rules, &[]);
