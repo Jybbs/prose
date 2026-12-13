@@ -82,18 +82,6 @@ format_widths() {
   (( ! failed ))
 }
 
-git_in() {
-  local dir="$1"
-  shift
-  git -C "$dir" \
-    -c commit.gpgsign=false \
-    -c gc.auto=0 \
-    -c tag.gpgsign=false \
-    -c user.email=delta@prose.fyi \
-    -c user.name=prose-delta \
-    "$@"
-}
-
 stage_corpus() {
   staged init -b delta -q
   mkdir -p "$stage/.git/info"
@@ -106,5 +94,5 @@ stage_corpus() {
 }
 
 staged() {
-  git_in "$stage" "$@"
+  git -C "$stage" -c gc.auto=0 "$@"
 }

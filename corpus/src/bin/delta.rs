@@ -128,13 +128,16 @@ impl Report {
     /// Returns git's own diffstat between the two recorded trees, capped at
     /// five files.
     fn diffstat(&self) -> Result<String, Box<dyn Error>> {
-        let tree = |name: &str| -> Result<String, Box<dyn Error>> {
-            let path = self.stage.join(".git").join(format!("{name}-{}", self.width));
-            Ok(fs_err::read_to_string(path)?.trim().to_owned())
-        };
         let text = git(
             &self.stage,
-            &["diff-tree", "-r", "--stat-count=5", "--stat", &tree("base")?, &tree("head")?],
+            &[
+                "diff-tree",
+                "-r",
+                "--stat-count=5",
+                "--stat",
+                &self.tree("base")?,
+                &self.tree("head")?,
+            ],
         )?;
         let trimmed = text.lines().map(str::trim).join("\n");
         Ok(section(&trimmed, "no file differs"))
@@ -195,6 +198,15 @@ impl Report {
             self.counts(),
             self.movements()
         ))
+    }
+
+    /// Reads the tree id the stage recorded for one side of this width.
+    fn tree(&self, side: &str) -> Result<String, Box<dyn Error>> {
+        let path = self
+            .stage
+            .join(".git")
+            .join(format!("{side}-{}", self.width));
+        Ok(fs_err::read_to_string(path)?.trim().to_owned())
     }
 }
 

@@ -124,6 +124,57 @@ def test_delta_builds_the_baseline_outside_a_shared_target_directory(
     assert "module.py" in finished.stdout.splitlines()
 
 
+def test_delta_compares_a_baked_stage_through_recorded_trees(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
+    """
+    Pins that a baked stage compares unchanged in a later run, holds no ref
+    and no linked worktree, and that the diffstat between its recorded trees
+    is the one the same trees as commits produce.
+    """
+    stage = tmp_path / "stage"
+    baked = delta(
+        "rust/bake",
+        PROSE_DELTA_BASELINE = delta("rust/baseline").stdout.strip(),
+        PROSE_DELTA_STAGE    = str(stage)
+    )
+    finished = delta("rust/delta", PROSE_DELTA_STAGE=str(stage))
+
+    assert baked.returncode == 0
+    assert finished.returncode == 0
+    assert "module.py" in finished.stdout.splitlines()
+    assert git(stage, "for-each-ref") == ""
+    assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
+    assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+    trees = [
+        (stage / f".git/{side}-88").read_text(encoding="utf-8").strip()
+        for side in ("base", "head")
+    ]
+    commits = [
+        git(
+            stage,
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=a",
+            "commit-tree",
+            tree,
+            "-m",
+            "tree"
+        ).strip()
+        for tree in trees
+    ]
+
+    assert git(stage, "diff-tree", "-r", "--stat", *trees) == git(
+        stage,
+        "diff",
+        "--stat",
+        *commits
+    )
+
+
 def test_delta_reads_an_existing_main_worktree_as_it_stands(
     delta    : Callable[..., CompletedProcess],
     tmp_path : Path
@@ -200,8 +251,8 @@ def test_delta_writes_its_scratch_under_the_project_root(
 
 def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
     """
-    Pins that the stage commits every Python source of the corpus at any
-    depth, and nothing else, in the stage's own index.
+    Pins that the stage's own index holds every Python source of the corpus
+    at any depth, and nothing else.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
@@ -216,47 +267,3 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
     )
 
     assert git(stage, "ls-files").splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
-
-
-def test_delta_compares_a_baked_stage_through_recorded_trees(
-    delta    : Callable[..., CompletedProcess],
-    tmp_path : Path
-):
-    """
-    Pins that a baked stage compares unchanged in a later run, holds no ref
-    and no linked worktree, and that the diffstat between its recorded
-    trees is the one the same trees as commits produce.
-    """
-    stage = tmp_path / "stage"
-    main  = Path(delta("rust/baseline").stdout.strip())
-
-    assert delta("rust/bake", PROSE_DELTA_BASELINE=str(main), PROSE_DELTA_STAGE=str(stage)).returncode == 0
-    finished = delta("rust/delta", PROSE_DELTA_STAGE=str(stage))
-
-    assert finished.returncode == 0
-    assert "module.py" in finished.stdout.splitlines()
-    assert git(stage, "for-each-ref") == ""
-    assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
-    assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
-
-    commits = [
-        git(
-            stage,
-            "-c", "user.email=a@b.c",
-            "-c", "user.name=a",
-            "commit-tree",
-            (stage / f".git/{side}-88").read_text(encoding="utf-8").strip(),
-            "-m", side
-        ).strip()
-        for side in ("base", "head")
-    ]
-    trees = [
-        (stage / f".git/{side}-88").read_text(encoding="utf-8").strip()
-        for side in ("base", "head")
-    ]
-    assert git(stage, "diff-tree", "-r", "--stat", *trees) == git(
-        stage,
-        "diff",
-        "--stat",
-        *commits
-    )
