@@ -274,9 +274,10 @@ impl Pipeline {
 
     /// Folds the rules over `source` in trips, the first opening at seat
     /// `first` and each later one at the top, until a trip leaves the text
-    /// as it read it. Returns the source beside true where every trip
-    /// this pipeline allows edited, the text standing as the last one
-    /// left it.
+    /// as it read it. Returns the source, true where every trip this
+    /// pipeline allows edited, and where the last trip's diagnostics
+    /// open in `diagnostics`, the text standing as the last trip left
+    /// it.
     ///
     /// # Errors
     ///
@@ -288,9 +289,11 @@ impl Pipeline {
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         first: usize,
         held: Option<&SeatGroups>,
-    ) -> Result<(Source, bool), PipelineError> {
+    ) -> Result<(Source, bool, usize), PipelineError> {
         let (mut opened, mut held) = (first, held);
+        let mut last_trip_at = 0;
         for _ in 0..self.trips {
+            last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
             let entry = source.source_file().clone();
             source = self.fold_rules(
                 source,
@@ -299,11 +302,11 @@ impl Pipeline {
                 held.take(),
             )?;
             if source.text() == entry.source_text() {
-                return Ok((source, false));
+                return Ok((source, false, last_trip_at));
             }
             opened = 0;
         }
-        Ok((source, true))
+        Ok((source, true, last_trip_at))
     }
 
     /// Returns the target each rule's output is checked against, or
@@ -403,7 +406,7 @@ impl Pipeline {
             return Ok(source);
         }
         self.fold_trips(source, None, 0, None)
-            .map(|(formatted, _)| formatted)
+            .map(|(formatted, ..)| formatted)
     }
 
     /// Rewrites `source` through the rules seated in `seats` once,
@@ -514,10 +517,19 @@ impl Pipeline {
             return Ok((source, Vec::new(), Trips::default()));
         }
         let mut diagnostics = Vec::new();
-        let (source, capped) = self.fold_trips(source, Some(&mut diagnostics), 0, None)?;
+        let (source, capped, last_trip_at) =
+            self.fold_trips(source, Some(&mut diagnostics), 0, None)?;
         let fired = fired_rules(&diagnostics);
         diagnostics.extend(settled_lints(&self.rules, &source));
-        Ok((source, diagnostics, Trips { capped, fired }))
+        Ok((
+            source,
+            diagnostics,
+            Trips {
+                capped,
+                fired,
+                last_trip_at,
+            },
+        ))
     }
 
     /// What the settle check reads off one walk over `source`, where the
@@ -620,6 +632,9 @@ pub struct Trips {
     pub capped: bool,
     /// The rules that edited on any trip.
     pub fired: BTreeSet<RuleId>,
+    /// Where the last trip's diagnostics open in the list
+    /// [`Pipeline::run`] returns, 0 from every other path.
+    pub last_trip_at: usize,
 }
 
 /// The format diagnostics `rule`'s surviving fix groups emit, one per
