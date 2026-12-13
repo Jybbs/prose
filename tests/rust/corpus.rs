@@ -112,6 +112,8 @@ impl Axis {
 /// The defects one width's pass over the corpus found.
 #[derive(Default)]
 struct Findings {
+    /// Slice folds this pass ran over a file it could read.
+    folded: usize,
     /// Runs that panicked, keyed by the message.
     panicked: Tally,
     /// Runs the pipeline rejected.
@@ -132,6 +134,7 @@ impl Findings {
 
 impl Absorbing for Findings {
     fn absorb(&mut self, other: Self) {
+        self.folded += other.folded;
         self.panicked.absorb(other.panicked);
         self.rejected.absorb(other.rejected);
         self.skipped += other.skipped;
@@ -389,7 +392,10 @@ fn fold(
         ),
         None => (source.clone(), 0),
     };
-    let mut findings = Findings::default();
+    let mut findings = Findings {
+        folded: 1,
+        ..Findings::default()
+    };
     let recorded = probe(slice, &plan.stops[seat], entry, from, path, &mut findings);
     findings.absorb(swept(&plan.children[seat], |&child| {
         fold(plan, child, path, read, recorded.as_ref())
@@ -412,9 +418,16 @@ fn sweep(plan: &Plan, path: &Path) -> Findings {
             source
         });
     }
-    findings.absorb(swept(&plan.roots, |&seat| {
-        fold(plan, seat, path, &read, None)
-    }));
+    let folded = swept(&plan.roots, |&seat| fold(plan, seat, path, &read, None));
+    assert_eq!(
+        folded.folded,
+        plan.slices
+            .iter()
+            .filter(|slice| read[&slice.pipeline.target()].is_some())
+            .count(),
+        "invariant: every slice at a readable target folds",
+    );
+    findings.absorb(folded);
     findings
 }
 
