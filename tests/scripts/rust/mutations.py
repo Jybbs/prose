@@ -15,6 +15,26 @@ TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/rust/mutations"
 REPORT = "printf 'distinct defects\\nreport %s\\nnote: end\\n' "
 
 
+def test_mutations_closes_where_no_variant_was_written(
+    monkeypatch : MonkeyPatch,
+    stand_in    : Callable[..., Path],
+    tmp_path    : Path
+):
+    """
+    Pins that a generated set holding no variant prints the closing line and
+    exits zero.
+    """
+    (mutations := tmp_path / "mutations").mkdir()
+    (mutations / ".generated").touch()
+    monkeypatch.setenv("PROSE_SETTLE_MUTATIONS", str(mutations))
+    stand_in("python", 'case "$*" in *sysconfig*) echo /;; *) echo 3.15;; esac\n')
+
+    ran = run([TASK], capture_output=True, text=True)
+
+    assert ran.returncode == 0
+    assert "each mutation survives as written" in ran.stdout
+
+
 @mark.parametrize(
     ("failing", "status"),
     [
