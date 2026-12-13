@@ -1176,6 +1176,16 @@ mod tests {
     }
 
     #[test]
+    fn an_operand_opening_on_a_bracket_rehangs_its_rows_beside_an_operator() {
+        let src = "value = (\n    lookup_table[\n          first_key_name\n    ]\n    and fallback_value_name\n)\n";
+        assert_eq!(
+            configured(src, |config| config.code_line_length =
+                NonZeroUsize::new(30)),
+            "value = (\n    lookup_table[\n        first_key_name\n    ]\n    and fallback_value_name\n)\n",
+        );
+    }
+
+    #[test]
     fn a_module_of_paired_dict_calls_measures_every_rewrite_against_one_reparse() {
         let src: String = (0..PAIRED_DICT_CALLS)
             .map(|index| {

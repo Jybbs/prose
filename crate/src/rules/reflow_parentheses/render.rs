@@ -26,8 +26,11 @@ use crate::{
         range::blocks_span,
         slots::starting_within,
         splice::splice_preserves_tree,
-        tokens::{open_brackets, tokens_within},
-        travel::{frozen_rows, hanging_block_through, hung_block_through, is_movable},
+        tokens::{CLOSERS, open_brackets, tokens_within},
+        travel::{
+            frozen_rows, hanging_block_through, hung_block_through, is_movable,
+            opens_on_its_first_row,
+        },
     },
     source::Source,
 };
@@ -309,24 +312,23 @@ fn broken(source: &Source, chain: &[Operand], nested: &[Edit], indent: usize) ->
 }
 
 /// True where the operand at `range` lands on the column its first row
-/// already starts at, and a closing bracket opens a continuation row at
-/// or left of that row's indent, the shape a call on the operand's own
-/// opening row leaves. Such rows keep their columns, since hanging them
-/// one step in leaves a column a later rule moves back.
+/// already starts at, that row ends on no opening bracket, and a closing
+/// bracket opens a continuation row at or left of that row's indent, the
+/// shape a receiver broken inside its own brackets leaves. Such rows keep
+/// their columns, since moving them one step in leaves a column a later
+/// rule moves back.
 fn stays_seated(source: &Source, range: TextRange, column: usize) -> bool {
-    if source.column_of(range.start()) != column {
+    let block = source.slice(range);
+    if source.column_of(range.start()) != column || opens_on_its_first_row(block) {
         return false;
     }
     let indent = source.line_indent_width(range.start());
-    let block = source.slice(range);
     let frozen = frozen_rows(source, range);
     block
         .universal_newlines()
         .enumerate()
         .filter(|(row, line)| is_movable(*row, line, &frozen))
-        .any(|(_, line)| {
-            indent_width(&line) <= indent && line.trim_start().starts_with([')', ']', '}'])
-        })
+        .any(|(_, line)| indent_width(&line) <= indent && line.trim_start().starts_with(CLOSERS))
 }
 
 /// Builds the test of whether a range sits inside one of `edits`, which
