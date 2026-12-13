@@ -24,6 +24,8 @@ mod narrow;
 
 pub(crate) use form::report_url;
 use narrow::{Reading, editing_subset, reproducing_subset};
+#[cfg(test)]
+use tests::seated;
 
 /// One file's rewrite that a further trip would change.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -242,39 +244,6 @@ fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
     Pipeline::with_filters(config, rules, &[])
 }
 
-/// The registry's pipeline, except for a subset naming `READS_CONFIG`,
-/// which the registry does not carry: that rule edits forever while
-/// `config` sets a line length off the default and every other rule
-/// seats silent.
-#[cfg(test)]
-fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
-    use crate::{
-        rules::Rule,
-        testing::{GroupSentinelRule, never_settles},
-    };
-
-    if !rules.contains(&RuleId::from(tests::READS_CONFIG)) {
-        return Pipeline::with_filters(config, rules, &[]);
-    }
-    Pipeline::from_rules(
-        rules
-            .iter()
-            .map(|&rule| -> Box<dyn Rule> {
-                if rule.as_str() == tests::READS_CONFIG
-                    && config.code_line_length != Config::default().code_line_length
-                {
-                    Box::new(never_settles(tests::READS_CONFIG))
-                } else {
-                    Box::new(GroupSentinelRule {
-                        groups: Vec::new(),
-                        id: rule,
-                    })
-                }
-            })
-            .collect(),
-    )
-}
-
 /// The reproducing subset for a report over `formatted`, taking the
 /// whole selection for a notebook and wherever `narrow` finds none.
 fn subset(
@@ -296,14 +265,46 @@ mod tests {
     use ruff_python_ast::PySourceType;
 
     use super::*;
-    use crate::testing::{HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule};
+    use crate::{
+        rules::Rule,
+        testing::{
+            GroupSentinelRule, HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule,
+        },
+    };
 
     /// What `widening()` writes over `SOURCE`, standing in for the
     /// bytes a prior write-back run marked as its own output.
     const MARKED: &str = "yy = 1\n";
     /// The rule `seated` edits for on a line length off the default.
-    pub(super) const READS_CONFIG: &str = "reads-config";
+    const READS_CONFIG: &str = "reads-config";
     const SOURCE: &str = "x = 1\n";
+
+    /// The registry's pipeline, except for a subset naming `READS_CONFIG`,
+    /// which the registry does not carry, so that rule edits forever while
+    /// `config` sets a line length off the default and every other rule
+    /// seats silent.
+    pub(super) fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
+        if !rules.contains(&RuleId::from(READS_CONFIG)) {
+            return Pipeline::with_filters(config, rules, &[]);
+        }
+        Pipeline::from_rules(
+            rules
+                .iter()
+                .map(|&rule| -> Box<dyn Rule> {
+                    if rule.as_str() == READS_CONFIG
+                        && config.code_line_length != Config::default().code_line_length
+                    {
+                        Box::new(never_settles(READS_CONFIG))
+                    } else {
+                        Box::new(GroupSentinelRule {
+                            groups: Vec::new(),
+                            id: rule,
+                        })
+                    }
+                })
+                .collect(),
+        )
+    }
 
     /// A pipeline whose first rule settles after rewriting `x` to `q`,
     /// whose second edits only a `q`-leading buffer and never settles
@@ -565,8 +566,8 @@ mod tests {
         .map(|config| report(&pipeline, &config, &formatted, &trips).map(|found| found.rules))
     }
 
-    /// What each report names: the rule alone where the config keeps it
-    /// editing, the whole selection where the config settles it.
+    /// What each report names, the rule alone where the config keeps it
+    /// editing and the whole selection where the config settles it.
     fn the_rule_alone_then_the_whole_selection() -> [Option<Vec<RuleId>>; 2] {
         [
             Some(vec![RuleId::from(READS_CONFIG)]),
