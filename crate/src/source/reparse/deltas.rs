@@ -9,9 +9,11 @@ use ruff_text_size::{TextRange, TextSize};
 /// The old-to-new offset slide a rule's applied edits describe, read off
 /// the `SourceMap` the weave of those edits produced.
 ///
-/// The token merge and the tree slide read offsets in ascending order,
-/// so each lookup opens on the marker count the last lookup of its kind
-/// ended at, searching the whole map only where the offset left it.
+/// Each lookup opens on the marker count the last lookup of its kind
+/// ended at, which the token merge's ascending reads keep current, and
+/// searches the whole map only where the offset lies outside that count
+/// and the next, as at each step the tree slide takes from a node's end
+/// back to its children.
 pub(super) struct Deltas<'map> {
     markers: &'map [SourceMarker],
     /// The count of markers strictly before the last offset
