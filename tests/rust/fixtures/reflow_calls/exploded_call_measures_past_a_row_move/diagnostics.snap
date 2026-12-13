@@ -4,5 +4,3 @@ expression: render(diagnostics)
 input_file: tests/rust/fixtures/reflow_calls/exploded_call_measures_past_a_row_move/input.py
 ---
 reflow-collections@5..53
-x = [f([aaaa, bbbbbbbbbbbbbbb], c).a(
- b), other_long]
