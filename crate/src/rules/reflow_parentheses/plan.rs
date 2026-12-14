@@ -72,19 +72,6 @@ impl Candidate<'_> {
                 TextRange::at(self.pair.end() - paren, paren),
             )
             .to_vec();
-        edits.splice(1..1, self.inner_layer_removals(source));
-        edits
-    }
-
-    /// The two deletions taking every redundant layer inside the pair's
-    /// outermost one out, from the next layer's `(` to the interior and
-    /// from the interior through the next layer's `)`, empty where the
-    /// pair wraps the interior alone or is one the break adds.
-    pub(super) fn inner_layer_removals(&self, source: &Source) -> Vec<Edit> {
-        if self.adds() {
-            return Vec::new();
-        }
-        let paren = TextSize::of('(');
         let opens = tokens_within(
             source,
             TextRange::new(self.pair.start() + paren, self.inner.start()),
@@ -96,13 +83,17 @@ impl Candidate<'_> {
         )
         .filter(|token| token.kind() == TokenKind::Rpar)
         .last();
-        match (opens, closes) {
-            (Some(open), Some(close)) => vec![
+        if let (Some(open), Some(close)) = (opens, closes) {
+            edits.insert(
+                1,
                 Edit::range_deletion(TextRange::new(open.start(), self.inner.start())),
+            );
+            edits.insert(
+                2,
                 Edit::range_deletion(TextRange::new(self.inner.end(), close.end())),
-            ],
-            _ => Vec::new(),
+            );
         }
+        edits
     }
 
     /// The two edits taking the pair's own parentheses out, each

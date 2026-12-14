@@ -567,9 +567,6 @@ impl Shedder<'_> {
                 continue;
             }
             if !candidate.sheds {
-                for removal in candidate.inner_layer_removals(self.source) {
-                    insert_edit(&mut self.edits, removal);
-                }
                 continue;
             }
             let mut folding = !collapsing && self.source.contains_line_break(pair);

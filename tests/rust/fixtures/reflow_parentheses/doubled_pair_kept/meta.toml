@@ -1,7 +1,0 @@
-[docs]
-previewable = false
-title       = "Every Redundant Layer Around a Kept Pair Is Removed"
-
-description = '''
-`(((first_alpha_operand or second_beta_operand)))` wraps an `or` chain in three pairs ahead of an `and`. **The two redundant layers are removed in one pass and the pair the operator needs stays**, so the row reads `value = (first_alpha_operand or second_beta_operand) and third_gamma_operand`.
-'''
