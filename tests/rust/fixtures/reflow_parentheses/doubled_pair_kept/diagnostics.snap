@@ -1,0 +1,9 @@
+---
+source: tests/integration.rs
+expression: render(&diagnostics)
+input_file: tests/fixtures/reflow_parentheses/doubled_pair_kept/input.py
+---
+reflow-parentheses@53..55
+reflow-parentheses@9..11
+reflow-parentheses@90..92
+reflow-parentheses@97..99
