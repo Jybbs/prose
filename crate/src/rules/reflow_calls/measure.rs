@@ -193,6 +193,7 @@ impl<'a> Exploder<'a> {
     /// fractured, the construct stays across rows, or the text after it
     /// spans rows.
     fn joined_open_paren_column(&self, call: &ExprCall) -> Option<usize> {
+        let rejoined = self.rejoined?;
         if self.indent.is_some()
             || !self.one_row.joins_literals()
             || !self.source.contains_line_break(call.arguments.range())
@@ -227,6 +228,7 @@ impl<'a> Exploder<'a> {
         let form =
             self.one_row
                 .rejoined(self.source, root, parent, start, self.row_tail(root.end()))?;
+        rejoined.set(true);
         Some(start + display_width(&form) + self.settled_slice_width(after))
     }
 

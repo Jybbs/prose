@@ -14,7 +14,17 @@ use crate::{diagnostics::Diagnostic, rules::Rule, source::Source};
 /// suppressed and empty ones removed. A group is dropped whole as soon
 /// as one of its edits falls under a suppression span for `rule`.
 pub(crate) fn prepared_groups(rule: &dyn Rule, source: &Source) -> Vec<Vec<Edit>> {
-    let mut groups = rule.apply(source);
+    prepared(rule, source, rule.apply(source))
+}
+
+/// The fix groups `rule` reports over `source` as written, with the
+/// suppressed and empty ones removed.
+pub(super) fn reported_groups(rule: &dyn Rule, source: &Source) -> Option<Vec<Vec<Edit>>> {
+    rule.as_written(source)
+        .map(|groups| prepared(rule, source, groups))
+}
+
+fn prepared(rule: &dyn Rule, source: &Source, mut groups: Vec<Vec<Edit>>) -> Vec<Vec<Edit>> {
     let rule_id = rule.id();
     let suppression = source.suppression_map();
     let suppressed = suppression.has_format_suppression();

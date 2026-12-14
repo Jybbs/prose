@@ -18,7 +18,7 @@
 //! `stack_method_chains` measures a relocated chain from, and `render`
 //! builds the replacement.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{
@@ -105,8 +105,16 @@ impl ReflowCalls {
 
     /// Walks what `reach` spans in `source` and returns the edits that
     /// explode or rejoin its argument lists, recording what it reaches
-    /// into `seating` when one is given.
-    fn walk(&self, source: &Source, reach: Reach, seating: Option<&RefCell<Seating>>) -> Vec<Edit> {
+    /// into `seating` when one is given. Where `rejoined` is set, a call
+    /// whose callee `reflow-collections` rejoins measures its `(` from
+    /// the rejoined form, and the walk sets `rejoined` when one does.
+    fn walk(
+        &self,
+        source: &Source,
+        reach: Reach,
+        seating: Option<&RefCell<Seating>>,
+        rejoined: Option<&Cell<bool>>,
+    ) -> Vec<Edit> {
         let targets = module_call_params(source);
         let reservations = reserve::Lazy::new(source, &self.reservations);
         let rewrites = source.fstring_rewrites(self.fstrings);
@@ -126,6 +134,7 @@ impl ReflowCalls {
             origin_column: 0,
             padding: &padding,
             region: source.module_range(),
+            rejoined,
             reorders: self.reorders,
             reservations: &reservations,
             seating,
@@ -169,7 +178,7 @@ impl ReflowCalls {
     /// `source` records, walked on each read.
     pub(crate) fn recorded(&self, source: &Source, reach: Reach) -> Seating {
         let seating = RefCell::default();
-        self.walk(source, reach, Some(&seating));
+        self.walk(source, reach, Some(&seating), Some(&Cell::new(false)));
         seating.into_inner()
     }
 
@@ -191,7 +200,19 @@ impl ReflowCalls {
 
 impl Rule for ReflowCalls {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        singleton_groups(self.walk(source, Reach::Module, None))
+        singleton_groups(self.walk(source, Reach::Module, None, Some(&Cell::new(false))))
+    }
+
+    /// The groups a walk that measures each callee as written edits,
+    /// where a call measured from its rejoined callee edits, since
+    /// `reflow-collections` writes that rejoin and the next trip reaches
+    /// the call's edit.
+    fn as_written(&self, source: &Source) -> Option<Vec<Vec<Edit>>> {
+        let rejoined = Cell::new(false);
+        self.walk(source, Reach::Module, None, Some(&rejoined));
+        rejoined
+            .get()
+            .then(|| singleton_groups(self.walk(source, Reach::Module, None, None)))
     }
 
     fn id(&self) -> RuleId {
@@ -254,6 +275,7 @@ impl<'a> Reshaper<'a> {
             origin_column: landing.column,
             padding: self.padding,
             region: range,
+            rejoined: None,
             reorders: self.reorders,
             reservations: self.reservations,
             seating: None,
@@ -339,6 +361,7 @@ struct Exploder<'a> {
     origin_column: usize,
     padding: &'a [Edit],
     region: TextRange,
+    rejoined: Option<&'a Cell<bool>>,
     reorders: Reorders,
     reservations: &'a dyn reserve::Table,
     seating: Option<&'a RefCell<Seating>>,

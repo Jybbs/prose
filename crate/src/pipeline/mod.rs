@@ -41,7 +41,7 @@ mod native;
 use batch::{Batch, Spliceable, rebuilt};
 pub use error::PipelineError;
 pub(crate) use filter::prepared_groups;
-use filter::settled_lints;
+use filter::{reported_groups, settled_lints};
 pub(crate) use held::Held;
 
 /// How many trips through the enabled rules a run takes before it stops
@@ -133,7 +133,8 @@ impl Pipeline {
                 edits_at.get_or_insert(seat);
             }
             if reports {
-                diagnostics.extend(format_diagnostics(&**rule, groups));
+                let written = reported_groups(&**rule, source).unwrap_or(groups);
+                diagnostics.extend(format_diagnostics(&**rule, written));
             }
         }
         diagnostics.extend(settled_lints(&self.rules, source));
