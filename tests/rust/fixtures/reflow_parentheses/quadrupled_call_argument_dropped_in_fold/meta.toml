@@ -1,7 +1,0 @@
-[docs]
-previewable = false
-title       = "Every Layer Around a Call Argument Is Dropped in One Pass"
-
-description = '''
-`fetch((((alpha))))` wraps its argument in four pairs inside a fold. **Every redundant pair around `alpha` is dropped in one pass**, so the row reads `result = fetch(alpha) and ready`.
-'''
