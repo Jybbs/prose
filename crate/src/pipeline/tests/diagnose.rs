@@ -87,7 +87,7 @@ fn diagnosed_names_no_seat_where_no_rule_edits() {
         }),
     ]);
 
-    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
 
     assert_eq!(edits_at, None);
     assert_eq!(diagnostics.len(), 1);
@@ -104,7 +104,73 @@ fn diagnosed_stops_at_the_first_rule_holding_a_fix_group() {
         sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
     ]);
 
-    let (_, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (_, edits_at, held) = pipeline.diagnosed(&parse("x = 1\n"), true);
 
     assert_eq!(edits_at, Some(1));
+    assert_eq!(held.len(), 3);
+    assert!(held.iter().all(Option::is_some));
+}
+
+fn quiet(slug: &'static str, edits: Vec<Edit>) -> Box<dyn Rule> {
+    Box::new(QuietRule(GroupSentinelRule {
+        groups: vec![edits],
+        id: RuleId::from(slug),
+    }))
+}
+
+#[test]
+fn diagnosed_names_the_seat_of_a_quiet_rule_ahead_of_every_edit_and_reports_nothing_of_it() {
+    let pipeline = Pipeline::from_rules(vec![
+        quiet("quiet", vec![replacement("y", 0, 1)]),
+        sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+    ]);
+
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
+
+    assert_eq!(edits_at, Some(0));
+    assert_eq!(
+        diagnostics.iter().map(|d| d.rule.as_str()).collect_vec(),
+        ["rewrite-1-to-2"]
+    );
+}
+
+#[test]
+fn diagnosed_leaves_a_quiet_rule_behind_an_edit_unread() {
+    let pipeline = Pipeline::from_rules(vec![
+        sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
+        quiet("quiet", vec![replacement("y", 0, 1)]),
+    ]);
+
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
+
+    assert_eq!(edits_at, Some(0));
+    assert_eq!(diagnostics.len(), 1);
+}
+
+#[test]
+fn diagnosed_keeps_seat_order_and_names_the_lowest_editing_seat() {
+    let slugs = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let pipeline = Pipeline::from_rules(
+        slugs
+            .iter()
+            .enumerate()
+            .map(|(seat, slug)| {
+                let edits = if seat < 3 {
+                    Vec::new()
+                } else {
+                    vec![replacement("y", 0, 1)]
+                };
+                sentinel(slug, edits)
+            })
+            .collect(),
+    );
+    let source = parse("x = 1\n");
+
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&source, false);
+
+    assert_eq!(edits_at, Some(3));
+    assert_eq!(
+        diagnostics.iter().map(|d| d.rule.as_str()).collect_vec(),
+        ["d", "e", "f", "g", "h"]
+    );
 }

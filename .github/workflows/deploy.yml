@@ -10,6 +10,7 @@ env:
 on:
   pull_request:
     paths:
+      - .cargo/**
       - .github/*.md
       - .github/ISSUE_TEMPLATE/**
       - .github/actions/**
@@ -23,11 +24,11 @@ on:
       - Cargo.lock
       - Cargo.toml
       - LICENSE
-      - crate/Cargo.toml
-      - crate/pyproject.toml
-      - crate/src/**
+      - corpus/**
+      - crate/**
+      - harness/**
       - site/**
-      - tests/rust/fixtures/**
+      - tests/rust/**
       - tests/site/**
       - wasm/**
     types: [opened, synchronize, reopened, ready_for_review]
@@ -36,6 +37,8 @@ on:
     branches:
       - main
     paths:
+      - .cargo/**
+      - .github/ISSUE_TEMPLATE/unstable-output.yml
       - .github/actions/**
       - .github/scripts/platforms.toml
       - .github/workflows/deploy.yml
@@ -46,11 +49,11 @@ on:
       - .mise/tasks/**
       - Cargo.lock
       - Cargo.toml
-      - crate/Cargo.toml
-      - crate/pyproject.toml
-      - crate/src/**
+      - corpus/**
+      - crate/**
+      - harness/**
       - site/**
-      - tests/rust/fixtures/**
+      - tests/rust/**
       - tests/site/**
       - wasm/**
 
@@ -89,7 +92,7 @@ jobs:
     steps:
       - &checkout
         name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - name : Provision Cargo
@@ -170,7 +173,7 @@ jobs:
           path : *highlight-path
 
       - name : Upload the site bundle
-        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found : error
           name              : &bundle site-bundle
@@ -205,27 +208,37 @@ jobs:
           mise run site:provision
           mise run site:render
 
-  deploy:
-    name            : 🪁 Deploy
-    if              : *ready
-    needs           : [checks, fit, press, render, sweep]
+  preview:
+    name            : 🪁 Preview
+    if              : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    needs           : press
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
-    steps:
+    steps: &publish
       - name : Download the site bundle
         uses : *download
         with : { name: *bundle, path: *dist }
 
       - name : Deploy to Cloudflare Pages
         id   : publish
-        uses : cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0
+        uses : cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           accountId       : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           apiToken        : ${{ secrets.CLOUDFLARE_TOKEN }}
           command         : pages deploy site/.vitepress/dist --project-name=prose --branch=${{ env.REF }} --commit-dirty=true
           wranglerVersion : "4.164.0"
+
+  deploy:
+    name            : 🪁 Deploy
+    if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
+    needs           : [checks, fit, press, render, sweep]
+    outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps: *publish
 
   prune:
     name            : 🍂 Prune
@@ -292,7 +305,7 @@ jobs:
   gate:
     name            : 🗞️ Brief
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [checks, deploy, fit, press, render, sweep]
+    needs           : [checks, deploy, fit, preview, press, render, sweep]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 

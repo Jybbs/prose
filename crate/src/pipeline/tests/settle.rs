@@ -3,6 +3,31 @@
 use super::*;
 
 #[test]
+fn run_opens_the_last_trips_diagnostics_after_every_earlier_trips() {
+    let (_, diagnostics, trips) = stepping(2).run(parse("a = 1\n")).expect("the run settles");
+
+    assert!(!trips.capped);
+    assert_eq!(diagnostics.len(), 2);
+    assert_eq!(trips.last_trip_at, 2);
+}
+
+#[test]
+fn run_opens_a_last_trip_that_restores_its_text_after_the_earlier_trips() {
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(prefix_rule("a-to-x", "a", "x")),
+        Box::new(prefix_rule("x-to-y", "x", "y")),
+        Box::new(prefix_rule("y-to-x", "y", "x")),
+    ]);
+
+    let (source, diagnostics, trips) = pipeline.run(parse("a = 1\n")).expect("the run settles");
+
+    assert_eq!(source.text(), "x = 1\n");
+    assert!(!trips.capped);
+    assert_eq!(diagnostics.len(), 5);
+    assert_eq!(trips.last_trip_at, 3);
+}
+
+#[test]
 fn settle_report_holds_the_first_editing_rule_as_its_witness() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(never_settles("first")),
@@ -62,6 +87,7 @@ fn unsettled_among_answers_empty_where_no_rule_fired() {
     let trips = Trips {
         capped: true,
         fired: BTreeSet::new(),
+        ..Trips::default()
     };
 
     assert!(pipeline.unsettled_among(&source, &trips).is_empty());
@@ -74,6 +100,7 @@ fn unsettled_among_answers_empty_where_the_last_trip_edited_nothing() {
     let trips = Trips {
         capped: false,
         fired: BTreeSet::from([RuleId::from("widener")]),
+        ..Trips::default()
     };
 
     assert!(pipeline.unsettled_among(&source, &trips).is_empty());
@@ -89,6 +116,7 @@ fn unsettled_among_reapplies_only_the_rules_that_fired() {
     let trips = Trips {
         capped: true,
         fired: BTreeSet::from([RuleId::from("other-widener")]),
+        ..Trips::default()
     };
 
     assert_eq!(
@@ -159,4 +187,21 @@ fn unsettled_skips_a_rule_whose_edits_splice_back_to_the_same_text() {
     let source = parse("x = 1\n");
 
     assert!(pipeline.unsettled(&source).is_empty());
+}
+
+#[test]
+fn settle_report_keeps_registration_order_across_many_rules() {
+    let slugs = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let pipeline = Pipeline::from_rules(
+        slugs
+            .iter()
+            .map(|slug| Box::new(never_settles(slug)) as Box<dyn Rule>)
+            .collect(),
+    );
+    let source = parse("x = 1\n");
+
+    let report = pipeline.settle_report(&source);
+
+    assert_eq!(report.editing, slugs.map(RuleId::from));
+    assert_matches!(report.witness, Some((id, _)) if id == RuleId::from("a"));
 }
