@@ -33,7 +33,7 @@ impl Text {
         }
     }
 
-    /// True where the renderer paints its output.
+    /// True where the renderer styles its output with color codes.
     pub(in crate::cli) fn color(&self) -> bool {
         self.color
     }

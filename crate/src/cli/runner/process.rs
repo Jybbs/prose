@@ -169,10 +169,6 @@ pub(super) fn process_rendered(
         marked,
     );
     let block = text.and_then(|text| text.render_run(&outcome.run()?).ok());
-    let kept = match (&block, text) {
-        (Some(block), Some(text)) => Some(RenderedText::new(block, text.color())),
-        _ => stored,
-    };
     if let (
         Some((c, k)),
         FileOutcome::Done {
@@ -186,6 +182,10 @@ pub(super) fn process_rendered(
     ) = (&keyed, &outcome)
     {
         if worth_storing(rewrite, pass) {
+            let kept = match (&block, text) {
+                (Some(block), Some(text)) => Some(RenderedText::new(block, text.color())),
+                _ => stored,
+            };
             c.insert(
                 k,
                 &CacheEntryRef {
@@ -628,13 +628,14 @@ mod tests {
 
     #[test]
     fn a_structured_format_keeps_the_stored_block() {
-        let (tmp, path) = seeded(MISALIGNED);
+        let (tmp, path) = seeded("x = 1\n");
         let text = Text::new(false);
         let first = processed(tmp.path(), &path, CHECK, Some(&text));
 
         processed(tmp.path(), &path, Pass::Both, None);
         let third = processed(tmp.path(), &path, CHECK, Some(&text));
 
+        assert!(first.block.is_some());
         assert_matches!(&third.outcome, FileOutcome::Done { cached: true, .. });
         assert_eq!(third.block, first.block);
     }
@@ -657,7 +658,7 @@ mod tests {
         let (tmp, path) = seeded(MISALIGNED);
         let text = Text::new(false);
         let first = processed(tmp.path(), &path, CHECK, Some(&text));
-        let landed = processed(tmp.path(), &path, Pass::Both, None);
+        let landed = processed(tmp.path(), &path, Pass::Rewrite, None);
         let FileOutcome::Done {
             rewrite: Rewrite::Changed(kind),
             ..
