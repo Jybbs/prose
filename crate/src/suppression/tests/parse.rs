@@ -5,7 +5,9 @@ use std::assert_matches;
 use rstest::rstest;
 use ruff_python_trivia::SuppressionKind;
 
-use crate::suppression::parse::{directives, is_directive_comment, is_keep_marker};
+use crate::suppression::parse::{
+    directives, is_directive_comment, is_keep_marker, is_pragma_comment,
+};
 
 #[test]
 fn first_format_directive_on_a_comment_wins() {
@@ -24,6 +26,17 @@ fn is_directive_comment_spots_format_and_lint_directives(
     #[case] expected: bool,
 ) {
     assert_eq!(is_directive_comment(comment), expected);
+}
+
+#[rstest]
+#[case::noqa("# noqa: E501", true)]
+#[case::type_ignore("# type: ignore", true)]
+#[case::pylint("# pylint: disable=line-too-long", true)]
+#[case::tight("#noqa", true)]
+#[case::plain_note("# a plain note", false)]
+#[case::prose_directive("# prose: skip", false)]
+fn is_pragma_comment_spots_tool_pragmas(#[case] comment: &str, #[case] expected: bool) {
+    assert_eq!(is_pragma_comment(comment), expected);
 }
 
 #[rstest]
