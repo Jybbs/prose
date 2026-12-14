@@ -248,6 +248,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diffstat_reads_base_to_head_and_caps_the_files() {
+        let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
+        fs_err::create_dir_all(&stage).unwrap();
+        git(&stage, &["init", "-q"]).unwrap();
+        for (side, text) in [("base", "x\n"), ("head", "x\ny\nz\n")] {
+            for name in ["a", "b", "c", "d", "e", "f"] {
+                fs_err::write(stage.join(format!("{name}.py")), text).unwrap();
+            }
+            git(&stage, &["add", "--all"]).unwrap();
+            let tree = git(&stage, &["write-tree"]).unwrap();
+            fs_err::write(stage.join(format!(".git/{side}-88")), tree).unwrap();
+        }
+        let report = Report {
+            base: Cycle::default(),
+            head: Cycle::default(),
+            stage: stage.clone(),
+            width: "88".to_owned(),
+        };
+        let stat = report.diffstat().unwrap();
+        fs_err::remove_dir_all(&stage).unwrap();
+
+        assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
+        assert!(!stat.contains("(-)"), "{stat}");
+        assert_eq!(stat.matches(".py").count(), 5);
+    }
+
+    #[test]
     fn named_counts_the_files_past_the_cap() {
         let files: Vec<String> = (1..=5).map(|n| format!("f{n}.py")).collect();
         assert_eq!(Report::named(&files), "f1.py, f2.py, f3.py, and 2 more");

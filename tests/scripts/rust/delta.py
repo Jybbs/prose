@@ -1,6 +1,6 @@
 """
-Pins the baseline worktree `rust:delta` reads or adds, and that the baseline
-it builds there stays apart from the head's build.
+Pins the baseline worktree `rust:baseline` adds and `rust:delta` reads, and
+that the baseline it builds there stays apart from the head's build.
 """
 
 from collections.abc import Callable
@@ -48,6 +48,25 @@ def git(root: Path, *args: str) -> str:
         cwd            = root,
         text           = True
     ).stdout
+
+
+def test_baseline_root_adds_no_worktree(tmp_path: Path):
+    """
+    Pins that `baseline_root` stops on a missing `main` worktree naming
+    `rust:baseline`, and leaves none behind.
+    """
+    git(tmp_path, "init", "-q", "clone")
+    script   = 'source "$1/.mise/lib/delta.bash"; baseline_root main'
+    finished = run(
+        ["bash", "-euc", script, "bash", str(ROOT)],
+        capture_output = True,
+        env            = {**environ, "MISE_PROJECT_ROOT": str(tmp_path / "clone")},
+        text           = True
+    )
+
+    assert finished.returncode != 0
+    assert "rust:baseline" in finished.stderr
+    assert not (tmp_path / "main").exists()
 
 
 @mark.parametrize("args", [param((), id="by default"), param(("main",), id="by name")])
@@ -147,6 +166,11 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
     assert git(stage, "for-each-ref") == ""
     assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
     assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert "corpus   2 files\n" in finished.stdout
+    assert (
+        f'  git -C {stage} diff-tree -p -r "$(< {stage}/.git/base-<width>)" \\\n'
+        f'    "$(< {stage}/.git/head-<width>)" [-- <path>]\n'
+    ) in finished.stdout
 
     trees = [
         (stage / f".git/{side}-88").read_text(encoding="utf-8").strip()
@@ -247,6 +271,35 @@ def test_delta_writes_its_scratch_under_the_project_root(
     assert delta("rust/delta").returncode == 0
     assert [path.name.split(".")[0] for path in scratch.iterdir()] == ["delta"]
     assert not list(tmp_path.glob("prose-*"))
+
+
+def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path):
+    """
+    Pins that a `.gitignore` inside the corpus drops no Python source from
+    the stage and adds no other file to it.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    for name, text in {
+        ".gitignore"   : "build/\n!notes.txt\n",
+        "a.py"         : "x = 1\n",
+        "build/gen.py" : "x = 1\n",
+        "notes.txt"    : "x\n"
+    }.items():
+        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
+        (corpus / name).write_text(text, encoding="utf-8")
+    stage.mkdir()
+    script = 'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"'
+    run(
+        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
+        check = True,
+        env   = {**environ, "stage": str(stage)}
+    )
+
+    pristine = (stage / ".git/pristine").read_text().strip()
+
+    assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
+        "a.py", "build/gen.py"
+    ]
 
 
 def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):

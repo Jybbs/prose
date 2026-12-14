@@ -249,6 +249,7 @@ def delta(
     workdir(
         {
             "corpus/module.py"             : "x = ''\n",
+            "corpus/pkg/inner.py"          : "x = ''\n",
             "upstream/Cargo.toml"          : "[profile.probe]\n",
             "upstream/crate/src/formatter" : formatter("main")
         }

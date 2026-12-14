@@ -87,10 +87,13 @@ stage_corpus() {
   mkdir -p "$stage/.git/info"
   printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$stage/.git/info/exclude"
 
-  GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_DIR="$stage/.git" GIT_WORK_TREE="$1" \
-    git add --all
+  GIT_DIR="$stage/.git" GIT_WORK_TREE="$1" \
+    git ls-files -z --others --exclude-from="$stage/.git/info/exclude" \
+    | GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_DIR="$stage/.git" \
+      GIT_WORK_TREE="$1" git update-index -z --add --stdin
   GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_DIR="$stage/.git" git write-tree \
     > "$stage/.git/pristine"
+  rm -f "$stage/.git/corpus.index"
 }
 
 staged() {
