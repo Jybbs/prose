@@ -116,14 +116,9 @@ mod tests {
     #[test]
     fn missing_fields_become_null() {
         assert_eq!(
-            reduced(r#"{"kind":"syntax-error"}"#),
+            reduced(r#"{"kind":"diagnostic"}"#),
             "{\"code\":null,\"filename\":null}\n"
         );
-    }
-
-    #[test]
-    fn summary_without_a_schema_is_dropped() {
-        assert_eq!(reduced(r#"{"kind":"summary"}"#), "");
     }
 
     #[test]
@@ -135,5 +130,19 @@ mod tests {
     fn summary_of_schema_one_passes_through_as_written() {
         let input = r#"{"kind":"summary", "schema_version":1,"files_visited":3}"#;
         assert_eq!(reduced(input), format!("{input}\n"));
+    }
+
+    #[test]
+    fn summary_without_a_schema_is_dropped() {
+        assert_eq!(reduced(r#"{"kind":"summary"}"#), "");
+    }
+
+    #[test]
+    fn syntax_error_keeps_a_null_code_and_the_filename_without_the_prefix() {
+        let input = r#"{"kind":"syntax_error","end_location":{"row":1,"column":2},"filename":"/stage/a.py","location":{"row":1,"column":1},"message":"m"}"#;
+        assert_eq!(
+            reduced(input),
+            "{\"code\":null,\"filename\":\"a.py\"}\n"
+        );
     }
 }
