@@ -87,7 +87,7 @@ fn diagnosed_names_no_seat_where_no_rule_edits() {
         }),
     ]);
 
-    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
 
     assert_eq!(edits_at, None);
     assert_eq!(diagnostics.len(), 1);
@@ -104,7 +104,9 @@ fn diagnosed_stops_at_the_first_rule_holding_a_fix_group() {
         sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
     ]);
 
-    let (_, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (_, edits_at, held) = pipeline.diagnosed(&parse("x = 1\n"), true);
 
     assert_eq!(edits_at, Some(1));
+    assert_eq!(held.len(), 3);
+    assert!(held.iter().all(Option::is_some));
 }
