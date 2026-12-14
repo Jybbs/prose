@@ -177,7 +177,7 @@ def test_delta_writes_its_scratch_under_the_project_root(
 def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
     """
     Pins that the stage commits every Python source of the corpus at any
-    depth, and nothing else, in the stage's own index.
+    depth, and nothing else, through one add into a scratch index.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
@@ -191,4 +191,5 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
         env   = {**environ, "stage": str(stage)}
     )
 
-    assert git(stage, "ls-files").splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
+    staged = git(stage, "ls-tree", "-r", "--name-only", "pristine")
+    assert staged.splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]

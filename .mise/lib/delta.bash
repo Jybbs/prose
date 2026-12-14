@@ -10,9 +10,10 @@ baseline_root() {
   local name="${1:-main}" tree
   tree="$name"
   [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$name"
-  if [[ "$name" == main && ! -d "$tree" ]]; then
-    git worktree add --detach "$tree" main >&2 || return
-  fi
+  [[ -d "$tree" ]] || {
+    echo "no baseline worktree at $tree, add it with git worktree add --detach" >&2
+    return 1
+  }
   git -C "$tree" rev-parse --show-toplevel
 }
 
@@ -92,11 +93,15 @@ stage_corpus() {
   mkdir -p "$stage/.git/info"
   printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$stage/.git/info/exclude"
 
-  GIT_INDEX_FILE="$stage/.git/index" \
-    git -C "$1" --git-dir="$stage/.git" --work-tree="$1" add -A .
-
-  staged commit -m pristine -q
-  staged tag pristine
+  local tree
+  tree=$(
+    export GIT_WORK_TREE="$1"
+    cd "$stage"
+    GIT_INDEX_FILE="$stage/.git/corpus.index" git add -A
+    GIT_INDEX_FILE="$stage/.git/corpus.index" git write-tree
+  )
+  staged update-ref refs/heads/delta "$(staged commit-tree -m pristine "$tree")"
+  staged tag pristine delta
 }
 
 staged() {
