@@ -137,8 +137,8 @@ mr-boxington                       = { version = "1.31.0", os = ["linux", "macos
 node                               = "26.13.1"
 pinact                             = "5.0.2"
 python                             = "3.15.2"
-ruff                               = "0.17.5"
-rust                               = { version = "1.100.0", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }
+ruff                               = "0.17.7"
+rust                               = { version = "1.100.1", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }
 uv                                 = "0.13.13"
 zizmor                             = "1.32.0"
 

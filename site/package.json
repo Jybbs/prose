@@ -8,7 +8,7 @@
     "minimatch"     : "11.0.10",
     "postcss"       : "8.5.33",
     "rolldown"      : "1.2.19",
-    "shiki"         : "4.6.0",
+    "shiki"         : "4.6.1",
     "source-map-js" : "1.2.2",
     "vite"          : "8.3.8",
     "ws"            : "8.23.1"
@@ -29,8 +29,8 @@
     "@iconify/utils"                      : "3.1.7",
     "@mdit-vue/shared"                    : "4.0.0",
     "@resvg/resvg-js"                     : "2.6.2",
-    "@shikijs/magic-move"                 : "4.6.0",
-    "@shikijs/types"                      : "4.6.0",
+    "@shikijs/magic-move"                 : "4.6.1",
+    "@shikijs/types"                      : "4.6.1",
     "@tailwindcss/oxide"                  : "4.3.5",
     "@tailwindcss/vite"                   : "4.3.5",
     "@types/cacache"                      : "20.0.1",
@@ -77,6 +77,6 @@
     "vue"                                 : "3.5.45"
   },
   "patchedDependencies": {
-    "@shikijs/magic-move@4.6.0": ".vitepress/patches/magic-move-frame-cost.patch"
+    "@shikijs/magic-move@4.6.1": ".vitepress/patches/magic-move-frame-cost.patch"
   }
 }

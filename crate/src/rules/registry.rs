@@ -5,6 +5,7 @@
 
 use std::{borrow::Cow, fmt, str::FromStr};
 
+use itertools::Itertools;
 use ruff_diagnostics::Edit;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
@@ -409,6 +410,45 @@ pub fn independent(later: &str, earlier: &str) -> bool {
     slug_index(later).is_some_and(|seat| SHARES[seat].contains(&earlier))
 }
 
+/// [`independent`] for every pair of registry seats, the later seat
+/// first, read off [`SHARES`] at compile time.
+const INDEPENDENT: [[bool; KNOWN_IDS.len()]; KNOWN_IDS.len()] = {
+    let mut table = [[false; KNOWN_IDS.len()]; KNOWN_IDS.len()];
+    let mut later = 0;
+    while later < KNOWN_IDS.len() {
+        let mut share = 0;
+        while share < SHARES[later].len() {
+            if let Some(earlier) = slug_index(SHARES[later][share]) {
+                table[later][earlier] = true;
+            }
+            share += 1;
+        }
+        later += 1;
+    }
+    table
+};
+
+/// For each of `ids` in order, the earlier positions in `ids` whose
+/// rule it declares [`independent`], an id outside the registry
+/// sharing with none.
+pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
+    let seats: Vec<Option<usize>> = ids.iter().map(|id| slug_index(id.as_str())).collect();
+    seats
+        .iter()
+        .enumerate()
+        .map(|(position, later)| {
+            seats[..position]
+                .iter()
+                .positions(|earlier| {
+                    later
+                        .zip(*earlier)
+                        .is_some_and(|(later, earlier)| INDEPENDENT[later][earlier])
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Returns `true` when `earlier` is registered before `later`, and
 /// `false` when either is absent from the registry. Reads the
 /// registry's own order rather than the declared column [`runs_behind`]
@@ -538,6 +578,34 @@ mod tests {
                 "align-colons",
             ],
         );
+    }
+
+    #[test]
+    fn shares_of_reads_independent_for_every_pair_in_either_order() {
+        let reversed = KNOWN_IDS.iter().rev().copied().collect_vec();
+        for ids in [KNOWN_IDS, reversed.as_slice()] {
+            let expected: Vec<Vec<usize>> = ids
+                .iter()
+                .enumerate()
+                .map(|(position, later)| {
+                    ids[..position]
+                        .iter()
+                        .positions(|earlier| independent(later.as_str(), earlier.as_str()))
+                        .collect()
+                })
+                .collect();
+            assert_eq!(shares_of(ids), expected);
+        }
+    }
+
+    #[test]
+    fn shares_of_gives_an_id_outside_the_registry_no_seat_to_share() {
+        let ids = [
+            RuleId::from("normalize-literals"),
+            RuleId::from("outside-the-registry"),
+            RuleId::from("strip-trailing-commas"),
+        ];
+        assert_eq!(shares_of(&ids), vec![vec![], vec![], vec![0]]);
     }
 
     #[rstest]
