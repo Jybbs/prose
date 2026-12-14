@@ -125,7 +125,7 @@ fn diagnosed_names_the_seat_of_a_quiet_rule_ahead_of_every_edit_and_reports_noth
         sentinel("rewrite-1-to-2", vec![replacement("2", 4, 5)]),
     ]);
 
-    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
 
     assert_eq!(edits_at, Some(0));
     assert_eq!(
@@ -141,7 +141,7 @@ fn diagnosed_leaves_a_quiet_rule_behind_an_edit_unread() {
         quiet("quiet", vec![replacement("y", 0, 1)]),
     ]);
 
-    let (diagnostics, edits_at) = pipeline.diagnosed(&parse("x = 1\n"));
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&parse("x = 1\n"), false);
 
     assert_eq!(edits_at, Some(0));
     assert_eq!(diagnostics.len(), 1);
@@ -166,7 +166,7 @@ fn diagnosed_keeps_seat_order_and_names_the_lowest_editing_seat() {
     );
     let source = parse("x = 1\n");
 
-    let (diagnostics, edits_at) = pipeline.diagnosed(&source);
+    let (diagnostics, edits_at, _) = pipeline.diagnosed(&source, false);
 
     assert_eq!(edits_at, Some(3));
     assert_eq!(
