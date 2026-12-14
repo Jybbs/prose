@@ -639,6 +639,25 @@ fn plan_build_resumes_and_lints_each_slice_at_its_own_target() {
 }
 
 #[test]
+fn reports_read_assembles_the_report_its_slices_pipeline_reads() {
+    let plan = Plan::build(&[Some(PythonVersion::PY314)], &[Axis::Code], &[88]);
+    let [slice] = plan.slices.as_slice() else {
+        panic!("one target, axis, and width build one slice");
+    };
+    let source: Source = "import sys, os\nx=1\nlonger = {'b':1, 'a':2}\n"
+        .parse()
+        .expect("the case parses");
+
+    let assembled = Reports::default().read(&plan, slice, &source);
+
+    let whole = slice.pipeline.settle_report(&source);
+    assert!(whole.editing.len() > 1, "{:?}", whole.editing);
+    assert_eq!(assembled.editing, whole.editing);
+    assert_eq!(assembled.unlanded, whole.unlanded);
+    assert_eq!(assembled.witness, whole.witness);
+}
+
+#[test]
 fn slice_names_its_target_in_the_clause_and_the_reproduction() {
     let plan = Plan::build(&[Some(PythonVersion::PY314)], &[Axis::Code], &[88]);
     let [slice] = plan.slices.as_slice() else {

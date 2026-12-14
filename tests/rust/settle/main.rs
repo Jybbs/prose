@@ -106,7 +106,7 @@ enum Applied {
     Same,
 }
 
-/// The seat in [`Memo::sources`] of one distinct text a sweep reads.
+/// The seat in [`Shared::sources`] of one distinct text a sweep reads at one target.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct Buffer(usize);
 
@@ -1034,6 +1034,29 @@ fn verify_pair(
 }
 
 #[rstest]
+#[case::the_later_file_sorting_first(Some("b.py"), Some("a.py"), Some("a.py"))]
+#[case::the_earlier_file_sorting_first(Some("a.py"), Some("b.py"), Some("a.py"))]
+#[case::no_file_held_beside_one(None, Some("b.py"), Some("b.py"))]
+#[case::a_file_held_beside_none(Some("b.py"), None, Some("b.py"))]
+fn agreement_absorb_holds_the_example_sorting_first(
+    #[case] held: Option<&str>,
+    #[case] other: Option<&str>,
+    #[case] example: Option<&str>,
+) {
+    let mut agreement = Agreement {
+        example: held.map(str::to_owned),
+        ..Agreement::default()
+    };
+
+    agreement.absorb(Agreement {
+        example: other.map(str::to_owned),
+        ..Agreement::default()
+    });
+
+    assert_eq!(agreement.example.as_deref(), example);
+}
+
+#[rstest]
 #[case::reflow_collections("reflow-collections")]
 #[case::reflow_signatures("reflow-signatures")]
 fn build_seats_each_changing_rule_as_its_pairs_construct_it_apart_from_its_solo(
@@ -1214,6 +1237,38 @@ fn hit_scopes_its_command_to_the_rules_it_names(
 }
 
 #[rstest]
+fn memo_agrees_reads_each_fold_apart_over_one_text(probes: Probes) {
+    let config = Config {
+        target_version: Some(PythonVersion::PY314),
+        ..Config::default()
+    };
+    let fold = |fold: usize, slug: &str| Pair {
+        declared: true,
+        fold,
+        folded: subset(&config, &[rule(slug)]),
+        print: String::new(),
+        rules: [rule(slug), rule(slug)],
+        seats: [0, 0],
+        spliced: None,
+    };
+    let (aligning, idle) = (
+        fold(0, "align-equals"),
+        fold(1, "normalize-comment-spacing"),
+    );
+    let source: Source = "x=1\nlonger = 2\n".parse().expect("the case parses");
+    let (mut memo, text) = Memo::new(&probes, &source);
+    let aligned = aligning
+        .folded
+        .format(source.clone())
+        .expect("the fold runs");
+    let forward = memo.intern(&aligned);
+    assert_ne!(forward, text);
+
+    assert!(memo.agrees(&aligning, text, forward));
+    assert!(!memo.agrees(&idle, text, forward));
+}
+
+#[rstest]
 #[case::over_the_fixture_tree(true, &["reflow-calls"])]
 #[case::over_a_pointed_corpus(false, &[])]
 fn opening_holds_each_reported_changing_rule_unchanged_over_the_fixture_tree(
@@ -1227,6 +1282,26 @@ fn opening_holds_each_reported_changing_rule_unchanged_over_the_fixture_tree(
     assert_eq!(
         probes.opening().changing,
         held.iter().map(|&slug| (rule(slug), false)).collect(),
+    );
+}
+
+#[rstest]
+fn probe_target_passes_over_a_file_a_later_budgets_reader_refuses(mut probes: Probes) {
+    probes.pairs.clear();
+    let mut refusing = Probes::build(88, Some(PythonVersion::PY314), true);
+    refusing.pairs.clear();
+    refusing.reader = Pipeline::with_defaults(&Config {
+        target_version: Some(PythonVersion::PY38),
+        ..Config::default()
+    });
+    let fixture =
+        Path::new(FIXTURES).join("align_match_case/wide_or_pattern_drops_from_run/input.py");
+
+    let (findings, _) = probe_target(&[&probes, &refusing], &fixture, Common::default());
+
+    assert_eq!(
+        findings.skipped,
+        BTreeSet::from([fixture.display().to_string()])
     );
 }
 
@@ -1284,6 +1359,27 @@ fn shard_of_rejects_a_share_outside_one_through_n(#[case] spec: &str) {
     let _ = shard_of(Some(spec));
 }
 
+#[test]
+fn share_seats_gives_budgets_at_one_target_the_same_seats_for_the_same_pipelines() {
+    let built = vec![
+        Probes::build(88, Some(PythonVersion::PY314), true),
+        Probes::build(88, Some(PythonVersion::PY314), true),
+    ];
+
+    let groups = share_seats(built);
+
+    let [group] = groups.as_slice() else {
+        panic!("one target builds one group");
+    };
+    assert_eq!(group[0].global, group[1].global);
+    assert_eq!(group[0].joint_seat, group[1].joint_seat);
+    assert_eq!(group[0].prints, group[1].prints);
+    assert_eq!(
+        group[0].pairs.iter().map(|pair| pair.fold).collect_vec(),
+        group[1].pairs.iter().map(|pair| pair.fold).collect_vec(),
+    );
+}
+
 #[rstest]
 fn sweep_holds_a_changing_rule_that_rewrites_no_file_as_kept(mut probes: Probes) {
     probes.reported = BTreeSet::from([rule("reflow-calls")]);
@@ -1305,48 +1401,4 @@ fn sweep_reads_a_changing_rule_over_a_seat_only_a_pair_in_another_share_construc
     let findings = probes.sweep(&[fixture]);
 
     assert_eq!(findings.kept().count(), 0);
-}
-
-#[rstest]
-#[case::the_later_file_sorting_first(Some("b.py"), Some("a.py"), Some("a.py"))]
-#[case::the_earlier_file_sorting_first(Some("a.py"), Some("b.py"), Some("a.py"))]
-#[case::no_file_held_beside_one(None, Some("b.py"), Some("b.py"))]
-#[case::a_file_held_beside_none(Some("b.py"), None, Some("b.py"))]
-fn agreement_absorb_holds_the_example_sorting_first(
-    #[case] held: Option<&str>,
-    #[case] other: Option<&str>,
-    #[case] example: Option<&str>,
-) {
-    let mut agreement = Agreement {
-        example: held.map(str::to_owned),
-        ..Agreement::default()
-    };
-
-    agreement.absorb(Agreement {
-        example: other.map(str::to_owned),
-        ..Agreement::default()
-    });
-
-    assert_eq!(agreement.example.as_deref(), example);
-}
-
-#[test]
-fn share_seats_gives_budgets_at_one_target_the_same_seats_for_the_same_pipelines() {
-    let built = vec![
-        Probes::build(88, Some(PythonVersion::PY314), true),
-        Probes::build(88, Some(PythonVersion::PY314), true),
-    ];
-
-    let groups = share_seats(built);
-
-    let [group] = groups.as_slice() else {
-        panic!("one target builds one group");
-    };
-    assert_eq!(group[0].global, group[1].global);
-    assert_eq!(group[0].joint_seat, group[1].joint_seat);
-    assert_eq!(group[0].prints, group[1].prints);
-    assert_eq!(
-        group[0].pairs.iter().map(|pair| pair.fold).collect_vec(),
-        group[1].pairs.iter().map(|pair| pair.fold).collect_vec(),
-    );
 }
