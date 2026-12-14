@@ -50,17 +50,19 @@ def git(root: Path, *args: str) -> str:
     ).stdout
 
 
-def test_baseline_root_adds_no_worktree(tmp_path: Path):
+def test_baseline_root_adds_no_worktree(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
     """
     Pins that `baseline_root` stops on a missing `main` worktree naming
-    `rust:baseline`, and leaves none behind.
+    `rust:baseline`, and leaves none behind in a clone holding `main`.
     """
-    git(tmp_path, "init", "-q", "clone")
     script   = 'source "$1/.mise/lib/delta.bash"; baseline_root main'
     finished = run(
         ["bash", "-euc", script, "bash", str(ROOT)],
         capture_output = True,
-        env            = {**environ, "MISE_PROJECT_ROOT": str(tmp_path / "clone")},
+        cwd            = tmp_path / "clone",
         text           = True
     )
 
@@ -166,7 +168,7 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
     assert git(stage, "for-each-ref") == ""
     assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
     assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
-    assert "corpus   2 files\n" in finished.stdout
+    assert "corpus   3 files\n" in finished.stdout
     assert (
         f'  git -C {stage} diff-tree -p -r "$(< {stage}/.git/base-<width>)" \\\n'
         f'    "$(< {stage}/.git/head-<width>)" [-- <path>]\n'
