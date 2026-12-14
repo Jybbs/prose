@@ -11,7 +11,7 @@ SUITE = [
     "cargo test --bins --exclude prose_wasm --lib --locked --workspace",
     "cargo test --lib --locked --package annotate-snippets@0.12.18"
 ]
-WASM  = [*SUITE, "cargo test --locked --package prose_wasm"]
+WASM = [*SUITE, "cargo test --locked --package prose_wasm"]
 
 
 @mark.parametrize(
