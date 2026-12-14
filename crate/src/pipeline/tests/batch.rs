@@ -220,7 +220,8 @@ fn run_names_the_rule_whose_output_a_declared_batch_replay_fails_to_compile() {
             groups: breaks_compile().groups,
             id: RuleId::from("strip-trailing-commas"),
         }),
-    ]);
+    ])
+    .trips(1);
 
     assert_matches!(
         pipeline.run(parse(FUTURE_LEAD)),

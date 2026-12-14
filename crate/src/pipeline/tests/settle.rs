@@ -12,6 +12,20 @@ fn run_opens_the_last_trips_diagnostics_after_every_earlier_trips() {
 }
 
 #[test]
+fn run_ends_uncapped_once_a_trip_with_registered_rules_settles() {
+    let pipeline = Pipeline::with_defaults(&Config::default()).trips(3);
+    let text = "import sys, os\nx   = 1\nlonger = 2\n";
+
+    let (source, _, trips) = pipeline.run(parse(text)).expect("the run settles");
+
+    assert!(!trips.capped);
+    assert_ne!(source.text(), text);
+    let (again, _, trips) = pipeline.run(source.clone()).expect("the rerun settles");
+    assert!(!trips.capped);
+    assert_eq!(again.text(), source.text());
+}
+
+#[test]
 fn run_opens_a_last_trip_that_restores_its_text_after_the_earlier_trips() {
     let pipeline = Pipeline::from_rules(vec![
         Box::new(prefix_rule("a-to-x", "a", "x")),

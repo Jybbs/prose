@@ -441,6 +441,31 @@ pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// For each of `ids` in order, the positions in `ids` that read again
+/// once its rule lands edits: its own, each whose dependency column
+/// [reaches](runs_behind) it, and each its own column names. `None`
+/// where an id sits outside the registry, which has no column to read.
+pub(crate) fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
+    ids.iter()
+        .all(|id| slug_index(id.as_str()).is_some())
+        .then(|| {
+            ids.iter()
+                .enumerate()
+                .map(|(writer, id)| {
+                    ids.iter()
+                        .positions(|reader| {
+                            runs_behind(reader.as_str(), id.as_str())
+                                || dependencies_of(id.as_str()).contains(&reader.as_str())
+                        })
+                        .chain([writer])
+                        .sorted_unstable()
+                        .dedup()
+                        .collect()
+                })
+                .collect()
+        })
+}
+
 /// Returns `true` when `earlier` is registered before `later`, and
 /// `false` when either is absent from the registry. Reads the
 /// registry's own order rather than the declared column [`runs_behind`]
@@ -636,6 +661,28 @@ mod tests {
     #[case("not-a-rule", false)]
     fn preserves_tree_reads_each_rules_declaration(#[case] slug: &str, #[case] expected: bool) {
         assert_eq!(preserves_tree(slug), expected);
+    }
+
+    #[test]
+    fn reruns_of_reaches_a_reader_transitively_and_a_dependency_directly() {
+        let ids = [
+            RuleId::from("reflow-parentheses"),
+            RuleId::from("align-comments"),
+        ];
+        assert!(
+            !dependencies_of("align-comments").contains(&"reflow-parentheses"),
+            "the direct column does not name it",
+        );
+        assert_eq!(reruns_of(&ids), Some(vec![vec![0, 1], vec![1]]));
+    }
+
+    #[test]
+    fn reruns_of_reads_nothing_for_an_id_outside_the_registry() {
+        let ids = [
+            RuleId::from("align-comments"),
+            RuleId::from("outside-the-registry"),
+        ];
+        assert_eq!(reruns_of(&ids), None);
     }
 
     #[test]

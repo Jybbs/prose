@@ -32,6 +32,9 @@ pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/rust/f
 pub struct HarnessOptions {
     rules: Vec<RuleId>,
     pub skip_ruff_coexistence: bool,
+    /// How many trips a case's runs take, one unless a case pins that a
+    /// rerun inside its first trip settles it.
+    pub trips: Option<usize>,
 }
 
 /// Returns the pipeline that exercises a fixture directory, each run
@@ -46,7 +49,7 @@ pub struct HarnessOptions {
 /// a rule slug and runs that rule beside any the sidecar's
 /// `[harness] rules` lists, every other rule resolving to off.
 pub fn build_pipeline(directory: &str, config: &Config, harness: &HarnessOptions) -> Pipeline {
-    match directory {
+    let pipeline = match directory {
         "composition" => subset(config, &harness.rules),
         "notebook" | "suppression" | "thematic" => Pipeline::with_defaults(config).trips(1),
         "binding_analysis" | "identity" => Pipeline::empty(),
@@ -56,6 +59,10 @@ pub fn build_pipeline(directory: &str, config: &Config, harness: &HarnessOptions
             });
             subset(config, &[&[own], harness.rules.as_slice()].concat())
         }
+    };
+    match harness.trips {
+        Some(trips) => pipeline.trips(trips),
+        None => pipeline,
     }
 }
 

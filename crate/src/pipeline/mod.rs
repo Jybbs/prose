@@ -12,7 +12,10 @@
 //! rule that reads one, and a rule joins a batch only beside rules the
 //! registry declares it independent of. A run takes the rules in trips,
 //! each reading the text the trip ahead of it left, until one leaves the
-//! text as it read it or the eight a run allows have each edited. The
+//! text as it read it, one settles it, or the eight a run allows have
+//! each edited. A trip opening at the first rule settles it by reading
+//! again, before it ends, each rule an edit reaches through the
+//! dependency column, and ends the run where none stands to read. The
 //! settle check re-applies the enabled rules to a completed run's output
 //! and names every rule still editing it, a `format` run making it only
 //! where its last trip edited and re-applying only the rules that edited
@@ -27,7 +30,7 @@ use ruff_python_parser::ParseError;
 
 use crate::{
     diagnostics::{Diagnostic, fired_rules},
-    rules::{Rule, RuleId, shares_of},
+    rules::{Rule, RuleId, reruns_of, shares_of},
     source::{BUFFER_NAME, Refusal, Source, SourceError, Target},
 };
 
@@ -55,6 +58,10 @@ const TRIPS: usize = 8;
 
 /// Ordered sequence of enabled rules, run against each source file.
 pub struct Pipeline {
+    /// The seats a worklist trip reads again after each seat's rule
+    /// lands edits, `None` where a rule outside the registry leaves no
+    /// column to read them from.
+    reruns: Option<Vec<Vec<usize>>>,
     rules: Vec<Box<dyn Rule>>,
     /// The earlier seats each seat's rule shares a splice with under
     /// [`Sharing::Declared`].
@@ -71,8 +78,10 @@ impl Pipeline {
     }
 
     pub(crate) fn from_rules(rules: Vec<Box<dyn Rule>>) -> Self {
-        let shares = shares_of(&rules.iter().map(|rule| rule.id()).collect_vec());
+        let ids = rules.iter().map(|rule| rule.id()).collect_vec();
+        let (shares, reruns) = (shares_of(&ids), reruns_of(&ids));
         Self {
+            reruns,
             rules,
             shares,
             sharing: Sharing::default(),
@@ -162,6 +171,15 @@ impl Pipeline {
     /// Returns the `PipelineError`
     /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
     /// rule's output.
+    ///
+    /// Where `worklist` is set, `seats` spans every rule, and the run
+    /// allows a second trip, each rule that lands edits marks the seats
+    /// its [`reruns`](Self::reruns) entry names, and a pass that ends with
+    /// a mark standing closes its batch and reads only the marked seats
+    /// again, in order, until none stands or the trips the run allows are
+    /// spent. The returned flag is true when a pass ended with no mark
+    /// standing short of that limit, so no seat holds an edit another
+    /// read of the buffer would land.
     fn fold_batches(
         &self,
         mut source: Source,
@@ -169,48 +187,80 @@ impl Pipeline {
         seats: Range<usize>,
         gate: Option<Target>,
         held: Option<&SeatGroups>,
-    ) -> Result<Source, PipelineError> {
+        worklist: bool,
+    ) -> Result<(Source, bool), PipelineError> {
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         let mut opening = held;
-        for (seat, rule) in seats.clone().zip(&self.rules[seats]) {
-            let joins = match self.sharing {
-                Sharing::Always => true,
-                Sharing::Declared => batch.shares_with(&self.shares[seat]),
-                Sharing::Never => false,
-            };
-            if !joins {
-                if !batch.is_empty() {
-                    opening = None;
+        let mut dirty = vec![false; if worklist { self.rules.len() } else { 0 }];
+        let mut reruns = 0;
+        let mut next = seats.start;
+        loop {
+            for seat in next..seats.end {
+                if reruns > 0 && !dirty[seat] {
+                    continue;
                 }
-                source = batch.close(source, gate, replays)?;
-            }
-            let landing = match opening.and_then(|groups| groups[seat].clone()) {
-                Some(groups) => Spliceable::from_groups(&**rule, groups).filter(Spliceable::lands),
-                None => Spliceable::landing(&**rule, &source),
-            };
-            let Some(mut spliceable) = landing else {
-                continue;
-            };
-            if batch.conflicts_with(&spliceable.edits) {
-                opening = None;
-                source = batch.close(source, gate, replays)?;
-                let Some(reread) = Spliceable::landing(&**rule, &source) else {
+                if worklist {
+                    dirty[seat] = false;
+                }
+                let rule = &self.rules[seat];
+                let joins = match self.sharing {
+                    Sharing::Always => true,
+                    Sharing::Declared => batch.shares_with(&self.shares[seat]),
+                    Sharing::Never => false,
+                };
+                if !joins {
+                    if !batch.is_empty() {
+                        opening = None;
+                    }
+                    source = batch.close(source, gate, replays)?;
+                }
+                let landing = match opening.and_then(|groups| groups[seat].clone()) {
+                    Some(groups) => {
+                        Spliceable::from_groups(&**rule, groups).filter(Spliceable::lands)
+                    }
+                    None => Spliceable::landing(&**rule, &source),
+                };
+                let Some(mut spliceable) = landing else {
                     continue;
                 };
-                spliceable = reread;
+                if batch.conflicts_with(&spliceable.edits) {
+                    opening = None;
+                    source = batch.close(source, gate, replays)?;
+                    let Some(reread) = Spliceable::landing(&**rule, &source) else {
+                        continue;
+                    };
+                    spliceable = reread;
+                }
+                debug_assert!(
+                    spliceable.rewrites(&source),
+                    "rule `{}` emitted edits that produced identical text",
+                    rule.id(),
+                );
+                if let Some(collected) = diagnostics.as_deref_mut() {
+                    collected.extend(format_diagnostics(&**rule, spliceable.groups));
+                }
+                batch.push(seat, &**rule, spliceable.edits);
+                if let Some(marks) = self.reruns.as_ref().filter(|_| worklist) {
+                    for &reader in &marks[seat] {
+                        dirty[reader] = true;
+                    }
+                }
             }
-            debug_assert!(
-                spliceable.rewrites(&source),
-                "rule `{}` emitted edits that produced identical text",
-                rule.id(),
-            );
-            if let Some(collected) = diagnostics.as_deref_mut() {
-                collected.extend(format_diagnostics(&**rule, spliceable.groups));
-            }
-            batch.push(seat, &**rule, spliceable.edits);
+            let Some(first) = dirty
+                .iter()
+                .position(|&marked| marked)
+                .filter(|_| reruns + 1 < self.trips)
+            else {
+                break;
+            };
+            opening = None;
+            reruns += 1;
+            source = batch.close(source, gate, replays)?;
+            next = first;
         }
-        batch.close(source, gate, replays)
+        let settled = worklist && reruns + 1 < self.trips && !dirty.contains(&true);
+        Ok((batch.close(source, gate, replays)?, settled))
     }
 
     /// Folds each rule's edits into `source` in registration order
@@ -233,6 +283,8 @@ impl Pipeline {
     /// the ones the per-batch check reports. A notebook keeps the check
     /// after every batch.
     ///
+    /// Returns the folded source and whether `worklist` left it settled.
+    ///
     /// # Errors
     ///
     /// Returns the `PipelineError`
@@ -244,35 +296,44 @@ impl Pipeline {
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
         held: Option<&SeatGroups>,
-    ) -> Result<Source, PipelineError> {
+        worklist: bool,
+    ) -> Result<(Source, bool), PipelineError> {
         let gate = self.gate(&source);
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
-            return self.fold_batches(source, diagnostics, seats, gate, held);
+            return self.fold_batches(source, diagnostics, seats, gate, held, worklist);
         };
         let entry = source.entry_buffer();
         let kept = diagnostics.as_deref().map_or(0, Vec::len);
-        if let Ok(folded) = self.fold_batches(
+        if let Ok((folded, settled)) = self.fold_batches(
             source,
             diagnostics.as_deref_mut(),
             seats.clone(),
             None,
             held,
+            worklist,
         ) && folded.semantic_error(target).is_none()
         {
-            return Ok(folded);
+            return Ok((folded, settled));
         }
         if let Some(collected) = diagnostics.as_deref_mut() {
             collected.truncate(kept);
         }
-        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target), held)
+        self.fold_batches(
+            rebuilt(entry),
+            diagnostics,
+            seats,
+            Some(target),
+            held,
+            worklist,
+        )
     }
 
     /// Folds the rules over `source` in trips, the first opening at seat
     /// `first` and each later one at the top, until a trip leaves the text
-    /// as it read it. Returns the source, true where every trip this
-    /// pipeline allows edited, and where the last trip's diagnostics
-    /// open in `diagnostics`, the text standing as the last trip left
-    /// it.
+    /// as it read it or settles it. Returns the source, true where every
+    /// trip this pipeline allows edited, and where the last trip's
+    /// diagnostics open in `diagnostics`, the text standing as the last
+    /// trip left it, which for a settled trip is the end of the list.
     ///
     /// # Errors
     ///
@@ -290,14 +351,19 @@ impl Pipeline {
         for _ in 0..self.trips {
             last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
             let entry = source.source_file().clone();
-            source = self.fold_rules(
+            let settled;
+            (source, settled) = self.fold_rules(
                 source,
                 diagnostics.as_deref_mut(),
                 opened..self.rules.len(),
                 held.take(),
+                opened == 0 && self.reruns.is_some(),
             )?;
             if source.text() == entry.source_text() {
                 return Ok((source, false, last_trip_at));
+            }
+            if settled {
+                return Ok((source, false, diagnostics.as_deref().map_or(0, Vec::len)));
             }
             opened = 0;
         }
@@ -427,7 +493,8 @@ impl Pipeline {
         source: Source,
         seats: Range<usize>,
     ) -> Result<Source, PipelineError> {
-        self.fold_rules(source, None, seats, None)
+        self.fold_rules(source, None, seats, None, false)
+            .map(|(folded, _)| folded)
     }
 
     /// Returns every registered rule's id in a stable order.
