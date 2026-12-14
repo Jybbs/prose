@@ -8,7 +8,7 @@ inputs:
 
   args:
     default     : ''
-    description : Per-platform flags appended to the fixed `--release --locked` build flags
+    description : Per-platform flags appended to the fixed `--profile <profile> --locked` build flags
 
   manylinux:
     default     : ''
@@ -17,6 +17,10 @@ inputs:
   name:
     default     : sdist
     description : Tag suffix in the uploaded `wheels-{name}` artifact.
+
+  profile:
+    default     : release
+    description : Cargo profile of a wheel build, `release` for a published wheel and `wheel` where fat link-time optimization is skipped
 
   target:
     default     : ''
@@ -35,9 +39,9 @@ runs:
 
     - name : Run maturin
       env  : { CARGO_TARGET_DIR: "${{ github.workspace }}/target", PIP_BREAK_SYSTEM_PACKAGES: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }
-      uses : PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+      uses : PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
       with:
-        args              : ${{ inputs.command == 'build' && format('--release --locked {0}', inputs.args) || inputs.args }}
+        args              : ${{ inputs.command == 'build' && format('--profile {0} --locked {1}', inputs.profile, inputs.args) || inputs.args }}
         command           : ${{ inputs.command }}
         manylinux         : ${{ inputs.manylinux }}
         maturin-version   : v1.16.0
@@ -45,7 +49,7 @@ runs:
         working-directory : crate
 
     - name : Upload artifact
-      uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         if-no-files-found : error
         name              : wheels-${{ inputs.name }}
