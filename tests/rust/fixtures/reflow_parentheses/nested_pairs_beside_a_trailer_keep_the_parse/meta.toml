@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Nested Pairs Beside a Trailer Keep the Parse"
+
+description = '''
+`x = ((` opens a pair around a multi-row pair that a trailer follows. **The outer pair is removed in place, and the inner pair's removal, read with the outer one already applied, would leave the break after `x = ` outside any bracket, so the inner pair stays**, and the file parses and settles in one run.
+'''

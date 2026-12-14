@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Spaced Nested Pairs Keep the Parse"
+
+description = '''
+`x = ( (` opens a pair around a multi-row pair that a trailer follows, with a space between the two opening parens. **The outer pair is removed in place, and the inner pair, whose removal would overlap the outer one's, stays**, so the file parses and settles in one run.
+'''
