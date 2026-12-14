@@ -232,9 +232,12 @@ impl<'a> Exploder<'a> {
             return None;
         }
         let start = self.placed_column(root.start(), true);
-        let form =
-            self.one_row
-                .rejoined(self.source, root, parent, start, self.row_tail(root.end()))?;
+        let tail = self
+            .one_row
+            .row_tail(self.source, self.padding, root.end());
+        let form = self
+            .one_row
+            .rejoined(self.source, root, parent, start, tail)?;
         rejoined.set(true);
         Some(start + display_width(&form) + self.settled_slice_width(after))
     }
