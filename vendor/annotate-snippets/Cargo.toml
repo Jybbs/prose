@@ -14,10 +14,10 @@ memchr        = { version = "2.8.0", default-features = false, optional = true }
 unicode-width = "0.2.2"
 
 [features]
-default         = ["std"]
-simd            = ["dep:memchr"]
-std             = ["anstyle/std", "memchr?/std"]
-testing-colors  = []
+default        = ["std"]
+simd           = ["dep:memchr"]
+std            = ["anstyle/std", "memchr?/std"]
+testing-colors = []
 
 [lib]
 doctest = false

@@ -60,9 +60,7 @@ impl StyledBuffer {
                 run_style = Some(*style);
                 let ch_style = style.color_spec(level, stylesheet);
                 if ch_style != current_style {
-                    if !line.is_empty() {
-                        write!(str, "{current_style:#}")?;
-                    }
+                    write!(str, "{current_style:#}")?;
                     current_style = ch_style;
                     write!(str, "{current_style}")?;
                 }
@@ -179,17 +177,22 @@ impl StyledBuffer {
 
 #[cfg(test)]
 mod test {
+    use alloc::format;
+
     use super::*;
+    use crate::renderer::Renderer;
 
     #[test]
     fn render_merges_runs_of_one_style() {
-        let stylesheet = Stylesheet::plain();
+        let stylesheet = Renderer::styled().stylesheet;
         let level = Level::ERROR;
         let mut buffer = StyledBuffer::new();
         buffer.puts(0, 0, "abc", ElementStyle::Quotation);
         buffer.puts(0, 3, "de", ElementStyle::LineNumber);
+        buffer.puts(0, 5, "f", ElementStyle::LineNumber);
         let mut out = String::new();
         buffer.render(&level, &stylesheet, &mut out).unwrap();
-        assert_eq!(out, "abcde");
+        let (none, line_num) = (stylesheet.none, stylesheet.line_num);
+        assert_eq!(out, format!("abc{none:#}{line_num}def{line_num:#}"));
     }
 }

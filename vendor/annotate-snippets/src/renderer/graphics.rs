@@ -2049,12 +2049,7 @@ fn draw_line(
     let code: Cow<'_, str> = if ascii {
         // One column per byte: skip `left` bytes, then keep at most `right - left`.
         let rest = &source_string[left.min(line_len)..];
-        let kept = if rest.is_empty() {
-            0
-        } else {
-            (right - left).min(rest.len())
-        };
-        Cow::Borrowed(&rest[..kept])
+        Cow::Borrowed(&rest[..right.saturating_sub(left).min(rest.len())])
     } else {
         let mut taken = 0;
         let mut skipped = 0;
@@ -2715,8 +2710,13 @@ mod test {
     use alloc::string::{String, ToString};
 
     use super::{
-        OUTPUT_REPLACEMENTS, char_width, is_printable_ascii, normalize_whitespace, str_width,
+        OUTPUT_REPLACEMENTS, char_width, draw_line, is_printable_ascii, normalize_whitespace,
+        str_width,
     };
+    use crate::Level;
+    use crate::renderer::Renderer;
+    use crate::renderer::margin::Margin;
+    use crate::renderer::styled_buffer::StyledBuffer;
 
     #[test]
     /// The [`OUTPUT_REPLACEMENTS`] array must be sorted (for binary search to
@@ -2735,6 +2735,27 @@ mod test {
         for ch in ' '..='~' {
             assert_eq!(char_width(ch), 1, "{ch:?}");
             assert!(OUTPUT_REPLACEMENTS.iter().all(|(bad, _)| *bad != ch), "{ch:?}");
+        }
+    }
+
+    /// `draw_line` on a printable ASCII line clips like the per-char walk, which `\u{e9}` (one
+    /// column, not printable ASCII) takes, at every margin shape.
+    #[test]
+    fn draw_line_clips_ascii_like_the_char_walk() {
+        let renderer = Renderer::plain();
+        let ascii = "a".repeat(40);
+        let wide = "\u{e9}".repeat(40);
+        let shapes = [(0, 40, 80), (0, 5, 10), (20, 25, 10), (35, 40, 10)];
+        for (span_left, span_right, term_width) in shapes {
+            let margin = Margin::new(0, span_left, span_right, 0, term_width, 40);
+            let render = |source: &str| {
+                let mut buffer = StyledBuffer::new();
+                draw_line(&renderer, &mut buffer, source, 1, 0, 2, 4, 2, margin, false);
+                let mut out = String::new();
+                buffer.render(&Level::ERROR, &renderer.stylesheet, &mut out).unwrap();
+                out.replace('\u{e9}', "a")
+            };
+            assert_eq!(render(&ascii), render(&wide), "{span_left}..{span_right} in {term_width}");
         }
     }
 

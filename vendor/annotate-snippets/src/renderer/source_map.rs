@@ -70,7 +70,7 @@ impl<'a> SourceMap<'a> {
     /// Lines tile the source, so the line holding `pos` is the first one ending after it.
     fn line_at(&self, pos: usize) -> &LineInfo<'a> {
         let idx = self.lines.partition_point(|info| info.end_byte <= pos);
-        self.lines.get(idx).unwrap_or(self.lines.last().unwrap())
+        self.lines.get(idx).or(self.lines.last()).unwrap()
     }
 
     pub(crate) fn span_to_locations(&self, span: Range<usize>) -> (Loc, Loc) {
@@ -630,7 +630,8 @@ impl LineInfo<'_> {
     }
 }
 
-/// The byte offset of the `n`th char of `line`, which is `n` itself on an ASCII line.
+/// The byte offset of the `n`th char of `line`, which is `n` itself on an ASCII line. Any ASCII
+/// byte is one char, so this tests `is_ascii` rather than the width-one `is_printable_ascii`.
 fn char_to_byte(line: &str, n: usize) -> Option<usize> {
     if line.is_ascii() {
         return (n < line.len()).then_some(n);
@@ -877,5 +878,7 @@ mod test {
         assert_eq!(spanned.first().map(|i| i.line_index), Some(8));
         assert_eq!(char_to_byte("caf\u{e9}s", 4), Some(5));
         assert_eq!(char_to_byte("abc", 3), None);
+        assert_eq!(char_to_byte("abc", 1), Some(1));
+        assert_eq!(char_to_byte("caf\u{e9}", 4), None);
     }
 }
