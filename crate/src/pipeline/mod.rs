@@ -41,7 +41,7 @@ mod native;
 use batch::{Batch, Spliceable, rebuilt};
 pub use error::PipelineError;
 pub(crate) use filter::prepared_groups;
-use filter::settled_lints;
+use filter::{reported_groups, settled_lints};
 pub(crate) use held::Held;
 
 /// The fix groups each seat's rule held against one buffer, indexed by
@@ -142,7 +142,8 @@ impl Pipeline {
                 held[seat] = Some(groups.clone());
             }
             if reports {
-                diagnostics.extend(format_diagnostics(&**rule, groups));
+                let written = reported_groups(&**rule, source).unwrap_or(groups);
+                diagnostics.extend(format_diagnostics(&**rule, written));
             }
         }
         diagnostics.extend(settled_lints(&self.rules, source));
