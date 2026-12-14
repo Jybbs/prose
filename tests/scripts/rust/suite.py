@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pytest          import mark, param
 from shlex           import join
 
-RUN = (
+RUN      = (
     "cargo test --bins --exclude prose_wasm --lib --locked --workspace"
     " --test=fixtures --test=imports"
 )
