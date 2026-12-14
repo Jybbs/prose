@@ -14,7 +14,7 @@ version                = "0.12.0"
 ignored = ["rand", "regex"]
 
 [package.metadata.ruff]
-release = "0.17.5"
+release = "0.17.7"
 
 [[bin]]
 name              = "prose"
