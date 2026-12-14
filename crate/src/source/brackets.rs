@@ -8,7 +8,6 @@ use ruff_python_ast::{
     AnyNodeRef, Arguments, Expr, ExprRef,
     token::{Token, TokenKind, parenthesized_range},
 };
-use ruff_python_trivia::{BackwardsTokenizer, SimpleToken, SimpleTokenKind};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 
@@ -37,12 +36,20 @@ impl Source {
         })
     }
 
-    /// Returns the first non-trivia token scanning backward from
-    /// `offset`, or `None` when the scan finds none.
-    fn prev_non_trivia_token(&self, offset: TextSize) -> Option<SimpleToken> {
-        BackwardsTokenizer::up_to(offset, self.text(), self.comment_ranges())
-            .skip_trivia()
-            .next()
+    /// Returns the last token ending at or before `offset` that is
+    /// neither a comment nor a line break, or `None` when none does.
+    fn prev_non_trivia_token(&self, offset: TextSize) -> Option<&Token> {
+        let tokens = self.tokens();
+        tokens[..tokens.partition_point(|token| token.end() <= offset)]
+            .iter()
+            .rev()
+            .find(|token| {
+                !token.kind().is_trivia()
+                    && !matches!(
+                        token.kind(),
+                        TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
+                    )
+            })
     }
 
     /// Returns the start-ascending ranges of the comment-free literals
@@ -212,8 +219,8 @@ impl Source {
     /// non-trivia token there is not a comma.
     pub(crate) fn trailing_comma(&self, container: TextRange) -> Option<TextRange> {
         self.prev_non_trivia_token(container.end() - TextSize::from(1u32))
-            .filter(|token| token.kind() == SimpleTokenKind::Comma)
-            .map(|token| token.range)
+            .filter(|token| token.kind() == TokenKind::Comma)
+            .map(Ranged::range)
     }
 }
 
