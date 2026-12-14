@@ -36,19 +36,17 @@ impl Source {
         })
     }
 
-    /// Returns the last token ending at or before `offset` that is
-    /// neither a comment nor a line break, or `None` when none does.
+    /// Returns the last token ending at or before `offset` that is not
+    /// a comment, a line break, an indent, or a dedent, or `None` when
+    /// none does.
     fn prev_non_trivia_token(&self, offset: TextSize) -> Option<&Token> {
-        let tokens = self.tokens();
-        tokens[..tokens.partition_point(|token| token.end() <= offset)]
-            .iter()
-            .rfind(|token| {
-                !token.kind().is_trivia()
-                    && !matches!(
-                        token.kind(),
-                        TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
-                    )
-            })
+        self.tokens().before(offset).iter().rfind(|token| {
+            !token.kind().is_trivia()
+                && !matches!(
+                    token.kind(),
+                    TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
+                )
+        })
     }
 
     /// Returns the start-ascending ranges of the comment-free literals
