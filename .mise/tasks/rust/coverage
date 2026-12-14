@@ -1,5 +1,7 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Generate the merged Rust LCOV report"
+#MISE outputs     = ["target/lcov.info"]
+#MISE sources     = ["@group:rust"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
