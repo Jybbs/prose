@@ -23,7 +23,7 @@ baseline_tree() {
 }
 
 built_binary() {
-  local profile="${PROSE_DELTA_PROFILE:-probe}"
+  local profile="${PROSE_DELTA_PROFILE:-profiling}"
   grep -q "^\[profile\.$profile\]" Cargo.toml || {
     echo "$PWD defines no $profile profile, building release instead" >&2
     profile=release

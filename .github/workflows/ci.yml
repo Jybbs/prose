@@ -55,12 +55,9 @@ jobs:
           - task       : rust:lint
             name       : 📎 Clippy
             shared-key : prose-clippy
-          - task       : rust:build
-            name       : 🗜️ Build
-            shared-key : &debug-key prose-debug
           - task       : rust:suite
             name       : 🪚 Suite
-            shared-key : *debug-key
+            shared-key : &debug-key prose-debug
           - task       : rust:proof corpus
             name       : 🥃 Proof · Corpus
             shared-key : *debug-key

@@ -3,5 +3,7 @@
 #MISE depends     = ["site:bake"]
 #MISE description = "Draw the README's Start Here cards in each color scheme as SVG with `satori`"
 #MISE dir         = "site"
+#MISE outputs     = ["public/readme/*.svg"]
+#MISE sources     = ["@group:site", "!public/readme/*"]
 
 bun .vitepress/lib/readme/cards.ts

@@ -211,7 +211,7 @@ def delta(
         'binary="${CARGO_TARGET_DIR:-$PWD/target}/probe/$8"\n'
         'case "$*" in\n'
         '  "$probe --bin prose --message-format json-render-diagnostics'
-        ' --profile probe")\n'
+        ' --profile profiling")\n'
         '    mkdir -p "${binary%/*}"\n'
         '    [ -e "$binary" ] || install -m 755 crate/src/formatter "$binary"\n'
         "    ;;\n"
@@ -251,7 +251,7 @@ def delta(
             "corpus/module.py"             : "x = ''\n",
             "corpus/pkg/inner.py"          : "x = ''\n",
             "corpus/pkg/outer.py"          : "x = ''\n",
-            "upstream/Cargo.toml"          : "[profile.probe]\n",
+            "upstream/Cargo.toml"          : "[profile.profiling]\n",
             "upstream/crate/src/formatter" : formatter("main")
         }
     )
