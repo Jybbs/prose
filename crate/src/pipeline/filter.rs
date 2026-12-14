@@ -17,8 +17,9 @@ pub(crate) fn prepared_groups(rule: &dyn Rule, source: &Source) -> Vec<Vec<Edit>
     prepared(rule, source, rule.apply(source))
 }
 
-/// The fix groups `rule` reports over `source` as written, with the
-/// suppressed and empty ones removed.
+/// The fix groups `rule` reports over `source` as written in place of
+/// `apply`'s, with the suppressed and empty ones removed, `None` where
+/// the rule reports `apply`'s.
 pub(super) fn reported_groups(rule: &dyn Rule, source: &Source) -> Option<Vec<Vec<Edit>>> {
     rule.as_written(source)
         .map(|groups| prepared(rule, source, groups))

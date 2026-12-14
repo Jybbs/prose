@@ -204,9 +204,9 @@ impl Rule for ReflowCalls {
     }
 
     /// The groups a walk that measures each callee as written edits,
-    /// where a call measured from its rejoined callee edits, since
-    /// `reflow-collections` writes that rejoin and the next trip reaches
-    /// the call's edit.
+    /// where the walk measures some call's `(` from the rejoined form
+    /// of its callee, since `reflow-collections` writes that rejoin in
+    /// the same run. `None` where no call takes that measure.
     fn as_written(&self, source: &Source) -> Option<Vec<Vec<Edit>>> {
         let rejoined = Cell::new(false);
         self.walk(source, Reach::Module, None, Some(&rejoined));

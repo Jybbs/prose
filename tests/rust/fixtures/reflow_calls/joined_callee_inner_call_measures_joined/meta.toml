@@ -1,5 +1,8 @@
 [docs]
 canonical   = false
 previewable = true
-title       = "T"
-description = "D"
+title       = "A Callee Opened by a Rejoining List Through an Inner Call Measures Its Parenthesis Joined"
+
+description = '''
+Inside a function, `[first_item, second_item]` opens the callee of `run(...)` through the inner call `.get()` and arrives broken across two rows, ahead of an argument list already written one per row. **The list rejoins onto one row and the arguments take the indent of the exploded form in the same run**, because [[reflow-calls]] measures the `(` at the column it reaches once [[reflow-collections]] rejoins the list, `total = [first_item, second_item].get().run(`.
+'''

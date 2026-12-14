@@ -1,5 +1,8 @@
 [docs]
 canonical   = false
 previewable = true
-title       = "T"
-description = "D"
+title       = "A Callee Opened by a Broken List Leaves a One-Row Argument List as Written"
+
+description = '''
+Inside a function, `[first_item, second_item]` arrives broken across two rows ahead of `run(gamma, delta)`, written on one row. **[[reflow-calls]] leaves the arguments on their row and [[reflow-collections]] lays the list out across rows instead**, since the rejoined row, `total = [first_item, second_item].run(gamma, delta)`, runs past the 48-column budget.
+'''

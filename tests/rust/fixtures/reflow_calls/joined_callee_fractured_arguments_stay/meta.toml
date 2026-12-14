@@ -1,5 +1,8 @@
 [docs]
 canonical   = false
 previewable = true
-title       = "T"
-description = "D"
+title       = "A Callee Opened by a Broken List Rejoins a Fractured Argument List"
+
+description = '''
+Inside a function, `[first_item, second_item]` arrives broken across two rows ahead of `run(gamma,`, whose `delta)` sits on a row of its own. **[[reflow-calls]] rejoins the arguments onto the `run(` row and [[reflow-collections]] lays the list out across rows**, since a fractured argument list keeps the measure from the callee's last row.
+'''
