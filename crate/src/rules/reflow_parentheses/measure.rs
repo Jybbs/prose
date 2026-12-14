@@ -24,7 +24,7 @@ use crate::{
         },
         layout::{is_layoutable, item_indent},
         slots::starting_within,
-        splice::splice_preserves_tree,
+        splice::edits_preserve_tree,
         tokens::string_run_breaks,
         walk::{Interpolations, any_over_expr_within},
     },
@@ -293,17 +293,15 @@ impl Shedder<'_> {
         }
     }
 
-    /// The deletion spans shedding `candidate` in place, leaving its
-    /// breaks where the source wrote them: the opening paren with the
-    /// horizontal whitespace around it up to a break on either side, and
-    /// the span from the interior's end through the closing paren. `None`
-    /// where the splice does not preserve the statement tree, the shape a
-    /// pair outside any enclosing bracket takes once its boundary break
-    /// loses the paren that licensed it.
-    pub(super) fn shed_in_place_spans(
-        &self,
-        candidate: &Candidate,
-    ) -> Option<(TextRange, TextRange)> {
+    /// The edits shedding `candidate` in place, leaving its breaks where
+    /// the source wrote them: the opening paren with the horizontal
+    /// whitespace around it up to a break on either side, and the span
+    /// from the interior's end through the closing paren. `None` where
+    /// the removals, read beside every in-place removal the pass already
+    /// made, do not preserve the statement tree, the shape a pair
+    /// outside any enclosing bracket takes once its boundary break loses
+    /// the paren that licensed it.
+    pub(super) fn shed_in_place_edits(&self, candidate: &Candidate) -> Option<[Edit; 2]> {
         let Candidate { inner, pair, .. } = *candidate;
         let text = self.source.text();
         let after = &text[pair.start().to_usize() + 1..];
@@ -316,10 +314,14 @@ impl Shedder<'_> {
             let leading = before.text_len() - before.trim_whitespace_end().text_len();
             open = TextRange::new(open.start() - leading, open.end());
         }
-        let close = TextRange::new(inner.end(), pair.end());
-        let bare = self.source.slice(TextRange::new(open.end(), close.start()));
-        splice_preserves_tree(self.source, pair, &candidate.flush.padded(bare))
-            .then_some((open, close))
+        let removals = candidate
+            .flush
+            .flanking(open, TextRange::new(inner.end(), pair.end()));
+        let mut landed = self.in_place.clone();
+        for removal in &removals {
+            insert_edit(&mut landed, removal.clone());
+        }
+        edits_preserve_tree(self.source, pair, &landed).then_some(removals)
     }
 }
 
