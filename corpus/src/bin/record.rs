@@ -140,9 +140,6 @@ mod tests {
     #[test]
     fn syntax_error_keeps_a_null_code_and_the_filename_without_the_prefix() {
         let input = r#"{"kind":"syntax_error","end_location":{"row":1,"column":2},"filename":"/stage/a.py","location":{"row":1,"column":1},"message":"m"}"#;
-        assert_eq!(
-            reduced(input),
-            "{\"code\":null,\"filename\":\"a.py\"}\n"
-        );
+        assert_eq!(reduced(input), "{\"code\":null,\"filename\":\"a.py\"}\n");
     }
 }
