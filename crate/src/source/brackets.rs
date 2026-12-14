@@ -42,8 +42,7 @@ impl Source {
         let tokens = self.tokens();
         tokens[..tokens.partition_point(|token| token.end() <= offset)]
             .iter()
-            .rev()
-            .find(|token| {
+            .rfind(|token| {
                 !token.kind().is_trivia()
                     && !matches!(
                         token.kind(),
