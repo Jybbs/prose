@@ -1,0 +1,8 @@
+[docs]
+canonical   = false
+previewable = true
+title       = "A Callee Whose Rejoined Row Overflows Keeps Its Parenthesis Where It Was Written"
+
+description = '''
+Inside a function, `[item.name for item in fetch()]` opens the callee of `.third(...)` and arrives broken across two rows. **The comprehension stays broken and the arguments keep the indent the written row gives them**, because [[reflow-collections]] rejoins it only where the whole row, through the later calls, fits, so [[reflow-calls]] measures the `(` at the column of the written row rather than at a rejoined column the row never reaches.
+'''

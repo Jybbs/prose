@@ -99,6 +99,11 @@ impl<'a> Batch<'a> {
         overlapping(self.edits.iter().merge(edits))
     }
 
+    /// True where no rule has joined.
+    pub(super) fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
     /// Adds a member, merging its sorted `edits` into the held ones.
     pub(super) fn push(&mut self, seat: usize, rule: &'a dyn Rule, edits: Vec<Edit>) {
         self.members.push((seat, rule));
@@ -130,10 +135,15 @@ impl Spliceable {
     }
 
     /// `rule`'s surviving fix groups over `source`, `None` where none
-    /// survives. A byte-identical duplicate among their edits is the
-    /// signature of a walk reaching one node twice.
+    /// survives.
     pub(super) fn of(rule: &dyn Rule, source: &Source) -> Option<Self> {
-        let groups = prepared_groups(rule, source);
+        Self::from_groups(rule, prepared_groups(rule, source))
+    }
+
+    /// The surviving fix `groups` of `rule` over a buffer, `None` where
+    /// none survives. A byte-identical duplicate among their edits is the
+    /// signature of a walk reaching one node twice.
+    pub(super) fn from_groups(rule: &dyn Rule, groups: Vec<Vec<Edit>>) -> Option<Self> {
         if groups.is_empty() {
             return None;
         }

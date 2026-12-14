@@ -1,0 +1,4 @@
+code-line-length = 48
+
+[harness]
+rules = ["reflow-calls", "reflow-collections", "align-equals", "reflow-parentheses"]

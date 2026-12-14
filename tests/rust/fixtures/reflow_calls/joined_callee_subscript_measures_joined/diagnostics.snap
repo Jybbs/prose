@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_calls/joined_callee_subscript_measures_joined/input.py
+---
+reflow-collections@37..50

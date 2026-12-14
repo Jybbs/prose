@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Run every Rust suite except the two corpus gates and `prose_wasm`"
+#MISE sources     = ["@group:rust"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 

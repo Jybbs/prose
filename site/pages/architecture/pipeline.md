@@ -104,7 +104,7 @@ The last three are rule-authoring bugs rather than conditions a consumer recover
 
 ## Determinism
 
-Rule order is fixed and the same on every run, so a given source and configuration always produce the same output, and the [**Pipeline Order**](/reference/pipeline-order) reference covers where the registry pins that order and why each rule sits where it does. The pipeline runs no two rules of one *Source* in parallel, whereas parallelism across sources *(two files at once)* belongs to the path-mode CLI, which the walker drives above the pipeline rather than inside it.
+Rule order is fixed and the same on every run, so a given source and configuration always produce the same output, and the [**Pipeline Order**](/reference/pipeline-order) reference covers where the registry pins that order and why each rule sits where it does. The pipeline applies the edits of no two rules to one *Source* at once, though it reads the rules concurrently where it only collects findings *(`diagnose`, and the settle check)*, and it returns them in rule order. Parallelism across sources *(two files at once)* belongs to the path-mode CLI, which the walker drives above the pipeline.
 
 ## Independent Rules Share a Parse
 

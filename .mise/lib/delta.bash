@@ -1,5 +1,5 @@
 baseline_binary() {
-  (cd "$1" && unset CARGO_TARGET_DIR && built_binary)
+  (cd "$1" && unset CARGO_TARGET_DIR && PROSE_BASELINE_BUILD=1 built_binary)
 }
 
 baseline_label() {
@@ -17,7 +17,7 @@ baseline_root() {
 }
 
 built_binary() {
-  local profile="${PROSE_DELTA_PROFILE:-probe}"
+  local profile="${PROSE_DELTA_PROFILE:-profiling}"
   grep -q "^\[profile\.$profile\]" Cargo.toml || {
     echo "$PWD defines no $profile profile, building release instead" >&2
     profile=release
@@ -44,9 +44,7 @@ format_side() {
     > "$work/prose.toml"
   "$binary" format --no-cache --output-format json "$work" \
     2> "$record.log" \
-    | jq --arg stage "$work/" -c '
-        if .kind == "summary" then select(.schema_version == 1)
-        else {code, filename: (.filename | ltrimstr($stage))} end' \
+    | "$reducer" "$work/" \
     > "$record.ndjson" || status=$?
   (( status <= 4 )) || fail_width "$binary exited $status" "$width" "$record"
   jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
@@ -58,8 +56,9 @@ format_side() {
 }
 
 format_widths() {
-  local target="$1" pair pid pids=() width work failed=0
+  local target="$1" pair pid pids=() reducer width work failed=0
   shift
+  reducer=$(probe_binary record probe --quiet) || return
   for width in $(delta_widths); do
     for pair in "$@"; do
       printf '%s at width %s\n' "${pair%%=*}" "$width"
