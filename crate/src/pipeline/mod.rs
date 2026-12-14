@@ -44,6 +44,10 @@ pub(crate) use filter::prepared_groups;
 use filter::settled_lints;
 pub(crate) use held::Held;
 
+/// The fix groups each seat's rule held against one buffer, indexed by
+/// seat, `None` for a rule no pass read against it.
+type SeatGroups = Vec<Option<Vec<Vec<Edit>>>>;
+
 /// How many trips through the enabled rules a run takes before it stops
 /// with a rule still editing. The deepest of 567,444 generated layouts
 /// settles in three.
@@ -114,15 +118,22 @@ impl Pipeline {
 
     /// The diagnostics [`diagnose`](Self::diagnose) collects, paired
     /// with the seat of the first rule holding a fix group against
-    /// `source`, or `None` where no rule holds one. A fold over this
-    /// same buffer reaches its first edit at that seat, and a `None`
-    /// leaves that fold nothing to apply.
-    fn diagnosed(&self, source: &Source) -> (Vec<Diagnostic>, Option<usize>) {
-        if source.suppression_map().file_is_suppressed() {
-            return (Vec::new(), None);
-        }
+    /// `source`, or `None` where no rule holds one, and, where `retain`
+    /// is set, the fix groups each seat's rule held, `None` for a seat
+    /// the pass left unread. A fold over this same buffer reaches its
+    /// first edit at that seat, and a `None` leaves that fold nothing to
+    /// apply.
+    fn diagnosed(
+        &self,
+        source: &Source,
+        retain: bool,
+    ) -> (Vec<Diagnostic>, Option<usize>, SeatGroups) {
         let mut diagnostics = Vec::new();
         let mut edits_at = None;
+        let mut held = vec![None; if retain { self.rules.len() } else { 0 }];
+        if source.suppression_map().file_is_suppressed() {
+            return (diagnostics, edits_at, held);
+        }
         let read = read_each(&self.rules, |rule| {
             rule.reports_as_written()
                 .then(|| prepared_groups(&**rule, source))
@@ -137,16 +148,24 @@ impl Pipeline {
             if !groups.is_empty() {
                 edits_at.get_or_insert(seat);
             }
+            if retain {
+                held[seat] = Some(groups.clone());
+            }
             if reports {
                 diagnostics.extend(format_diagnostics(&**rule, groups));
             }
         }
         diagnostics.extend(settled_lints(&self.rules, source));
-        (diagnostics, edits_at)
+        (diagnostics, edits_at, held)
     }
 
     /// Folds the rules seated in `seats` over `source` in batches, each
     /// checked against `gate` where it is set.
+    ///
+    /// `held` carries the fix groups a diagnose pass computed against
+    /// `source`. Until a close splices a member, each rule takes its
+    /// groups from there instead of reading the buffer again, and every
+    /// rule behind such a close reads the buffer.
     ///
     /// # Errors
     ///
@@ -159,9 +178,11 @@ impl Pipeline {
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
         gate: Option<Target>,
+        held: Option<&SeatGroups>,
     ) -> Result<Source, PipelineError> {
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
+        let mut opening = held;
         for (seat, rule) in seats.clone().zip(&self.rules[seats]) {
             let joins = match self.sharing {
                 Sharing::Always => true,
@@ -169,12 +190,20 @@ impl Pipeline {
                 Sharing::Never => false,
             };
             if !joins {
+                if !batch.is_empty() {
+                    opening = None;
+                }
                 source = batch.close(source, gate, replays)?;
             }
-            let Some(mut spliceable) = Spliceable::landing(&**rule, &source) else {
+            let landing = match opening.and_then(|groups| groups[seat].clone()) {
+                Some(groups) => Spliceable::from_groups(&**rule, groups).filter(Spliceable::lands),
+                None => Spliceable::landing(&**rule, &source),
+            };
+            let Some(mut spliceable) = landing else {
                 continue;
             };
             if batch.conflicts_with(&spliceable.edits) {
+                opening = None;
                 source = batch.close(source, gate, replays)?;
                 let Some(reread) = Spliceable::landing(&**rule, &source) else {
                     continue;
@@ -224,30 +253,36 @@ impl Pipeline {
         source: Source,
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
+        held: Option<&SeatGroups>,
     ) -> Result<Source, PipelineError> {
         let gate = self.gate(&source);
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
-            return self.fold_batches(source, diagnostics, seats, gate);
+            return self.fold_batches(source, diagnostics, seats, gate, held);
         };
         let entry = source.entry_buffer();
         let kept = diagnostics.as_deref().map_or(0, Vec::len);
-        if let Ok(folded) =
-            self.fold_batches(source, diagnostics.as_deref_mut(), seats.clone(), None)
-            && folded.semantic_error(target).is_none()
+        if let Ok(folded) = self.fold_batches(
+            source,
+            diagnostics.as_deref_mut(),
+            seats.clone(),
+            None,
+            held,
+        ) && folded.semantic_error(target).is_none()
         {
             return Ok(folded);
         }
         if let Some(collected) = diagnostics.as_deref_mut() {
             collected.truncate(kept);
         }
-        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target))
+        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target), held)
     }
 
     /// Folds the rules over `source` in trips, the first opening at seat
     /// `first` and each later one at the top, until a trip leaves the text
-    /// as it read it. Returns the source beside true where every trip
-    /// this pipeline allows edited, the text standing as the last one
-    /// left it.
+    /// as it read it. Returns the source, true where every trip this
+    /// pipeline allows edited, and where the last trip's diagnostics
+    /// open in `diagnostics`, the text standing as the last trip left
+    /// it.
     ///
     /// # Errors
     ///
@@ -258,18 +293,25 @@ impl Pipeline {
         mut source: Source,
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         first: usize,
-    ) -> Result<(Source, bool), PipelineError> {
-        let mut opened = first;
+        held: Option<&SeatGroups>,
+    ) -> Result<(Source, bool, usize), PipelineError> {
+        let (mut opened, mut held) = (first, held);
+        let mut last_trip_at = 0;
         for _ in 0..self.trips {
+            last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
             let entry = source.source_file().clone();
-            source =
-                self.fold_rules(source, diagnostics.as_deref_mut(), opened..self.rules.len())?;
+            source = self.fold_rules(
+                source,
+                diagnostics.as_deref_mut(),
+                opened..self.rules.len(),
+                held.take(),
+            )?;
             if source.text() == entry.source_text() {
-                return Ok((source, false));
+                return Ok((source, false, last_trip_at));
             }
             opened = 0;
         }
-        Ok((source, true))
+        Ok((source, true, last_trip_at))
     }
 
     /// Returns the target each rule's output is checked against, or
@@ -343,7 +385,7 @@ impl Pipeline {
     /// diagnostics, both filtered through the suppression map exactly as
     /// [`run`](Self::run) filters them.
     pub fn diagnose(&self, source: &Source) -> Vec<Diagnostic> {
-        self.diagnosed(source).0
+        self.diagnosed(source, false).0
     }
 
     /// A rendering of every rule's settings, equal for two pipelines
@@ -374,8 +416,8 @@ impl Pipeline {
         if source.suppression_map().file_is_suppressed() {
             return Ok(source);
         }
-        self.fold_trips(source, None, 0)
-            .map(|(formatted, _)| formatted)
+        self.fold_trips(source, None, 0, None)
+            .map(|(formatted, ..)| formatted)
     }
 
     /// Rewrites `source` through the rules seated in `seats` once,
@@ -395,7 +437,7 @@ impl Pipeline {
         source: Source,
         seats: Range<usize>,
     ) -> Result<Source, PipelineError> {
-        self.fold_rules(source, None, seats)
+        self.fold_rules(source, None, seats, None)
     }
 
     /// Returns every registered rule's id in a stable order.
@@ -486,10 +528,19 @@ impl Pipeline {
             return Ok((source, Vec::new(), Trips::default()));
         }
         let mut diagnostics = Vec::new();
-        let (source, capped) = self.fold_trips(source, Some(&mut diagnostics), 0)?;
+        let (source, capped, last_trip_at) =
+            self.fold_trips(source, Some(&mut diagnostics), 0, None)?;
         let fired = fired_rules(&diagnostics);
         diagnostics.extend(settled_lints(&self.rules, &source));
-        Ok((source, diagnostics, Trips { capped, fired }))
+        Ok((
+            source,
+            diagnostics,
+            Trips {
+                capped,
+                fired,
+                last_trip_at,
+            },
+        ))
     }
 
     /// What the settle check reads off one walk over `source`, where the
@@ -592,6 +643,9 @@ pub struct Trips {
     pub capped: bool,
     /// The rules that edited on any trip.
     pub fired: BTreeSet<RuleId>,
+    /// Where the last trip's diagnostics open in the list
+    /// [`Pipeline::run`] returns, 0 from every other path.
+    pub last_trip_at: usize,
 }
 
 /// The format diagnostics `rule`'s surviving fix groups emit, one per

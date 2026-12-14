@@ -10,7 +10,8 @@ Lists every pin behind its newest release as one Markdown table, then
 tries the lifts in a scratch clone under `--try` and writes them under
 `--write`. A second table lists each newer release a cooldown holds back,
 under mise's `minimum_release_age`, Cargo's `global-min-publish-age`, Bun's
-`minimumReleaseAge`, or uv's `exclude-newer`, beside the time each clears.
+`minimumReleaseAge`, uv's `exclude-newer`, or `pinact`'s `--min-age`, beside
+the time each clears.
 
 A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
@@ -31,11 +32,14 @@ left to hold back, ends the trial with a report that the failure remains
 with every major lift held back. Where holding back two or more major lifts
 passes, it retries with each one held back in turn and stops at the first
 that passes, keeping every major lift held back where none does. `--write`
-writes each lift into its homes, locks and installs each tool a lifted mise
-pin names, moves each lifted package in its manager's lockfile, and runs
-`mise relock`, taking the holds the trial settles on when `--try` is given
-too. `--hold <pin>` leaves a pin where it stands, and a name the table omits
-exits 2 before any trial or write.
+moves each tool through `mise upgrade --bump`, each site package through
+`bun update --latest`, and each action not written through a YAML anchor
+through `pinact`, each under its own release window, then writes every other
+pin into its homes, locks and installs each tool a lifted mise pin names,
+moves each lifted package in its manager's lockfile, and runs `mise relock`,
+taking the holds the trial settles on when `--try` is given too. `--hold
+<pin>` leaves a pin where it stands, and a name the table omits exits 2
+before any trial or write.
 """
 
 from argparse           import ArgumentParser
@@ -62,7 +66,6 @@ from subprocess     import PIPE, STDOUT, run
 from sys            import stderr
 from tarfile        import open as open_tar
 from tempfile       import TemporaryDirectory
-from time           import sleep
 from tomlkit        import parse
 from tomllib        import loads as from_toml
 from typing         import TextIO
@@ -74,7 +77,7 @@ AGENT        = "prose lock:lift (https://github.com/Jybbs/prose)"
 CARGO_REPORT = ("cargo", "update", "--dry-run", "--verbose")
 CONFIG       = ".mise/config.toml"
 COVERED      = {"bun", "cargo", "mise", "uv"}
-CRATES       = "https://crates.io/api/v1/crates"
+CRATES       = "https://index.crates.io"
 DEPENDENCIES = [
     ("workspace", "dependencies"),
     ("build-dependencies",),
@@ -91,12 +94,13 @@ ECOSYSTEMS = {
 }
 INPUTS = {"maturin-version": ("maturin", ""), "wranglerVersion": ("wrangler", "npm")}
 LOGS   = Path(".cache/lift")
+PINACT = 3
 PYPI   = "https://pypi.org/pypi"
 RUFF   = "ruff"
 SCRIPT_BLOCK = r"(?m)^# /// script$\s(?P<content>(?:^#(?:| .*)$\s)+)^# ///$"
 SPANS        = ("days", "hours", "minutes", "seconds", "weeks")
 USES         = (
-    r"uses\s*:\s*(?:&[\w-]+\s+)?(?P<repo>[\w.-]+/[\w.-]+)(?:/[\w./-]*)?"
+    r"uses\s*:\s*(?P<anchor>&[\w-]+\s+)?(?P<repo>[\w.-]+/[\w.-]+)(?:/[\w./-]*)?"
     r"@(?P<written>[0-9a-f]{40})\b"
 )
 
@@ -149,14 +153,16 @@ class Pin:
     a manager whose report covers the pin (`bun`, `cargo`, `mise`, `uv`), a
     registry read for the pin alone (`action`, `npm`, `pypi`), or empty for
     a home that follows the rest of its row. A pin the lockfile alone holds
-    carries no home.
+    carries no home. An action whose `uses` line carries a YAML anchor is
+    marked, since `pinact` leaves it unchanged.
     """
 
-    home    : Home | None
-    name    : str
-    package : str
-    source  : str
-    written : str
+    home     : Home | None
+    name     : str
+    package  : str
+    source   : str
+    written  : str
+    anchored : bool = False
 
     @property
     def covered(self) -> bool:
@@ -188,6 +194,19 @@ class Pin:
         `None` where another home or the lockfile alone holds it.
         """
         return self.home.path if self.home and self.home.path.endswith(".py") else None
+
+    @property
+    def upgraded(self) -> bool:
+        """
+        Checks whether a command writes this pin, which is `mise upgrade
+        --bump` for every mise tool but the `ruff` tool that moves with its
+        crates, and `pinact` for every action whose `uses` line carries no
+        YAML anchor, which it leaves unchanged.
+        """
+        return (
+            self.source == "mise" and self.name != RUFF
+            or self.source == "action" and not self.anchored
+        )
 
     @property
     def windowed(self) -> str:
@@ -226,10 +245,12 @@ class Pin:
         Lists each release a cooldown holds back from this pin, beside the
         time it clears. A crate's is the release Cargo's report names under
         `global-min-publish-age`, a tool's is each release newer than the
-        one mise's report gives under `minimum_release_age`, and a docs-site
-        or crate package's is each release newer than its manager's report
-        that is still younger than the window `window` reads. A prerelease
-        counts only for a pin standing on one.
+        one mise's report gives under `minimum_release_age`, an action's
+        is each release younger than `pinact`'s window above the newest
+        one that has cleared it, and a docs-site or crate package's is
+        each release newer than its manager's report that is still younger
+        than the window `window` reads. A prerelease counts only for a pin
+        standing on one.
         """
         if self.source == "cargo":
             if not (version := reports.withheld.get(self.reported)):
@@ -239,6 +260,16 @@ class Pin:
                 self.name,
                 version
             )]
+        if self.source == "action":
+            age   = f"{PINACT} days"
+            now   = datetime.now(UTC)
+            floor = release(self.package)
+            return [
+                Held(each.cleared(age), self.name, each.version)
+                for each in published(self.package)
+                if (each.cleared(age) or now) > now
+                if not floor or ordered(each.version) > ordered(floor.version)
+            ]
         if (
             self.windowed not in {"bun", "mise", "uv"}
             or (self.source == "uv" and self.script)
@@ -271,18 +302,20 @@ class Pin:
         Looks up the release of this pin's package at `version`, or its
         newest release where no version is given, beside when its registry
         says it was published, where a docs-site package without a version
-        is its newest stable release its window has cleared. A tool's
-        time is the `created_at` mise lists for it, a crate's comes from
-        crates.io, an npm package's from its registry's `time` map, and a
-        Python package's from the earliest file PyPI lists.
+        is its newest stable release its window has cleared. A tool's time
+        is the `created_at` mise lists for it, a crate's comes from the
+        `pubtime` the crates.io sparse index serves, an npm package's from
+        its registry's `time` map, and a Python package's from the earliest
+        file PyPI lists.
         """
         if self.source == "mise":
             found = (each for each in self.releases() if each.version == version)
             return next(found, Release(version))
         if self.source == "cargo":
-            sleep(1)
-            document = fetched(f"{CRATES}/{self.package}/{quote(version)}")
-            return Release(version, stamp(document["version"]["created_at"]))
+            lines = downloaded(index(self.package)).decode().splitlines()
+            found = (from_json(line) for line in lines)
+            entry = next(each for each in found if each["vers"] == version)
+            return Release(version, stamp(entry.get("pubtime")))
         if self.source in {"bun", "npm"}:
             document = packument(self.package)
             now      = datetime.now(UTC)
@@ -523,7 +556,7 @@ class Lift:
         return {
             (pin.home, self.targets[pin.written], pin.written)
             for pin in self.pins
-            if pin.home
+            if pin.home and not pin.upgraded
         }
 
     @property
@@ -544,12 +577,14 @@ class Lift:
     def action(cls, pins: list[Pin], repo: str) -> "Lift | None":
         """
         Builds the row moving every home of the `repo` action from the
-        commit it pins to the commit its latest release tags, each shown as
-        the most specific tag naming it.
+        commit it pins to the commit tagged by its newest release that
+        `pinact`'s window has cleared, each shown as the most specific tag
+        naming it, giving `None` where no release has cleared it.
         """
-        commit  = agreed(repo, pins)
-        tags    = tagged(repo)
-        latest  = release(repo)
+        commit = agreed(repo, pins)
+        tags   = tagged(repo)
+        if not (latest := release(repo)):
+            return None
         current = max(
             (tag for tag, sha in tags.items() if sha == commit),
             default = commit[:12],
@@ -603,6 +638,18 @@ class Lift:
             if ordered(patched["identifier"]) <= ordered(self.newest)
         )
         return replace(self, alerts=cleared)
+
+    def moved_to(self, version: str) -> "Lift":
+        """
+        Builds this row with every home of its pins moving to `version`, as
+        each home writes it.
+        """
+        return replace(
+            self,
+            targets = {
+                pin.written: pin.home.shown(version) for pin in self.pins if pin.home
+            }
+        )
 
     @classmethod
     def of(cls, name: str, pins: list[Pin], reports: Reports) -> "Lift | None":
@@ -804,6 +851,44 @@ def flagged(option: str, values: set[str]) -> list[str]:
     return [each for value in sorted(values) for each in (option, value)]
 
 
+def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[Lift]:
+    """
+    Moves each of `lifts` holding a pin of `source` whose package `versions`
+    names to that version, so every home of the row follows the version the
+    command of that source wrote.
+    """
+    return [
+        lift.moved_to(versions[pin.package])
+        if (
+            pin := next(
+                (
+                    each for each in lift.pins
+                    if each.source == source and each.package in versions
+                ),
+                None
+            )
+        )
+        else lift
+        for lift in lifts
+    ]
+
+
+def index(crate: str) -> str:
+    """
+    Builds the URL of `crate`'s file in the crates.io sparse index, which
+    shards its path by the length and leading letters of the lowercased
+    name.
+    """
+    name = crate.lower()
+    if len(name) < 3:
+        shard = f"{len(name)}"
+    elif len(name) == 3:
+        shard = f"3/{name[0]}"
+    else:
+        shard = f"{name[:2]}/{name[2:4]}"
+    return f"{CRATES}/{shard}/{name}"
+
+
 def isolated(clone: Path, root: Path) -> dict[str, str]:
     """
     Builds the environment a command in `clone` runs under, which is this
@@ -956,13 +1041,36 @@ def toml(path: str) -> dict:
     return from_toml(read(path))
 
 
-def release(repo: str) -> Release:
+@cache
+def published(repo: str) -> list[Release]:
     """
-    Fetches the latest GitHub release of `repo`, its version being the tag
-    the release names.
+    Lists every published, non-prerelease GitHub release of `repo`, its
+    version being the tag the release names.
     """
-    latest = from_json(output("gh", "api", f"repos/{repo}/releases/latest"))
-    return Release(latest["tag_name"], stamp(latest["published_at"]))
+    return [
+        Release(each["tag_name"], stamp(each["published_at"]))
+        for page in from_json(
+            output("gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases")
+        )
+        for each in page
+        if not each["draft"] and not each["prerelease"]
+    ]
+
+
+def release(repo: str) -> Release | None:
+    """
+    Picks the highest version among the releases of `repo` that `pinact`'s
+    window has cleared, as `pinact` does, giving `None` where none has.
+    """
+    now = datetime.now(UTC)
+    return max(
+        (
+            each for each in published(repo)
+            if (each.cleared(f"{PINACT} days") or now) <= now
+        ),
+        default = None,
+        key     = lambda each: ordered(each.version)
+    )
 
 
 def agreed(name: str, pins: list[Pin]) -> str:
@@ -1142,7 +1250,7 @@ def table() -> tuple[list[Lift], list[Held]]:
         grouped[pin.name].append(pin)
 
     cooled = {pin.reported: pin for pin in found if pin.windowed in {
-        "bun", "cargo", "mise", "uv"
+        "action", "bun", "cargo", "mise", "uv"
     }}
     with ThreadPoolExecutor() as pool:
         newer = pool.map(lambda pin: pin.held(reports), cooled.values())
@@ -1257,6 +1365,72 @@ def site_pins() -> list[Pin]:
     ]
 
 
+def upgraded(lifts: list[Lift]) -> list[Lift]:
+    """
+    Moves each tool, site package, and Action the `lifts` name through
+    the command that owns it, which is `mise upgrade --bump`, `bun update
+    --latest`, and `pinact run --update --min-age 3`, each under its own
+    release window, and reads back the version each command wrote, so every
+    other home of the row follows it. A site package on a prerelease stays
+    with the lift, since `bun update --latest` keeps its prerelease track,
+    and a site package's manifest keeps its own layout.
+    """
+    moved = [pin for lift in lifts for pin in lift.pins]
+    if tools := {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}:
+        output("mise", "upgrade", "--bump", *sorted(tools))
+        lifts = followed(
+            lifts    = lifts,
+            source   = "mise",
+            versions = {
+                pin.package: pin.written
+                for pin in mise_pins()
+                if pin.package in tools
+            }
+        )
+
+    if actions := {pin.package for pin in moved if pin.source == "action"}:
+        output(
+            "mise",
+            "x",
+            "--",
+            "pinact",
+            "run",
+            "--update",
+            "--min-age",
+            str(PINACT),
+            *flagged("--include", {f"^{escape(repo)}(/|$)" for repo in actions})
+        )
+        lifts = followed(
+            lifts    = lifts,
+            source   = "action",
+            versions = {
+                pin.package: pin.written
+                for pin in workflow_pins()
+                if pin.source == "action" and not pin.anchored
+            }
+        )
+
+    stable = {
+        pin.package for pin in moved
+        if pin.source == "bun" and not ordered(pin.written).is_prerelease
+    }
+    if not stable:
+        return lifts
+    path   = Path("site/package.json")
+    before = read(str(path))
+    output("bun", "update", "--latest", *sorted(stable), cwd="site")
+    after = from_json(read(str(path)))
+    path.write_text(before, encoding="utf-8")
+    chosen = after.get("dependencies", {}) | after.get("devDependencies", {})
+    return followed(
+        lifts    = lifts,
+        source   = "bun",
+        versions = {name: version.lstrip(
+            "^~"
+        ) for name, version in chosen.items() if name in stable}
+    )
+
+
 def waiting(held: list[Held]) -> str:
     """
     Renders the Markdown table listing each release in `held` beside when
@@ -1266,8 +1440,8 @@ def waiting(held: list[Held]) -> str:
     listed = padded([header, *(each.cells() for each in held)])
     return (
         "mise's `minimum_release_age`, Cargo's `global-min-publish-age`, bun's "
-        "`minimumReleaseAge`, and uv's `exclude-newer` hold "
-        f"these releases back from every write until each clears:\n\n{listed}"
+        "`minimumReleaseAge`, uv's `exclude-newer`, and `pinact`'s `--min-age` "
+        f"hold these releases back from every write until each clears:\n\n{listed}"
     )
 
 
@@ -1282,7 +1456,14 @@ def workflow_pins() -> Iterator[Pin]:
         for match in finditer(USES, text):
             repo = match["repo"]
             home = Home(path, pattern=rf"{escape(repo)}(?:/[\w./-]*)?@[0-9a-f]{{40}}")
-            yield Pin(home, repo, repo, "action", match["written"])
+            yield Pin(
+                home,
+                repo,
+                repo,
+                "action",
+                match["written"],
+                bool(match["anchor"])
+            )
         for key, (name, source) in INPUTS.items():
             for match in finditer(rf'\b{key}\s*:\s*"?v?(\d[^"\s]*)"?', text):
                 home = Home(path, pattern=rf"\b{key}\s*:\s*\S+")
@@ -1291,15 +1472,15 @@ def workflow_pins() -> Iterator[Pin]:
 
 def write(lifts: list[Lift]):
     """
-    Writes each of `lifts` into every home of its pins, locks and installs
-    the tools a lifted mise pin names, moves each lifted package in its
-    manager's lockfile under the written toolset, and runs `mise relock`.
-    Where the `python` pin moves, it removes the virtualenv the mise config
-    declares, which mise creates again on the new Python the next time it
-    loads the config.
+    Writes each of `lifts` into every home of its pins the commands of
+    `upgraded` leave, locks and installs the tools a lifted mise pin names,
+    moves each lifted package in its manager's lockfile under the written
+    toolset, and runs `mise relock`. Where the `python` pin moves, it
+    removes the virtualenv the mise config declares, which mise creates
+    again on the new Python the next time it loads the config.
     """
     edits = defaultdict(set)
-    for home, new, old in (edit for lift in lifts for edit in lift.edits):
+    for home, new, old in (edit for lift in upgraded(lifts) for edit in lift.edits):
         edits[home.path].add((home, new, old))
 
     for path, changes in sorted(edits.items()):
