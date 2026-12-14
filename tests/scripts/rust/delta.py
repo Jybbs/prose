@@ -82,7 +82,7 @@ def test_baseline_root_adds_no_worktree(
         )
     ]
 )
-def test_delta_adds_a_missing_main_worktree(
+def test_baseline_adds_a_missing_main_worktree(
     args     : tuple[str, ...],
     commands : tuple[tuple[str, ...], ...],
     delta    : Callable[..., CompletedProcess],
@@ -275,6 +275,30 @@ def test_delta_writes_its_scratch_under_the_project_root(
     assert not list(tmp_path.glob("prose-*"))
 
 
+def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Path):
+    """
+    Pins that the pristine tree holds every Python source of the corpus at
+    any depth, and nothing else.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
+        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
+        (corpus / name).write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    script = 'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"'
+    run(
+        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
+        check = True,
+        env   = {**environ, "stage": str(stage)}
+    )
+
+    pristine = (stage / ".git/pristine").read_text().strip()
+
+    assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
+        "a.py", "b.pyi", "c.pyw", "pkg/d.py"
+    ]
+
+
 def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path):
     """
     Pins that a `.gitignore` inside the corpus drops no Python source from
@@ -301,28 +325,4 @@ def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path
 
     assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
         "a.py", "build/gen.py"
-    ]
-
-
-def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
-    """
-    Pins that the stage's own index holds every Python source of the corpus
-    at any depth, and nothing else.
-    """
-    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
-    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
-        (corpus / name).parent.mkdir(exist_ok=True, parents=True)
-        (corpus / name).write_text("x = 1\n", encoding="utf-8")
-    stage.mkdir()
-    script = 'source "$1/.mise/lib/delta.bash"; stage_corpus "$2"'
-    run(
-        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
-        check = True,
-        env   = {**environ, "stage": str(stage)}
-    )
-
-    pristine = (stage / ".git/pristine").read_text().strip()
-
-    assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
-        "a.py", "b.pyi", "c.pyw", "pkg/d.py"
     ]

@@ -70,7 +70,7 @@ format_widths() {
   for width in $(delta_widths); do
     for pair in "$@"; do
       printf '%s at width %s\n' "${pair%%=*}" "$width"
-      work=$(scratch_dir "delta-${pair%%=*}-$width")
+      work=$(mktemp -d "$(cd "$stage" && pwd)/${pair%%=*}-$width.XXXXXX")
       staged archive "$(< "$stage/.git/pristine")" | tar -x -C "$work"
       format_side "${pair%%=*}" "${pair#*=}" "$width" "$target" "$work" &
       pids+=("$!")

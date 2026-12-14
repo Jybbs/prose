@@ -247,10 +247,19 @@ fn section(text: &str, empty: &str) -> String {
 mod tests {
     use super::*;
 
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            drop(fs_err::remove_dir_all(&self.0));
+        }
+    }
+
     #[test]
     fn diffstat_reads_base_to_head_and_caps_the_files() {
         let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
         fs_err::create_dir_all(&stage).unwrap();
+        let _scratch = Scratch(stage.clone());
         git(&stage, &["init", "-q"]).unwrap();
         for (side, text) in [("base", "x\n"), ("head", "x\ny\nz\n")] {
             for name in ["a", "b", "c", "d", "e", "f"] {
@@ -267,7 +276,6 @@ mod tests {
             width: "88".to_owned(),
         };
         let stat = report.diffstat().unwrap();
-        fs_err::remove_dir_all(&stage).unwrap();
 
         assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
         assert!(!stat.contains("(-)"), "{stat}");
