@@ -187,12 +187,13 @@ mod test {
         let stylesheet = Renderer::styled().stylesheet;
         let level = Level::ERROR;
         let mut buffer = StyledBuffer::new();
-        buffer.puts(0, 0, "abc", ElementStyle::Quotation);
-        buffer.puts(0, 3, "de", ElementStyle::LineNumber);
-        buffer.puts(0, 5, "f", ElementStyle::LineNumber);
+        buffer.puts(0, 0, "ab", ElementStyle::LineNumber);
+        buffer.puts(0, 2, "c", ElementStyle::Quotation);
+        buffer.puts(0, 3, "d", ElementStyle::Quotation);
+        buffer.puts(0, 4, "e", ElementStyle::LineNumber);
         let mut out = String::new();
         buffer.render(&level, &stylesheet, &mut out).unwrap();
         let (none, line_num) = (stylesheet.none, stylesheet.line_num);
-        assert_eq!(out, format!("abc{none:#}{line_num}def{line_num:#}"));
+        assert_eq!(out, format!("{line_num}ab{line_num:#}{none}cd{none:#}{line_num}e{line_num:#}"));
     }
 }

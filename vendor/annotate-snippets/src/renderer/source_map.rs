@@ -874,7 +874,7 @@ mod test {
         assert_eq!(map.get_line(7), Some("plain line"));
         assert_eq!(map.get_line(10), Some("\u{4e2d}\u{6587} end"));
         assert_eq!(map.get_line(13), None);
-        let spanned = map.span_to_lines(12..30);
+        let spanned = map.span_to_lines(11..30);
         assert_eq!(spanned.first().map(|i| i.line_index), Some(8));
         assert_eq!(char_to_byte("caf\u{e9}s", 4), Some(5));
         assert_eq!(char_to_byte("abc", 3), None);

@@ -2743,11 +2743,11 @@ mod test {
     #[test]
     fn draw_line_clips_ascii_like_the_char_walk() {
         let renderer = Renderer::plain();
-        let ascii = "a".repeat(40);
-        let wide = "\u{e9}".repeat(40);
-        let shapes = [(0, 40, 80), (0, 5, 10), (20, 25, 10), (35, 40, 10)];
-        for (span_left, span_right, term_width) in shapes {
-            let margin = Margin::new(0, span_left, span_right, 0, term_width, 40);
+        let ascii: String = (b'a'..=b'z').cycle().take(40).map(char::from).collect();
+        let wide = ascii.replace('a', "\u{e9}");
+        let shapes = [(0, 40, 0, 80), (0, 5, 0, 10), (20, 25, 0, 10), (35, 40, 0, 10), (30, 32, 40, 10)];
+        for (span_left, span_right, label_right, term_width) in shapes {
+            let margin = Margin::new(0, span_left, span_right, label_right, term_width, 40);
             let render = |source: &str| {
                 let mut buffer = StyledBuffer::new();
                 draw_line(&renderer, &mut buffer, source, 1, 0, 2, 4, 2, margin, false);
@@ -2769,6 +2769,8 @@ mod test {
             "\u{4e2d}\u{6587}",
             "a\u{7}b",
             "x\u{202e}y",
+            "a\u{1f}b",
+            "a\u{7f}b",
         ];
         for line in lines {
             let slow_width: usize = line.chars().map(char_width).sum();
