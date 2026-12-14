@@ -10,10 +10,9 @@ baseline_root() {
   local name="${1:-main}" tree
   tree="$name"
   [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$name"
-  [[ -d "$tree" ]] || {
-    echo "no baseline worktree at $tree, add it with git worktree add --detach" >&2
-    return 1
-  }
+  if [[ "$name" == main && ! -d "$tree" ]]; then
+    git worktree add --detach "$tree" main >&2 || return
+  fi
   git -C "$tree" rev-parse --show-toplevel
 }
 
