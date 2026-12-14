@@ -232,9 +232,7 @@ impl<'a> Exploder<'a> {
             return None;
         }
         let start = self.placed_column(root.start(), true);
-        let tail = self
-            .one_row
-            .row_tail(self.source, self.padding, root.end());
+        let tail = self.one_row.row_tail(self.source, self.padding, root.end());
         let form = self
             .one_row
             .rejoined(self.source, root, parent, start, tail)?;
