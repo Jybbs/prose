@@ -1,0 +1,12 @@
+---
+source: crate/tests/integration.rs
+expression: snapshot
+input_file: crate/tests/fixtures/reflow_parentheses/broken_subscript_receiver_beside_an_operand_holds_its_rows/input.py
+---
+value = (
+    table[alpha,
+        item.name].first(
+        fetch(alpha).value
+    )
+    or b
+)

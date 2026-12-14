@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "An Exploded Call On a Later Row Seats Past a Row Move"
+
+description = '''
+`compute(first_argument, second_argument)` explodes inside a list under `code-line-length = 34`, on a row below the one the block opens on. **Its arguments and closer move with the row the source wrote them against**, so a second run finds nothing to change.
+'''

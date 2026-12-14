@@ -34,7 +34,7 @@ mod rows;
 
 pub(crate) use blocks::{
     block_shift, carried_rows, frozen_rows, hanging_block_through, hung_block_through,
-    placed_block, shifted_block, spans_a_string_part,
+    placed_block, shifted_beside_written, shifted_block, spans_a_string_part,
 };
 pub(crate) use rows::{Seat, is_movable, seat};
 use rows::{hanging_travel, movable_floor, movable_rows, rows_beneath, shifted_rows};
@@ -136,6 +136,15 @@ fn ends_on_an_opener(tokens: impl Iterator<Item = (TokenKind, TextSize)>) -> boo
         .filter(|kind| !kind.is_trivia() && *kind != TokenKind::Unknown)
         .last()
         .is_some_and(is_opener)
+}
+
+/// Returns `true` where `block`'s first row ends on an opening bracket,
+/// the row its continuation rows hang from.
+pub(crate) fn opens_on_its_first_row(block: &str) -> bool {
+    block
+        .universal_newlines()
+        .next()
+        .is_some_and(|head| ends_on_an_opener(row_tokens(head.as_str())))
 }
 
 /// Lexes `row`, yielding the kind and start of each token ahead of the
@@ -261,6 +270,29 @@ mod tests {
         #[case] expected: Option<usize>,
     ) {
         assert_eq!(movable_floor(block, frozen), expected);
+    }
+
+    #[rstest]
+    #[case::no_written_span(&[], "f(\n     a,\n   )")]
+    #[case::empty_written_span(&[(3, 3)], "f(\n     a,\n   )")]
+    #[case::row_opening_inside_the_span(&[(2, 3)], "f(\n    a,\n   )")]
+    #[case::row_opening_where_the_span_ends(&[(3, 8)], "f(\n    a,\n  )")]
+    fn shifted_beside_written_moves_a_written_row_by_the_indent_alone(
+        #[case] written: &[(usize, usize)],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            shifted_beside_written("f(\n  a,\n)", Travel::rigid(3), written, 2),
+            expected
+        );
+    }
+
+    #[test]
+    fn shifted_beside_written_reads_the_rows_a_lone_carriage_return_splits() {
+        assert_eq!(
+            shifted_beside_written("f(\r  a,\r)", Travel::rigid(3), &[(2, 3)], 2),
+            "f(\r    a,\r   )"
+        );
     }
 
     #[rstest]
