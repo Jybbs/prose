@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_parentheses/quadrupled_call_argument_dropped_in_fold/input.py
+---
+result = fetch(alpha) and ready
