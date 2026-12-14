@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Broken Comprehension Receiver Beside an Operand Holds Its Rows"
+
+description = '''
+Under `code-line-length = 30`, the pair around `[item.name for item in fetch(alpha)].first(...)` and an `or` operand holds a comprehension receiver broken across rows. `fetch(alpha)` explodes past the budget, and **the receiver's rows keep their columns**, so the pair and `reflow-calls` agree on where each row sits and the file settles on the first run instead of moving a row right on every run.
+'''
