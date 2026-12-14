@@ -138,11 +138,7 @@ pub(crate) fn hanging_block_through<'s>(
         }
     }
     let landing = Landing::own_row(range.start(), indent);
-    let opens_a_bracket = block
-        .universal_newlines()
-        .next()
-        .is_some_and(|head| ends_on_an_opener(row_tokens(head.as_str())));
-    let travel = if opens_a_bracket {
+    let travel = if opens_on_its_first_row(&block) {
         hanging_travel(&block, &frozen, landing)?
     } else {
         let Some(floor) = movable_floor(&block, &frozen) else {
@@ -167,6 +163,31 @@ pub(crate) fn placed_block(source: &Source, range: TextRange, landing: Landing) 
         Some(travel) if !travel.is_still() => Cow::Owned(shifted_rows(block, travel, &frozen)),
         _ => Cow::Borrowed(block),
     }
+}
+
+/// `text`'s continuation rows moved per `travel`, except each row that
+/// opens inside one of `written`, which moves by `indent` alone. A
+/// `written` span is text laid out relative to indent zero, and a row
+/// starting where one ends belongs to it, since the span closes with
+/// that row's indent.
+pub(crate) fn shifted_beside_written(
+    text: &str,
+    travel: Travel,
+    written: &[(usize, usize)],
+    indent: usize,
+) -> String {
+    let inside: Vec<bool> = text
+        .universal_newlines()
+        .map(|line| {
+            let at = line.start().to_usize();
+            written
+                .iter()
+                .any(|&(lo, hi)| lo < hi && (lo..=hi).contains(&at))
+        })
+        .collect();
+    let outside: Vec<bool> = inside.iter().map(|row| !row).collect();
+    let moved = shifted_rows(text, travel, &inside);
+    shifted_rows(&moved, Travel::rigid(indent.cast_signed()), &outside)
 }
 
 /// `block`'s continuation rows moved per `travel`, every blank row

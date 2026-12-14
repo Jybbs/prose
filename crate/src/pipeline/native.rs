@@ -36,11 +36,13 @@ impl Pipeline {
     ///
     /// The first trip opens at the first rule the diagnose pass found
     /// editing and leaves every rule ahead of it to that pass, and a
-    /// buffer no rule edits skips the trips outright. No lint pass runs
-    /// against the rewritten buffer, leaving the reported diagnostics
-    /// resolved against the source as written. `check --validate` reads
-    /// this in place of the full [`run`](Self::run) and keeps the rewrite
-    /// for its settle check.
+    /// buffer no rule edits skips the trips outright. That trip's first
+    /// batch takes the fix groups the diagnose pass holds rather than
+    /// applying those rules again. No lint pass runs against the
+    /// rewritten buffer, leaving the reported diagnostics resolved
+    /// against the source as written. `check --validate` reads this in
+    /// place of the full [`run`](Self::run) and keeps the rewrite for its
+    /// settle check.
     ///
     /// # Errors
     ///
@@ -53,12 +55,13 @@ impl Pipeline {
         &self,
         source: Source,
     ) -> Result<(Source, Vec<Diagnostic>, Trips), PipelineError> {
-        let (diagnostics, edits_at) = self.diagnosed(&source);
+        let (diagnostics, edits_at, held) = self.diagnosed(&source, true);
         let Some(first) = edits_at else {
             return Ok((source, diagnostics, Trips::default()));
         };
         let mut fold = Vec::new();
-        let (formatted, capped, _) = self.fold_trips(source, Some(&mut fold), first)?;
+        let (formatted, capped, _) =
+            self.fold_trips(source, Some(&mut fold), first, Some(&held))?;
         let fired = fired_rules(&fold);
         Ok((
             formatted,
