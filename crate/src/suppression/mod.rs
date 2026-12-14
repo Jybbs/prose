@@ -28,7 +28,7 @@ mod parse;
 
 pub(crate) use directive::{Directive, Named, RuleEntry};
 use parse::directives;
-pub(crate) use parse::{is_directive_comment, is_keep_marker};
+pub(crate) use parse::{is_directive_comment, is_keep_marker, is_pragma_comment};
 
 /// Sorted byte-range lists for the `# prose: off` regions and the bare
 /// `# prose: skip` spans, beside every skip directive with the span it

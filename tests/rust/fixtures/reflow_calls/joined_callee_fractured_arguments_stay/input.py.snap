@@ -1,0 +1,9 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/joined_callee_fractured_arguments_stay/input.py
+---
+def build():
+    total = [
+        first_item, second_item
+    ].run(gamma, delta)

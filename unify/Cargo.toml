@@ -1,0 +1,23 @@
+[package]
+edition.workspace      = true
+license.workspace      = true
+name                   = "prose_unify"
+publish                = false
+repository.workspace   = true
+rust-version.workspace = true
+
+[package.metadata.cargo-shear]
+ignored = ["bstr", "once_cell", "rand", "regex", "regex-syntax", "syn"]
+
+[lints.cargo]
+unused_dependencies = "allow"
+
+[build-dependencies]
+syn = { version = "2.0.119", features = ["visit", "visit-mut"] }
+
+[dependencies]
+bstr         = { version = "1.13.1", features = ["default"] }
+once_cell    = { version = "1.21.4", features = ["default"] }
+rand         = { version = "0.10.4", features = ["default"] }
+regex        = { version = "1.13.1", features = ["default"] }
+regex-syntax = { version = "0.8.11", features = ["default"] }
