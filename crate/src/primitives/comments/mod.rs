@@ -9,7 +9,7 @@
 //! settled width from, and the `# prose: keep` marker trailing a
 //! dict's or a dunder list's bracket line or a class header.
 
-use ruff_python_trivia::{CommentRanges, PythonWhitespace, is_pragma_comment};
+use ruff_python_trivia::{CommentRanges, PythonWhitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
@@ -19,7 +19,7 @@ use crate::{
     },
     rules::RuleId,
     source::Source,
-    suppression::is_directive_comment,
+    suppression::{is_directive_comment, is_pragma_comment},
 };
 
 mod banners;

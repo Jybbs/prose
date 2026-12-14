@@ -4,7 +4,7 @@
 
 use itertools::{Either, Itertools};
 use memchr::memchr;
-use ruff_python_trivia::{PythonWhitespace, SuppressionKind};
+use ruff_python_trivia::{PragmaComment, PythonWhitespace, SuppressionKind};
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use super::directive::{Named, RuleEntry};
@@ -79,6 +79,12 @@ pub(super) fn directives(comment: &str) -> Directives {
         _ => {}
     }
     found
+}
+
+/// True when `comment` opens on a known tool pragma such as `# noqa`
+/// or `# type: ignore`.
+pub(crate) fn is_pragma_comment(comment: &str) -> bool {
+    PragmaComment::from_comment(comment).is_some()
 }
 
 /// True when `comment` is a recognized format or lint directive.

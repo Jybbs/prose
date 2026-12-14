@@ -14,6 +14,7 @@ run         = [
     "rust:cruft",
     "rust:deny",
     "rust:lint",
+    "rust:parity",
     "rust:proof",
     "rust:suite",
     "rust:unused",

@@ -27,7 +27,7 @@ use ruff_python_parser::ParseError;
 
 use crate::{
     diagnostics::{Diagnostic, fired_rules},
-    rules::{Rule, RuleId, independent},
+    rules::{Rule, RuleId, shares_of},
     source::{BUFFER_NAME, Refusal, Source, SourceError, Target},
 };
 
@@ -41,7 +41,7 @@ mod native;
 use batch::{Batch, Spliceable, rebuilt};
 pub use error::PipelineError;
 pub(crate) use filter::prepared_groups;
-use filter::settled_lints;
+use filter::{reported_groups, settled_lints};
 pub(crate) use held::Held;
 
 /// The fix groups each seat's rule held against one buffer, indexed by
@@ -71,17 +71,7 @@ impl Pipeline {
     }
 
     pub(crate) fn from_rules(rules: Vec<Box<dyn Rule>>) -> Self {
-        let shares = rules
-            .iter()
-            .enumerate()
-            .map(|(seat, rule)| {
-                let later = rule.id();
-                rules[..seat]
-                    .iter()
-                    .positions(|earlier| independent(later.as_str(), earlier.id().as_str()))
-                    .collect()
-            })
-            .collect();
+        let shares = shares_of(&rules.iter().map(|rule| rule.id()).collect_vec());
         Self {
             rules,
             shares,
@@ -152,7 +142,8 @@ impl Pipeline {
                 held[seat] = Some(groups.clone());
             }
             if reports {
-                diagnostics.extend(format_diagnostics(&**rule, groups));
+                let written = reported_groups(&**rule, source).unwrap_or(groups);
+                diagnostics.extend(format_diagnostics(&**rule, written));
             }
         }
         diagnostics.extend(settled_lints(&self.rules, source));

@@ -43,7 +43,7 @@ mod write;
 
 use diff::{Heading, write_rewrite_diff};
 use pass::{Mode, Pass};
-use process::process_path;
+use process::{Processed, process_path, process_rendered};
 use report::{emitter_summary, finish, render_summary, unstable_status};
 use resolve::{ConfigResolver, Resolved};
 use stdin::{format_stdin, process_stdin, read_stdin};
@@ -176,6 +176,7 @@ impl RunSetup {
         &self,
         paths: &[PathBuf],
         pass: Pass,
+        text: Option<&Text>,
         render: R,
         write: W,
     ) -> anyhow::Result<Vec<FileOutcome>>
@@ -187,8 +188,12 @@ impl RunSetup {
             paths,
             pass,
             |path, source_type| {
-                let outcome = process_path(path, source_type, self, pass);
-                let block = render(&outcome)?;
+                let Processed { block, outcome } =
+                    process_rendered(path, source_type, self, pass, text);
+                let block = match block {
+                    Some(block) => block,
+                    None => render(&outcome)?,
+                };
                 Ok((outcome, block))
             },
             write,
@@ -247,6 +252,7 @@ pub(crate) fn check_with_io<R: Read, O: RawStream + AsLockedWrite, E: Write>(
         let outcomes = setup.streamed(
             &args.paths,
             pass,
+            Some(&text),
             |outcome| render_text_block(&text, outcome),
             |block| stdout.write_all(block).context("writing stdout"),
         )?;
@@ -361,6 +367,7 @@ fn format_paths_diff<O: Write, E: Write>(
     let outcomes = setup.streamed(
         paths,
         Pass::Preview,
+        None,
         |outcome| outcome.diff_block(heading),
         |block| writer.write_all(block).context("writing stdout"),
     )?;
