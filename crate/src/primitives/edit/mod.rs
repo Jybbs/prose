@@ -5,8 +5,7 @@
 //! `Cow::Borrowed` in turn. `narrowed_replacement` trims a replacement
 //! to the range that differs, `insert_edit` keeps an accumulator sorted
 //! by start, the `forward_*` functions move an offset, a range, or cell
-//! boundaries through a `SourceMap`, `shifted_past` reads one for a
-//! boundary no edit replaced, and `slot_deletions` clears dropped
+//! boundaries through a `SourceMap`, and `slot_deletions` clears dropped
 //! statements, keeping one blank run where two would meet.
 
 use std::borrow::Cow;
@@ -24,7 +23,9 @@ mod apply;
 mod deletions;
 mod offsets;
 
-pub(crate) use apply::{apply_edits_mapped, apply_inline_edits, splice_bodies};
+pub(crate) use apply::{
+    apply_edits_mapped, apply_inline_edits, apply_inline_edits_mapped, splice_bodies,
+};
 pub(crate) use deletions::slot_deletions;
 pub(crate) use offsets::{
     forward_offsets, forward_range, forward_start, narrowed_replacement, shifted_past,

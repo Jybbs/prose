@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, ref }        from 'vue'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { nextTick, ref }                     from 'vue'
 
-import { ProseSandboxToml }               from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
-import type { ProseSandbox }              from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
-import { domTest, fakeSandbox, isHidden } from '../../dom'
+import { ProseSandboxToml }                 from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
+import type { ProseSandbox }                from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
+import { AXE_TIMEOUT_MS, expectAccessible } from '../../axe'
+import { domTest, fakeSandbox, isHidden }   from '../../dom'
 
 vi.mock('../../../../site/.vitepress/lib/shared/highlight', () => import('../../highlight-stub'))
 
@@ -37,6 +38,32 @@ describe('ProseSandboxToml', () => {
     expect(wrapper.findAll('.sandbox-toml-gutter [data-flagged]')).toHaveLength(1)
     // The located notice reads off its own key rather than stacking below.
     expect(wrapper.find('.code-panel-warning').exists()).toBe(false)
+  })
+
+  domTest('names a filled display by its content and describes the action', async () => {
+    const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
+    const display = wrapper.get('.sandbox-toml-display')
+
+    expect(display.attributes('aria-label')).toBeUndefined()
+    expect(display.attributes('aria-description')).toBe('Edit the configuration')
+    await expectAccessible(display.element.outerHTML)
+  }, AXE_TIMEOUT_MS)
+
+  domTest('names an empty display by its action', async () => {
+    const wrapper = await mountToml(tomlSandbox(''))
+    const display = wrapper.get('.sandbox-toml-display')
+
+    expect(display.attributes('aria-label')).toBe('Edit the configuration')
+    expect(display.attributes('aria-description')).toBeUndefined()
+    await expectAccessible(display.element.outerHTML)
+  }, AXE_TIMEOUT_MS)
+
+  domTest('opens the editor on Enter', async () => {
+    const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
+
+    await wrapper.get('.sandbox-toml-display').trigger('keydown', { key: 'Enter' })
+
+    expect(isHidden(new DOMWrapper(wrapper.get('.sandbox-toml-display').element.parentElement!))).toBe(true)
   })
 
   domTest('keeps a notice the source cannot place beside the parse error', async () => {

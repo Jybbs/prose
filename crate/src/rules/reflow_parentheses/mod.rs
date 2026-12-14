@@ -600,6 +600,7 @@ impl Shedder<'_> {
 mod tests {
     use std::{
         num::NonZeroUsize,
+        sync::LazyLock,
         time::{Duration, Instant},
     };
 
@@ -686,16 +687,30 @@ mod tests {
     }
 
     /// Each width from 30 through 88 beside the default pipeline there,
-    /// with `reflow-calls` set to `reflows_calls`.
-    fn pipelines_at_every_width(reflows_calls: bool) -> impl Iterator<Item = (usize, Pipeline)> {
-        (30..=88).map(move |width| {
-            let mut config = Config {
-                code_line_length: NonZeroUsize::new(width),
-                ..Config::default()
-            };
-            config.rules.reflow_calls.enabled = reflows_calls;
-            (width, Pipeline::with_defaults(&config))
+    /// indexed by whether `reflow-calls` is on, built once for every case.
+    static PIPELINES: LazyLock<[Vec<(usize, Pipeline)>; 2]> = LazyLock::new(|| {
+        [false, true].map(|reflows_calls| {
+            (30..=88)
+                .map(|width| {
+                    let mut config = Config {
+                        code_line_length: NonZeroUsize::new(width),
+                        ..Config::default()
+                    };
+                    config.rules.reflow_calls.enabled = reflows_calls;
+                    (width, Pipeline::with_defaults(&config))
+                })
+                .collect()
         })
+    });
+
+    /// Each width from 30 through 88 beside the default pipeline there,
+    /// with `reflow-calls` set to `reflows_calls`.
+    fn pipelines_at_every_width(
+        reflows_calls: bool,
+    ) -> impl Iterator<Item = (usize, &'static Pipeline)> {
+        PIPELINES[usize::from(reflows_calls)]
+            .iter()
+            .map(|(width, pipeline)| (*width, pipeline))
     }
 
     /// Each width from 30 through 88 beside the text one trip of the
@@ -1513,6 +1528,29 @@ mod tests {
             assert_eq!(settled.text(), again.text(), "width {width}");
             assert!(pipeline.unsettled(&settled).is_empty(), "width {width}");
         }
+    }
+
+    #[rstest]
+    fn a_broken_receiver_beside_an_operand_settles_in_one_run(
+        #[values(
+            "table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)\nor b",
+            "[item.name\n    for item in fetch(alpha)].first(\n    fetch(alpha).value\n)\nor b",
+            "b\nor table[alpha,\n    item.name].first(\n    fetch(alpha).value\n)"
+        )]
+        value: &str,
+        #[values(false, true)] returns: bool,
+    ) {
+        settled_at_every_width(value, returns, true);
+    }
+
+    #[test]
+    fn an_operand_opening_on_a_bracket_rehangs_its_rows_beside_an_operator() {
+        let src = "value = (\n    lookup_table[\n          first_key_name\n    ]\n    and fallback_value_name\n)\n";
+        assert_eq!(
+            configured(src, |config| config.code_line_length =
+                NonZeroUsize::new(30)),
+            "value = (\n    lookup_table[\n        first_key_name\n    ]\n    and fallback_value_name\n)\n",
+        );
     }
 
     #[test]

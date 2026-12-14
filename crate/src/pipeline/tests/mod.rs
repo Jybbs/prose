@@ -21,9 +21,9 @@ use crate::{
         alphabetize_siblings::AlphabetizeSiblings, signature_annotations::SignatureAnnotations,
     },
     testing::{
-        FUTURE_LEAD, GroupSentinelRule, GuardedRule, assert_send_sync, at, breaks_compile,
-        breaks_parse, never_settles, notebook, parse, prefix_rule, range, replacement,
-        self_overlapping, stepping,
+        FUTURE_LEAD, GroupSentinelRule, GuardedRule, QuietRule, assert_send_sync, at,
+        breaks_compile, breaks_parse, never_settles, notebook, parse, prefix_rule, range,
+        replacement, self_overlapping, stepping,
     },
 };
 

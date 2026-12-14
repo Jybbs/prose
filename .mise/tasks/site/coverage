@@ -1,3 +1,5 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE depends     = ["site:test --coverage"]
 #MISE description = "Generate the docs-site LCOV report"
+#MISE outputs     = [".cache/coverage/site/lcov.info"]
+#MISE sources     = ["@group:crate", "@group:site"]

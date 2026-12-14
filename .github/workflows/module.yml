@@ -33,7 +33,7 @@ jobs:
 
     steps:
       - name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with : { persist-credentials: false }
 
       - name : Restore the wasm module
@@ -51,7 +51,7 @@ jobs:
 
       - name : Save the wasm module
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : ${{ steps.wasm-module.outputs.key }}
           path : site/public/wasm

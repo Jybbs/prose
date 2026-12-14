@@ -16,7 +16,7 @@ runs:
   steps:
     - name : Restore the WebKit system packages
       id   : entry
-      uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key  : webkit-debs-${{ runner.os }}-${{ hashFiles('.mise/mise.lock') }}
         path : .cache/apt
