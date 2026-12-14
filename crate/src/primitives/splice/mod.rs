@@ -55,9 +55,8 @@ pub(crate) fn splice_preserves_tree(source: &Source, range: TextRange, replaceme
 }
 
 /// [`splice_preserves_tree`] for the `edits` landing together, ascending
-/// by start, over the window `range` selects: each edit inside it
-/// applies, so a removal is read beside every other the same pass
-/// makes.
+/// by start, over the window `range` selects. Each edit inside the window
+/// applies, so a removal is read beside every other the same pass makes.
 pub(crate) fn edits_preserve_tree(source: &Source, range: TextRange, edits: &[Edit]) -> bool {
     tree_preserved(source, range, |window| {
         parse_module(&apply_inline_edits(source, window, edits))
