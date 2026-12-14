@@ -16,6 +16,7 @@ use crate::diagnostics::Diagnostic;
 const CONTEXT_LINES: usize = 2;
 
 pub(crate) struct Text {
+    color: bool,
     renderer: Renderer,
 }
 
@@ -23,12 +24,18 @@ impl Text {
     /// Builds the emitter, with a styled renderer where `color` is set.
     pub(crate) fn new(color: bool) -> Self {
         Self {
+            color,
             renderer: if color {
                 Renderer::styled()
             } else {
                 Renderer::plain()
             },
         }
+    }
+
+    /// True where the renderer styles its output with color codes.
+    pub(in crate::cli) fn color(&self) -> bool {
+        self.color
     }
 
     /// Renders one file's diagnostics into an owned buffer.

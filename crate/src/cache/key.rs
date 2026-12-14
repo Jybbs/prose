@@ -7,7 +7,7 @@ use ruff_python_ast::PySourceType;
 
 use crate::rules::RuleId;
 
-pub(super) const CACHE_FORMAT_VERSION: &str = "10";
+pub(super) const CACHE_FORMAT_VERSION: &str = "11";
 
 /// How many hex characters of the generation digest name the directory.
 const GENERATION_LEN: usize = 16;
