@@ -103,9 +103,9 @@ pub(super) fn process_path(
     process_rendered(path, source_type, setup, pass, None).outcome
 }
 
-/// Processes `path` as [`process_path`] does, rendering its text block
-/// through `text` and storing it beside the entry, or reading it back
-/// from a hit stored under the same color.
+/// Processes `path`, rendering its text block through `text` and storing
+/// it beside the entry, or reading it back from a hit stored under the
+/// same color.
 pub(super) fn process_rendered(
     path: &Path,
     source_type: PySourceType,
@@ -637,6 +637,40 @@ mod tests {
 
         assert_matches!(&third.outcome, FileOutcome::Done { cached: true, .. });
         assert_eq!(third.block, first.block);
+    }
+
+    #[test]
+    fn a_colored_block_serves_only_a_colored_hit() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let first = processed(tmp.path(), &path, CHECK, Some(&Text::new(true)));
+
+        let plain = processed(tmp.path(), &path, CHECK, Some(&Text::new(false)));
+        let painted = processed(tmp.path(), &path, CHECK, Some(&Text::new(true)));
+
+        assert!(first.block.is_some());
+        assert_eq!(plain.block, None);
+        assert_eq!(painted.block, first.block);
+    }
+
+    #[test]
+    fn a_landed_rewrite_carries_no_block_from_its_source() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let text = Text::new(false);
+        let first = processed(tmp.path(), &path, CHECK, Some(&text));
+        let landed = processed(tmp.path(), &path, Pass::Both, None);
+        let FileOutcome::Done {
+            rewrite: Rewrite::Changed(kind),
+            ..
+        } = &landed.outcome
+        else {
+            panic!("the misaligned source is rewritten");
+        };
+        fs_err::write(&path, kind.written()).expect("lands the rewrite");
+
+        let again = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        assert!(first.block.is_some());
+        assert_eq!(again.block, None);
     }
 
     #[test]
