@@ -2,15 +2,14 @@
 //! (`# 1. text`, `# Step 2: text`, `# step 3. text`). Pragmas and
 //! decimal-version comments are excluded.
 
-use ruff_python_trivia::{
-    CommentRanges, Cursor, PythonWhitespace, is_pragma_comment, is_python_whitespace,
-};
+use ruff_python_trivia::{CommentRanges, Cursor, PythonWhitespace, is_python_whitespace};
 
 use crate::{
     config::Config,
     diagnostics::Diagnostic,
     rules::{Rule, RuleId},
     source::Source,
+    suppression::is_pragma_comment,
 };
 
 #[derive(Debug)]

@@ -56,6 +56,21 @@ manifests = [
   "unify/Cargo.toml",
   "wasm/Cargo.toml"
 ]
+rust      = [
+  ".cargo/**/*",
+  ".github/ISSUE_TEMPLATE/unstable-output.yml",
+  ".mise/config.toml",
+  ".mise/lib/workspace.bash",
+  "Cargo.lock",
+  "Cargo.toml",
+  "corpus/**/*",
+  "crate/**/*",
+  "harness/**/*",
+  "site/**/*.md",
+  "tests/rust/**/*",
+  "wasm/**/*",
+  "!@gitignore"
+]
 site      = [
   ".github/scripts/platforms.toml",
   ".mise/bin/**",
@@ -64,6 +79,28 @@ site      = [
   "tests/site/**/*",
   "!@gitignore",
   "site/public/wasm/*"
+]
+tree      = [
+  ".cargo/**/*",
+  ".github/**/*",
+  ".mise/**/*",
+  "*",
+  "corpus/**/*",
+  "crate/**/*",
+  "harness/**/*",
+  "site/.vitepress/**/*",
+  "site/bun.lock",
+  "site/bunfig.toml",
+  "site/package.json",
+  "site/pages/**/*",
+  "site/public/*.svg",
+  "site/public/badges/*",
+  "site/public/readme/*",
+  "tests/rust/**/*",
+  "tests/scripts/**/*",
+  "tests/site/**/*",
+  "wasm/**/*",
+  "!@gitignore"
 ]
 wasm      = [
   ".mise/config.toml",
@@ -101,8 +138,8 @@ mr-boxington                       = { version = "1.31.0", os = ["linux", "macos
 node                               = "26.13.1"
 pinact                             = "5.0.2"
 python                             = "3.15.2"
-ruff                               = "0.17.5"
-rust                               = { version = "1.100.0", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }
+ruff                               = "0.17.7"
+rust                               = { version = "1.100.1", components = "clippy, rustfmt", mr_boxington = true, profile = "minimal", targets = "wasm32-unknown-unknown" }
 uv                                 = "0.13.13"
 zizmor                             = "1.32.0"
 
