@@ -1,0 +1,7 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/spaced_nested_pairs_keep_the_parse/input.py
+---
+reflow-parentheses@16..17
+reflow-parentheses@4..6

@@ -1,0 +1,7 @@
+---
+source: crate/tests/integration.rs
+expression: render(&diagnostics)
+input_file: crate/tests/fixtures/reflow_parentheses/nested_pairs_around_a_subscript_keep_the_parse/input.py
+---
+reflow-parentheses@20..21
+reflow-parentheses@56..57
