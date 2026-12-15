@@ -34,7 +34,11 @@ probe_binary() {
 }
 
 probe_build() {
-  cargo build --locked -p prose -p prose_corpus "$@"
+  local packages=(-p prose -p prose_corpus -p prose_unify)
+  if [[ -n "${PROSE_BASELINE_BUILD:-}" && ! -f unify/Cargo.toml ]]; then
+    packages=(-p prose -p prose_corpus)
+  fi
+  cargo build --locked "${packages[@]}" "$@"
 }
 
 scratch_dir() {

@@ -13,7 +13,7 @@ from shlex           import quote
 from subprocess      import CompletedProcess, run
 
 ROOT      = Path(__file__).resolve().parents[3]
-SELECTION = "build --locked -p prose -p prose_corpus"
+SELECTION = "build --locked -p prose -p prose_corpus -p prose_unify"
 
 
 def sourced(
@@ -33,7 +33,7 @@ def sourced(
         "cargo",
         "printf '%s\\n' \"$*\" >&2\n"
         'printf \'{"executable":%s,"target":{"name":"%s"}}\\n\' '
-        f'{quote(dumps(executable))} "$8"\n'
+        f'{quote(dumps(executable))} "${{10}}"\n'
     )
     script = (
         f'source "{ROOT}/.mise/lib/corpus.bash"; '

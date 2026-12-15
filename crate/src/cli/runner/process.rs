@@ -9,8 +9,10 @@ use ruff_source_file::{SourceFile, SourceFileBuilder};
 
 use super::{FileOutcome, Pass, RunSetup, notebook, resolve::Resolved};
 use crate::{
-    cache::{Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, Rewrite},
-    cli::emit::RefusedEntry,
+    cache::{
+        Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, RenderedText, Rewrite,
+    },
+    cli::emit::{RefusedEntry, Text},
     cli::exit_status::ExitStatus,
     diagnostics::Diagnostic,
     pipeline::Trips,
@@ -20,9 +22,25 @@ use crate::{
 
 thread_local! {
     /// The diagnostics a run over the output of the module this worker's
-    /// `run_and_assemble` just settled would report, which `process_path`
+    /// `run_and_assemble` just settled would report, which `process_rendered`
     /// takes on the same thread to store the output's own entry.
     static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
+}
+
+/// One file's outcome beside the text block a `check` rendered for it,
+/// `None` where no block was rendered or stored under the run's color.
+pub(super) struct Processed {
+    pub(super) block: Option<Vec<u8>>,
+    pub(super) outcome: FileOutcome,
+}
+
+impl From<FileOutcome> for Processed {
+    fn from(outcome: FileOutcome) -> Self {
+        Self {
+            block: None,
+            outcome,
+        }
+    }
 }
 
 /// Dispatches `source` by `pass`, collecting the as-written diagnostics
@@ -82,12 +100,25 @@ pub(super) fn process_path(
     setup: &RunSetup,
     pass: Pass,
 ) -> FileOutcome {
+    process_rendered(path, source_type, setup, pass, None).outcome
+}
+
+/// Processes `path`, rendering its text block through `text` and storing
+/// it beside the entry, or reading it back from a hit stored under the
+/// same color.
+pub(super) fn process_rendered(
+    path: &Path,
+    source_type: PySourceType,
+    setup: &RunSetup,
+    pass: Pass,
+    text: Option<&Text>,
+) -> Processed {
     let bytes = match fs_err::read(path) {
         Ok(b) => b,
-        Err(e) => return failed(ExitStatus::ConfigError, e),
+        Err(e) => return failed(ExitStatus::ConfigError, e).into(),
     };
     let Some(resolved) = setup.resolver.resolve(path, &bytes) else {
-        return FileOutcome::Failed(ExitStatus::ConfigError);
+        return FileOutcome::Failed(ExitStatus::ConfigError).into();
     };
     let keyed = setup.cache_for(pass).map(|c| {
         (
@@ -98,34 +129,46 @@ pub(super) fn process_path(
         )
     });
     let hit = keyed.as_ref().and_then(|(c, k)| c.lookup(k));
+    let mut stored = None;
     let bytes = match hit {
-        Some(entry) => match rehydrate(path, bytes, entry, pass) {
-            Ok(outcome) => return outcome,
-            // A `check` entry cannot serve a mode needing the rewrite,
-            // so the miss branch runs against the bytes it hands back.
-            Err(bytes) => bytes,
-        },
+        Some(mut entry) => {
+            stored = entry.text.take();
+            match rehydrate(path, bytes, entry, pass) {
+                Ok(outcome) => {
+                    let block = text
+                        .zip(stored.as_ref())
+                        .filter(|(text, stored)| text.color() == stored.color)
+                        .and_then(|(_, stored)| stored.block());
+                    return Processed { block, outcome };
+                }
+                // A `check` entry cannot serve a mode needing the rewrite,
+                // so the miss branch runs against the bytes it hands back.
+                Err(bytes) => bytes,
+            }
+        }
         None => bytes,
     };
-    let text = match String::from_utf8(bytes) {
+    let source_text = match String::from_utf8(bytes) {
         Ok(t) => t,
         Err(e) => {
             return failed(
                 ExitStatus::ConfigError,
                 format_args!("{} is not valid UTF-8: {e}", path.display()),
-            );
+            )
+            .into();
         }
     };
     let marked = keyed.as_ref().is_some_and(|(c, k)| c.owns_output(k));
     SETTLED.take();
     let outcome = process_source(
-        text,
+        source_text,
         path.display().to_string(),
         source_type,
         &resolved,
         pass,
         marked,
     );
+    let block = text.and_then(|text| text.render_run(&outcome.run()?).ok());
     if let (
         Some((c, k)),
         FileOutcome::Done {
@@ -139,6 +182,10 @@ pub(super) fn process_path(
     ) = (&keyed, &outcome)
     {
         if worth_storing(rewrite, pass) {
+            let kept = match (&block, text) {
+                (Some(block), Some(text)) => Some(RenderedText::new(block, text.color())),
+                _ => stored,
+            };
             c.insert(
                 k,
                 &CacheEntryRef {
@@ -148,6 +195,7 @@ pub(super) fn process_path(
                         index: notebook_index.as_deref(),
                     }),
                     rewrite,
+                    text: kept.as_ref(),
                     unstable: unstable.as_deref(),
                 },
             );
@@ -174,13 +222,14 @@ pub(super) fn process_path(
                         diagnostics: &settled,
                         notebook: None,
                         rewrite: &Rewrite::Unchanged,
+                        text: None,
                         unstable: None,
                     },
                 );
             }
         }
     }
-    outcome
+    Processed { block, outcome }
 }
 
 /// Routes a source text to the notebook or module pipeline path under
@@ -412,7 +461,7 @@ fn worth_storing(rewrite: &Rewrite, pass: Pass) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
+    use std::{assert_matches, path::PathBuf};
 
     use rstest::rstest;
     use ruff_diagnostics::Edit;
@@ -511,6 +560,118 @@ mod tests {
             } if diagnostics.is_empty(),
             "the run over the landed bytes reads the entry the first stored",
         );
+    }
+
+    /// Runs `pass` over the file at `path` against the cache under `store`,
+    /// opening it afresh as the CLI does.
+    fn processed(store: &Path, path: &Path, pass: Pass, text: Option<&Text>) -> Processed {
+        let pipeline =
+            Pipeline::for_rule("align-equals", &Config::default()).expect("rule is registered");
+        let resolver = ConfigResolver::over(Resolved::over(pipeline));
+        let setup = RunSetup {
+            cache: Some(Cache::in_store(store.to_path_buf())),
+            cwd: resolver.seed(&Config::default()),
+            resolver,
+            verbose: false,
+        };
+        process_rendered(path, PySourceType::Python, &setup, pass, text)
+    }
+
+    const CHECK: Pass = Pass::Diagnose { validate: false };
+
+    /// A folder holding `a.py` over `source`, which `align-equals` reports.
+    fn seeded(source: &str) -> (TempDir, PathBuf) {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("a.py");
+        fs_err::write(&path, source).expect("writes the seed");
+        (tmp, path)
+    }
+
+    const MISALIGNED: &str = "x = 1\nyy = 2\n";
+
+    #[test]
+    fn a_stored_block_serves_a_hit_under_the_same_color() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let text = Text::new(false);
+
+        let first = processed(tmp.path(), &path, CHECK, Some(&text));
+        let second = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        assert!(first.block.as_ref().is_some_and(|block| !block.is_empty()));
+        assert_matches!(&second.outcome, FileOutcome::Done { cached: true, .. });
+        assert_eq!(second.block, first.block, "the hit writes the stored bytes");
+    }
+
+    #[test]
+    fn a_hit_under_the_other_color_renders_again() {
+        let (tmp, path) = seeded(MISALIGNED);
+
+        processed(tmp.path(), &path, CHECK, Some(&Text::new(false)));
+        let second = processed(tmp.path(), &path, CHECK, Some(&Text::new(true)));
+
+        assert_matches!(&second.outcome, FileOutcome::Done { cached: true, .. });
+        assert_eq!(second.block, None);
+    }
+
+    #[test]
+    fn an_edited_source_misses_and_stores_its_own_block() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let text = Text::new(false);
+        let first = processed(tmp.path(), &path, CHECK, Some(&text));
+        fs_err::write(&path, "a = 1\nbbb = 2\n").expect("edits the source");
+
+        let second = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        assert_matches!(&second.outcome, FileOutcome::Done { cached: false, .. });
+        assert_ne!(second.block, first.block);
+    }
+
+    #[test]
+    fn a_structured_format_keeps_the_stored_block() {
+        let (tmp, path) = seeded("x = 1\n");
+        let text = Text::new(false);
+        let first = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        processed(tmp.path(), &path, Pass::Both, None);
+        let third = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        assert!(first.block.is_some());
+        assert_matches!(&third.outcome, FileOutcome::Done { cached: true, .. });
+        assert_eq!(third.block, first.block);
+    }
+
+    #[test]
+    fn a_colored_block_serves_only_a_colored_hit() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let first = processed(tmp.path(), &path, CHECK, Some(&Text::new(true)));
+
+        let plain = processed(tmp.path(), &path, CHECK, Some(&Text::new(false)));
+        let painted = processed(tmp.path(), &path, CHECK, Some(&Text::new(true)));
+
+        assert!(first.block.is_some());
+        assert_eq!(plain.block, None);
+        assert_eq!(painted.block, first.block);
+    }
+
+    #[test]
+    fn a_landed_rewrite_carries_no_block_from_its_source() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let text = Text::new(false);
+        let first = processed(tmp.path(), &path, CHECK, Some(&text));
+        let landed = processed(tmp.path(), &path, Pass::Rewrite, None);
+        let FileOutcome::Done {
+            rewrite: Rewrite::Changed(kind),
+            ..
+        } = &landed.outcome
+        else {
+            panic!("the misaligned source is rewritten");
+        };
+        fs_err::write(&path, kind.written()).expect("lands the rewrite");
+
+        let again = processed(tmp.path(), &path, CHECK, Some(&text));
+
+        assert!(first.block.is_some());
+        assert_eq!(again.block, None);
     }
 
     #[test]
@@ -735,6 +896,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::text("yy = 1\n".to_owned()),
+            text: None,
             unstable: Some(Box::new(UnstableRewrite::sample("widener"))),
         };
 
@@ -752,6 +914,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::Skipped,
+            text: None,
             unstable: None,
         };
         assert_matches!(
@@ -766,6 +929,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::text("y = 1\n".to_owned()),
+            text: None,
             unstable: None,
         };
         let outcome = rehydrate(
@@ -792,6 +956,7 @@ mod tests {
                 index: Some(notebook_index(&["x = 1\n"])),
             }),
             rewrite: Rewrite::Skipped,
+            text: None,
             unstable: None,
         };
 
@@ -817,6 +982,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::text("y = 1\n".to_owned()),
+            text: None,
             unstable: None,
         };
         let outcome = rehydrate(Path::new("a.py"), b"x = 1\n".to_vec(), entry, Pass::Both);
@@ -833,6 +999,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::PassedOver,
+            text: None,
             unstable: None,
         };
         let outcome = rehydrate(Path::new("a.py"), b"x = 1\n".to_vec(), entry, Pass::Rewrite);
@@ -851,6 +1018,7 @@ mod tests {
             diagnostics: Vec::new(),
             notebook: None,
             rewrite: Rewrite::Unchanged,
+            text: None,
             unstable: None,
         };
         let outcome = rehydrate(Path::new("a.py"), b"x = 1\n".to_vec(), entry, Pass::Both);

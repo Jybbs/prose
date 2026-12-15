@@ -24,6 +24,8 @@ mod narrow;
 
 pub(crate) use form::report_url;
 use narrow::{Reading, editing_subset, reproducing_subset};
+#[cfg(test)]
+use tests::seated;
 
 /// One file's rewrite that a further trip would change.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -187,7 +189,7 @@ fn candidates(
 
 /// The pipeline seating `rules` alone under `config`.
 fn filtered(config: &Config) -> impl Fn(&[RuleId]) -> Pipeline + '_ {
-    move |rules| Pipeline::with_filters(config, rules, &[])
+    move |rules| seated(config, rules)
 }
 
 /// The smallest subset reproducing the rewrite of `original`, `None`
@@ -237,6 +239,12 @@ fn second_pass(pipeline: &Pipeline, formatted: &Source) -> String {
         .map_or_else(|| first.to_owned(), |settled| settled.text().to_owned())
 }
 
+/// The registry's pipeline seating `rules` alone under `config`.
+#[cfg(not(test))]
+fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
+    Pipeline::with_filters(config, rules, &[])
+}
+
 /// The reproducing subset for a report over `formatted`, taking the
 /// whole selection for a notebook and wherever `narrow` finds none.
 fn subset(
@@ -258,12 +266,46 @@ mod tests {
     use ruff_python_ast::PySourceType;
 
     use super::*;
-    use crate::testing::{HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule};
+    use crate::{
+        rules::Rule,
+        testing::{
+            GroupSentinelRule, HoldsBack, breaks_parse, never_settles, notebook, parse, prefix_rule,
+        },
+    };
 
     /// What `widening()` writes over `SOURCE`, standing in for the
     /// bytes a prior write-back run marked as its own output.
     const MARKED: &str = "yy = 1\n";
+    /// The stand-in rule `seated` keeps editing under a line length off the default.
+    const READS_CONFIG: &str = "reads-config";
     const SOURCE: &str = "x = 1\n";
+
+    /// The registry's pipeline, except for a subset naming `READS_CONFIG`,
+    /// a rule the registry does not carry, where every other rule seats
+    /// silent and `READS_CONFIG` edits forever while `config` sets a line
+    /// length off the default.
+    pub(super) fn seated(config: &Config, rules: &[RuleId]) -> Pipeline {
+        if !rules.contains(&RuleId::from(READS_CONFIG)) {
+            return Pipeline::with_filters(config, rules, &[]);
+        }
+        Pipeline::from_rules(
+            rules
+                .iter()
+                .map(|&rule| -> Box<dyn Rule> {
+                    if rule.as_str() == READS_CONFIG
+                        && config.code_line_length != Config::default().code_line_length
+                    {
+                        Box::new(never_settles(READS_CONFIG))
+                    } else {
+                        Box::new(GroupSentinelRule {
+                            groups: Vec::new(),
+                            id: rule,
+                        })
+                    }
+                })
+                .collect(),
+        )
+    }
 
     /// A pipeline whose first rule settles after rewriting `x` to `q`,
     /// whose second edits only a `q`-leading buffer and never settles
@@ -496,6 +538,72 @@ mod tests {
 
         assert!(report.second.contains("y = 2"), "{}", report.second);
         assert_ne!(report.second, report.first);
+    }
+
+    /// A pipeline of two never-settling stand-ins, the first of which
+    /// `seated` rebuilds from the config a probe carries.
+    fn reading_config() -> Pipeline {
+        Pipeline::from_rules(vec![
+            Box::new(never_settles(READS_CONFIG)),
+            Box::new(never_settles("silent")),
+        ])
+        .trips(1)
+    }
+
+    /// The subset `report` names under a configured line length and
+    /// under the default, `None` where it makes no report.
+    fn named_with_and_without_a_line_length(
+        report: impl Fn(&Pipeline, &Config, &Source, &Trips) -> Option<UnstableRewrite>,
+    ) -> [Option<Vec<RuleId>>; 2] {
+        let pipeline = reading_config();
+        let (formatted, _, trips) = pipeline.run(parse(SOURCE)).expect("runs");
+        [
+            Config {
+                code_line_length: NonZeroUsize::new(100),
+                ..Config::default()
+            },
+            Config::default(),
+        ]
+        .map(|config| report(&pipeline, &config, &formatted, &trips).map(|found| found.rules))
+    }
+
+    /// What each report names, the rule alone where the config keeps it
+    /// editing and the whole selection where the config settles it.
+    fn the_rule_alone_then_the_whole_selection() -> [Option<Vec<RuleId>>; 2] {
+        [
+            Some(vec![RuleId::from(READS_CONFIG)]),
+            Some(vec![RuleId::from(READS_CONFIG), RuleId::from("silent")]),
+        ]
+    }
+
+    #[test]
+    fn detect_narrows_under_the_configured_option() {
+        assert_eq!(
+            named_with_and_without_a_line_length(|pipeline, config, formatted, _| {
+                UnstableRewrite::detect(pipeline, config, SOURCE, formatted)
+            }),
+            the_rule_alone_then_the_whole_selection(),
+        );
+    }
+
+    #[test]
+    fn detect_narrowed_narrows_under_the_configured_option() {
+        assert_eq!(
+            named_with_and_without_a_line_length(|pipeline, config, formatted, trips| {
+                UnstableRewrite::detect_narrowed(pipeline, config, SOURCE, formatted, trips)
+            }),
+            the_rule_alone_then_the_whole_selection(),
+        );
+    }
+
+    #[test]
+    fn detect_marked_narrows_under_the_configured_option() {
+        assert_eq!(
+            named_with_and_without_a_line_length(|pipeline, config, formatted, _| {
+                UnstableRewrite::detect_marked(pipeline, config, SOURCE, formatted)
+            }),
+            the_rule_alone_then_the_whole_selection(),
+        );
     }
 
     #[test]

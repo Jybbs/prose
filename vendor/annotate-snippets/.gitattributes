@@ -1,0 +1,10 @@
+examples/** linguist-generated
+LICENSE-* linguist-generated
+README.md linguist-generated
+src/level.rs linguist-generated
+src/lib.rs linguist-generated
+src/snippet.rs linguist-generated
+src/renderer/margin.rs linguist-generated
+src/renderer/no_graphics.rs linguist-generated
+src/renderer/preprocess.rs linguist-generated
+src/renderer/stylesheet.rs linguist-generated

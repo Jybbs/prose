@@ -11,5 +11,5 @@ def test_binary_builds_the_prose_binary_alone(workspace_task: Callable[..., list
     no other target of the workspace.
     """
     assert workspace_task("binary") == [
-        "cargo build --bin prose --locked --package prose"
+        "cargo build --bin prose --locked --package prose --package prose_unify"
     ]

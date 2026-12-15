@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process,
     sync::{
-        Condvar, Mutex, MutexGuard, Once, PoisonError,
+        Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -19,7 +19,7 @@ use std::{
 
 use ignore::WalkBuilder;
 use itertools::Itertools;
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use ruff_python_ast::{PySourceType, PythonVersion};
 
 use crate::FIXTURES;
@@ -174,10 +174,14 @@ pub fn setting(var: &str) -> Option<String> {
     env::var(var).ok().filter(|value| !value.trim().is_empty())
 }
 
-/// Folds what `probe` reads off each of `items`, walked in parallel.
+/// Folds what `probe` reads off each of `items`, walked in parallel,
+/// each item its own job, since one probe outweighs the cost of
+/// scheduling it and a run of items held back as one job finishes on
+/// one thread after the rest have gone idle.
 pub fn swept<T: Sync, F: Absorbing>(items: &[T], probe: impl Fn(&T) -> F + Send + Sync) -> F {
     items
         .par_iter()
+        .with_max_len(1)
         .map(probe)
         .reduce(F::default, |mut held, next| {
             held.absorb(next);
@@ -214,9 +218,12 @@ pub fn unread(count: usize, total: usize, what: &str) -> String {
     format!(" and {count} the {what} could not read")
 }
 
-/// Whether [`VERIFY_VAR`] is set.
+/// Whether [`VERIFY_VAR`] is set, read once per process, since a sweep
+/// asks once per pair per file and each environment read takes the
+/// process-wide environment lock.
 pub fn verifying() -> bool {
-    setting(VERIFY_VAR).is_some()
+    static VERIFYING: LazyLock<bool> = LazyLock::new(|| setting(VERIFY_VAR).is_some());
+    *VERIFYING
 }
 
 /// Ends the process once a probe outruns [`BUDGET`], naming what it was

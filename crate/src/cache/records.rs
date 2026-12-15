@@ -26,7 +26,35 @@ pub struct CacheEntry {
     pub diagnostics: Vec<Diagnostic>,
     pub notebook: Option<NotebookCells>,
     pub rewrite: Rewrite,
+    /// The text report a `check` rendered from these diagnostics, under
+    /// the color setting it was rendered with.
+    pub text: Option<RenderedText>,
     pub unstable: Option<Box<UnstableRewrite>>,
+}
+
+/// One file's rendered text report, LZ4-compressed with its length
+/// prepended, and whether it carries color codes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RenderedText {
+    pub color: bool,
+    pub compressed: Vec<u8>,
+}
+
+impl RenderedText {
+    /// Compresses `block` as rendered under `color`.
+    #[must_use]
+    pub fn new(block: &[u8], color: bool) -> Self {
+        Self {
+            color,
+            compressed: lz4_flex::compress_prepend_size(block),
+        }
+    }
+
+    /// The rendered block, `None` where the stored bytes do not decompress.
+    #[must_use]
+    pub fn block(&self) -> Option<Vec<u8>> {
+        lz4_flex::decompress_size_prepended(&self.compressed).ok()
+    }
 }
 
 /// What [`Cache::insert`](crate::cache::Cache::insert) writes, borrowing
@@ -38,6 +66,7 @@ pub struct CacheEntryRef<'a> {
     pub diagnostics: &'a [Diagnostic],
     pub notebook: Option<NotebookCellsRef<'a>>,
     pub rewrite: &'a Rewrite,
+    pub text: Option<&'a RenderedText>,
     pub unstable: Option<&'a UnstableRewrite>,
 }
 
@@ -211,4 +240,24 @@ pub struct NotebookRewrite {
     pub after: Vec<String>,
     pub before: Vec<String>,
     pub json: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_round_trips_through_its_compression() {
+        let block = b"warning: a report\n".repeat(8);
+
+        assert_eq!(RenderedText::new(&block, false).block(), Some(block));
+    }
+
+    #[test]
+    fn bytes_that_do_not_decompress_read_as_no_block() {
+        let mut stored = RenderedText::new(&b"warning: a report\n".repeat(8), false);
+        stored.compressed.truncate(6);
+
+        assert_eq!(stored.block(), None);
+    }
 }

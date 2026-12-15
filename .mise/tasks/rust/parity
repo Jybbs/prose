@@ -1,0 +1,28 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE description = "Fail where building the binaries after the tests compiles the `prose` library again"
+#MISE sources     = [
+#MISE   ".cargo/config.toml",
+#MISE   "Cargo.lock",
+#MISE   "Cargo.toml",
+#MISE   "corpus/**/*",
+#MISE   "crate/**/*",
+#MISE   "harness/**/*",
+#MISE   "unify/**/*"
+#MISE ]
+
+cargo test --exclude prose_wasm --locked --no-run --quiet --workspace
+
+output=$(
+  cargo build --bin prose --locked --package prose --package prose_unify \
+    --verbose 2>&1
+) || {
+  printf '%s\n' "$output" >&2
+  exit 1
+}
+
+rebuilt=$(grep -E '^ +Compiling prose v' <<< "$output" || true)
+
+if [[ -n $rebuilt ]]; then
+  printf 'The binaries compiled the library again:\n%s\n' "$rebuilt" >&2
+  exit 1
+fi
