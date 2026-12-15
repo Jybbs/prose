@@ -17,6 +17,7 @@ on:
       - '!tests/site/**'
       - site/**.md
       - tests/site/wasm/**
+      - vendor/**.md
     types: [opened, synchronize, reopened, ready_for_review]
 
   workflow_dispatch:

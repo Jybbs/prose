@@ -68,6 +68,7 @@ rust      = [
   "harness/**/*",
   "site/**/*.md",
   "tests/rust/**/*",
+  "vendor/**/*",
   "wasm/**/*",
   "!@gitignore"
 ]
