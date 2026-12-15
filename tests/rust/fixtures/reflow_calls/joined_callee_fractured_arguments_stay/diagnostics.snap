@@ -1,0 +1,7 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_calls/joined_callee_fractured_arguments_stay/input.py
+---
+reflow-calls@74..82
+reflow-collections@37..50

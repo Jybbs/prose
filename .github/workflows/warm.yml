@@ -25,6 +25,7 @@ on:
       - corpus/Cargo.toml
       - crate/Cargo.toml
       - harness/Cargo.toml
+      - unify/Cargo.toml
       - wasm/Cargo.toml
 
   workflow_dispatch:

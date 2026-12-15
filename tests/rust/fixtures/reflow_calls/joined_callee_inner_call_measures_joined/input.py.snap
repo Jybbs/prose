@@ -1,0 +1,10 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_calls/joined_callee_inner_call_measures_joined/input.py
+---
+def build():
+    total = [first_item, second_item].get().run(
+        gamma,
+        delta
+    )

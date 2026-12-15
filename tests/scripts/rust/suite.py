@@ -10,6 +10,7 @@ RUN = (
     "cargo test --bins --exclude prose_wasm --lib --locked --workspace"
     " --test=fixtures --test=imports"
 )
+VENDORED = "cargo test --lib --locked --package annotate-snippets@0.12.18"
 
 
 @mark.parametrize(
@@ -27,8 +28,12 @@ def test_suite_hands_its_arguments_to_cargo_test(
 ):
     """
     Pins that one `cargo test` runs every test target outside
-    `PROOF_TARGETS` with the task's arguments after its own flags, each
-    argument holding a space reaching `cargo` whole, and that a run given
-    none passes only those flags.
+    `PROOF_TARGETS` and a second runs the unit tests of the vendored
+    `annotate-snippets`, each with the task's arguments after its own flags,
+    each argument holding a space reaching `cargo` whole, and that a run
+    given none passes only those flags.
     """
-    assert workspace_task("suite", *args) == [join([*RUN.split(), *args])]
+    assert workspace_task("suite", *args) == [
+        join([*RUN.split(), *args]),
+        join([*VENDORED.split(), *args])
+    ]

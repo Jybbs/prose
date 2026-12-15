@@ -606,6 +606,7 @@ impl Shedder<'_> {
 mod tests {
     use std::{
         num::NonZeroUsize,
+        sync::LazyLock,
         time::{Duration, Instant},
     };
 
@@ -692,16 +693,30 @@ mod tests {
     }
 
     /// Each width from 30 through 88 beside the default pipeline there,
-    /// with `reflow-calls` set to `reflows_calls`.
-    fn pipelines_at_every_width(reflows_calls: bool) -> impl Iterator<Item = (usize, Pipeline)> {
-        (30..=88).map(move |width| {
-            let mut config = Config {
-                code_line_length: NonZeroUsize::new(width),
-                ..Config::default()
-            };
-            config.rules.reflow_calls.enabled = reflows_calls;
-            (width, Pipeline::with_defaults(&config))
+    /// indexed by whether `reflow-calls` is on, built once for every case.
+    static PIPELINES: LazyLock<[Vec<(usize, Pipeline)>; 2]> = LazyLock::new(|| {
+        [false, true].map(|reflows_calls| {
+            (30..=88)
+                .map(|width| {
+                    let mut config = Config {
+                        code_line_length: NonZeroUsize::new(width),
+                        ..Config::default()
+                    };
+                    config.rules.reflow_calls.enabled = reflows_calls;
+                    (width, Pipeline::with_defaults(&config))
+                })
+                .collect()
         })
+    });
+
+    /// Each width from 30 through 88 beside the default pipeline there,
+    /// with `reflow-calls` set to `reflows_calls`.
+    fn pipelines_at_every_width(
+        reflows_calls: bool,
+    ) -> impl Iterator<Item = (usize, &'static Pipeline)> {
+        PIPELINES[usize::from(reflows_calls)]
+            .iter()
+            .map(|(width, pipeline)| (*width, pipeline))
     }
 
     /// Each width from 30 through 88 beside the text one trip of the

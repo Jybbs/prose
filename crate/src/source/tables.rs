@@ -106,6 +106,14 @@ impl Source {
         })
     }
 
+    /// True where the call seating `reflow_calls` reads, already walked
+    /// over this source, measured some callee from its rejoined form.
+    pub(crate) fn holds_written_call_seating(&self, reflow_calls: &ReflowCalls) -> bool {
+        self.call_seating
+            .get()
+            .is_some_and(|held| held.0 == *reflow_calls && held.1.has_written())
+    }
+
     /// What a splice over this source carries of the column table
     /// `previous` holds into the source it produces, per
     /// [`Reservations::carry`], `None` where the slot is empty or the
