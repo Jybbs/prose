@@ -386,6 +386,7 @@ impl ReflowParentheses {
             code_line_length: self.code_line_length,
             edits: Vec::new(),
             folds: Vec::new(),
+            in_place: Vec::new(),
             landed,
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
             padding: &padding,
@@ -516,7 +517,8 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// tables every measure settles a row through. `one_row` holds the terms
 /// the layout rules join a bracketed construct onto one row under,
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
-/// the module those groups rewrite, and `breaks` holds, for the
+/// the module those groups rewrite, `in_place` the removals of every
+/// pair shed in place so far, ascending, and `breaks` holds, for the
 /// candidate under test, whether each later pair on its row breaks.
 struct Shedder<'a> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
@@ -524,6 +526,7 @@ struct Shedder<'a> {
     code_line_length: usize,
     edits: Vec<Edit>,
     folds: Vec<TextRange>,
+    in_place: Vec<Edit>,
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
     padding: &'a [Edit],
@@ -567,18 +570,26 @@ impl Shedder<'_> {
                 continue;
             }
             if !candidate.sheds {
+                if let Some(layers) = candidate.inner_layer_removals(self.source) {
+                    for layer in layers {
+                        insert_edit(&mut self.edits, layer);
+                    }
+                }
                 continue;
             }
             let mut folding = !collapsing && self.source.contains_line_break(pair);
             let removals = if collapsing {
                 candidate.lone_paren_removals(self.source)
             } else if folding && !self.fits(candidate, candidates) {
-                let Some((open, close)) = self.shed_in_place_spans(candidate) else {
+                let Some(removals) = self.shed_in_place_edits(candidate) else {
                     self.push_opened_edits(candidate, candidates);
                     continue;
                 };
                 folding = false;
-                candidate.flush.flanking(open, close).to_vec()
+                for removal in &removals {
+                    insert_edit(&mut self.in_place, removal.clone());
+                }
+                removals.to_vec()
             } else {
                 candidate.paren_removals().to_vec()
             };

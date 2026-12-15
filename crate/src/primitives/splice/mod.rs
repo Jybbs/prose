@@ -5,12 +5,16 @@
 //! the slice either one reads to the innermost statement covering the
 //! rewrite.
 
-use ruff_python_ast::{Stmt, comparable::ComparableStmt};
-use ruff_python_parser::parse_module;
+use ruff_diagnostics::Edit;
+use ruff_python_ast::{ModModule, Stmt, comparable::ComparableStmt};
+use ruff_python_parser::{Parsed, parse_module};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
-    primitives::{decorator::is_decorated, scope::sub_bodies, slots::item_covering},
+    primitives::{
+        decorator::is_decorated, edit::apply_inline_edits_mapped, scope::sub_bodies,
+        slots::item_covering,
+    },
     source::Source,
 };
 
@@ -46,11 +50,34 @@ pub(crate) fn splice_parses<T, E>(
 /// statement covering `range`, widening to the whole module where no
 /// single statement does.
 pub(crate) fn splice_preserves_tree(source: &Source, range: TextRange, replacement: &str) -> bool {
+    tree_preserved(source, range, |window| {
+        splice_reparse(source, window, range, replacement, parse_module).ok()
+    })
+}
+
+/// [`splice_preserves_tree`] for the `edits` landing together, ascending
+/// by start, over the window `range` selects. Each edit inside the window
+/// applies, so a removal is read beside every other the same pass makes.
+/// Edits that overlap inside the window answer false.
+pub(crate) fn edits_preserve_tree(source: &Source, range: TextRange, edits: &[Edit]) -> bool {
+    tree_preserved(source, range, |window| {
+        let (text, _) = apply_inline_edits_mapped(source, window, edits)?;
+        parse_module(&text).ok()
+    })
+}
+
+/// True where `reparse` over the window covering `range` yields the
+/// statement tree the source holds there.
+fn tree_preserved(
+    source: &Source,
+    range: TextRange,
+    reparse: impl FnOnce(TextRange) -> Option<Parsed<ModModule>>,
+) -> bool {
     let body = &source.ast().body;
     let covering = covering_statement(body, range);
     let window = covering.map_or_else(|| source.module_range(), Ranged::range);
     let before = covering.map_or(body.as_slice(), std::slice::from_ref);
-    let Ok(reparsed) = splice_reparse(source, window, range, replacement, parse_module) else {
+    let Some(reparsed) = reparse(window) else {
         return false;
     };
     before.iter().map(ComparableStmt::from).eq(reparsed

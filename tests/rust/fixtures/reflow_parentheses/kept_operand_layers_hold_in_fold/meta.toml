@@ -1,7 +1,7 @@
 [docs]
 previewable = false
-title       = "A Doubled Operand Pair Inside a Fold Is Left as Written"
+title       = "A Doubled Operand Pair Inside a Fold Sheds Its Extra Layer"
 
 description = '''
-`((server.up or server.warm))` wraps an `or` group in two pairs ahead of an `and` inside a fold. **The fold removes its own pair and leaves both operand layers as written**, so the row reads `ready = ((server.up or server.warm)) and cache.warm`.
+`((server.up or server.warm))` wraps an `or` group in two pairs ahead of an `and` inside a fold. **The fold removes its own pair and the extra operand layer**, so the row reads `ready = (server.up or server.warm) and cache.warm`.
 '''

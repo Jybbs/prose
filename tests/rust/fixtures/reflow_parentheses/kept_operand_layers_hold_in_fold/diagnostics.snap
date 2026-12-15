@@ -3,6 +3,8 @@ source: crate/../tests/rust/integration.rs
 expression: render(diagnostics)
 input_file: tests/rust/fixtures/reflow_parentheses/kept_operand_layers_hold_in_fold/input.py
 ---
+reflow-parentheses@15..16
+reflow-parentheses@40..41
 reflow-parentheses@42..47
 reflow-parentheses@61..63
 reflow-parentheses@8..14

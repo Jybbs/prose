@@ -3,4 +3,4 @@ source: crate/../tests/rust/integration.rs
 expression: snapshot
 input_file: tests/rust/fixtures/reflow_parentheses/kept_operand_layers_hold_in_fold/input.py
 ---
-ready = ((server.up or server.warm)) and cache.warm
+ready = (server.up or server.warm) and cache.warm
