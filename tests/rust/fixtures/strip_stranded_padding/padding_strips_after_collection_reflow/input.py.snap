@@ -1,6 +1,6 @@
 ---
-source: crate/tests/integration.rs
-expression: snapshot
-input_file: crate/tests/fixtures/strip_stranded_padding/padding_strips_after_collection_reflow/input.py
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/strip_stranded_padding/padding_strips_after_collection_reflow/input.py
 ---
 items = [1, 2, 3]

@@ -1,7 +1,7 @@
 ---
-source: crate/tests/integration.rs
-expression: snapshot
-input_file: crate/tests/fixtures/align_equals/keyword_rows_align_after_call_reflow/input.py
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/align_equals/keyword_rows_align_after_call_reflow/input.py
 ---
 result = compute(
     alpha = 1,
