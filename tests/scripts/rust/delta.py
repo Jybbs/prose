@@ -167,9 +167,11 @@ def test_delta_writes_its_scratch_under_the_project_root(
     Pins that the stage and the per-width worktrees land in the project's
     `.cache/scratch`, and none in the temporary directory.
     """
-    scratch = tmp_path / "clone/.cache/scratch"
+    scratch  = tmp_path / "clone/.cache/scratch"
+    finished = delta("rust/delta")
 
-    assert delta("rust/delta").returncode == 0
+    assert finished.returncode == 0
+    assert "corpus   1 files" in finished.stdout.splitlines()
     assert [path.name.split(".")[0] for path in scratch.iterdir()] == ["delta"]
     assert not list(tmp_path.glob("prose-*"))
 
@@ -180,7 +182,12 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
     depth, and nothing else, through one add into a scratch index.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
-    for name in ("a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md"):
+    (corpus / ".gitignore").parent.mkdir(parents=True)
+    (corpus / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    names = (
+        "a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md", "ignored.py"
+    )
+    for name in names:
         (corpus / name).parent.mkdir(exist_ok=True, parents=True)
         (corpus / name).write_text("x = 1\n", encoding="utf-8")
     stage.mkdir()
@@ -191,5 +198,6 @@ def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
         env   = {**environ, "stage": str(stage)}
     )
 
-    staged = git(stage, "ls-tree", "-r", "--name-only", "pristine")
-    assert staged.splitlines() == ["a.py", "b.pyi", "c.pyw", "pkg/d.py"]
+    assert git(stage, "ls-tree", "-r", "--name-only", "pristine").splitlines() == [
+        "a.py", "b.pyi", "c.pyw", "ignored.py", "pkg/d.py"
+    ]
