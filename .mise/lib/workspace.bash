@@ -18,6 +18,7 @@ split_suite() {
   targets=$(suite_targets) || return
 
   "$@" --bins --exclude prose_wasm --lib --locked --workspace $targets
+  "$@" --lib --locked --package annotate-snippets@0.12.18
 }
 
 split_workspace() {
