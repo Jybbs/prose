@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "Padding Left Inside a Joined Collection Is Removed in the Same Run"
+
+description = '''
+`items = [ 1, 2,` continues onto a second row and closes on `3 ]`. `reflow-collections` joins the rows into `[ 1, 2, 3 ]`, and **`strip-stranded-padding` then pulls each delimiter tight**, leaving `items = [1, 2, 3]` without a second run.
+'''

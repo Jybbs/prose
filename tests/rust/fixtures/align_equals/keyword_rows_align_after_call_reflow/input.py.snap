@@ -1,0 +1,10 @@
+---
+source: crate/tests/integration.rs
+expression: snapshot
+input_file: crate/tests/fixtures/align_equals/keyword_rows_align_after_call_reflow/input.py
+---
+result = compute(
+    alpha = 1,
+    beta_value = 22,
+    gamma = 333
+)
