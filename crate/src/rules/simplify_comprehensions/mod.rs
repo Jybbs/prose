@@ -41,21 +41,25 @@ impl SimplifyComprehensions {
 
 impl Rule for SimplifyComprehensions {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        let analysis = source.binding_analysis();
-        let rebound: Vec<Constructor> = Constructor::ALL
-            .into_iter()
-            .filter(|ctor| analysis.binds_name(ctor.as_str()))
-            .collect();
-        let mut claimed: Vec<TextRange> = Vec::new();
-        filter_map_over_exprs(&source.ast().body, Interpolations::Skip, |expr| {
-            let plan = plan_for(expr, &rebound)?;
-            let edits = edits_for(source, expr, &plan)?;
-            if edits.iter().any(|edit| overlaps(&claimed, edit.range())) {
-                return None;
-            }
-            claimed.extend(edits.iter().map(Ranged::range));
-            Some(edits)
-        })
+        source
+            .simplified_comprehensions(|| {
+                let analysis = source.binding_analysis();
+                let rebound: Vec<Constructor> = Constructor::ALL
+                    .into_iter()
+                    .filter(|ctor| analysis.binds_name(ctor.as_str()))
+                    .collect();
+                let mut claimed: Vec<TextRange> = Vec::new();
+                filter_map_over_exprs(&source.ast().body, Interpolations::Skip, |expr| {
+                    let plan = plan_for(expr, &rebound)?;
+                    let edits = edits_for(source, expr, &plan)?;
+                    if edits.iter().any(|edit| overlaps(&claimed, edit.range())) {
+                        return None;
+                    }
+                    claimed.extend(edits.iter().map(Ranged::range));
+                    Some(edits)
+                })
+            })
+            .to_vec()
     }
 
     fn id(&self) -> RuleId {

@@ -45,6 +45,8 @@ const FRAMED: &str = "framed";
 const FSTRINGS: &str = "fstrings";
 const REWRAPS: &str = "rewraps";
 const SEATING: &str = "seating";
+const SHED_SUPER: &str = "shed-super";
+const SIMPLIFIED: &str = "simplified";
 const STRANDED: &str = "stranded";
 
 impl Source {
@@ -219,6 +221,12 @@ impl Source {
         );
     }
 
+    /// Holds `spanning` as the pairs [`spanning_pairs`](Self::spanning_pairs)
+    /// returns, keeping the first held.
+    pub(crate) fn hold_spanning_pairs(&self, spanning: &[TextRange]) {
+        let _ = self.spanning_pairs.set(spanning.to_vec());
+    }
+
     /// Fills the binding table `bindings` holds where `preserves` says
     /// the splice's edits leave every binding standing, moved through
     /// `map` to the positions this text carries, the outcome reported
@@ -276,6 +284,38 @@ impl Source {
         });
         trace::carried(rule, STRANDED, Outcome::of(true, held, rebuilt.is_some()));
         self.stranded_padding = rebuilt.map_or_else(OnceLock::new, OnceLock::from);
+    }
+
+    /// Returns the groups `shed-super-args` emits over this source,
+    /// walking the tree through `walk` on the first read. A reparse drops
+    /// the groups, so the source it builds walks again. The rule and both
+    /// seats of `reflow-parentheses` read the one walk back.
+    pub(crate) fn shed_super_args(&self, walk: impl FnOnce() -> Vec<Vec<Edit>>) -> &[Vec<Edit>] {
+        self.shed_super_args.get_or_init(|| {
+            trace::built(SHED_SUPER);
+            walk()
+        })
+    }
+
+    /// Returns the groups `simplify-comprehensions` emits over this
+    /// source, walking the tree through `walk` on the first read. A
+    /// reparse drops the groups, so the source it builds walks again. The
+    /// rule and both seats of `reflow-parentheses` read the one walk back.
+    pub(crate) fn simplified_comprehensions(
+        &self,
+        walk: impl FnOnce() -> Vec<Vec<Edit>>,
+    ) -> &[Vec<Edit>] {
+        self.simplified_comprehensions.get_or_init(|| {
+            trace::built(SIMPLIFIED);
+            walk()
+        })
+    }
+
+    /// Returns the ranges of the pairs the first seat of
+    /// `reflow-parentheses` found spanning rows over this source, `None`
+    /// where it has not read the source. A reparse drops them.
+    pub(crate) fn spanning_pairs(&self) -> Option<&[TextRange]> {
+        self.spanning_pairs.get().map(Vec::as_slice)
     }
 
     /// Returns the edits `stranding` emits over this source, walking the
@@ -392,7 +432,10 @@ mod tests {
     use crate::{
         config::Config,
         primitives::reserve::{Lazy, Table},
-        rules::{Rule, line_overflow::LineOverflow, reflow_collections::ReflowCollections},
+        rules::{
+            Rule, line_overflow::LineOverflow, reflow_collections::ReflowCollections,
+            shed_super_args::ShedSuperArgs, simplify_comprehensions::SimplifyComprehensions,
+        },
         testing::{parse, range, woven},
     };
 
@@ -419,6 +462,9 @@ mod tests {
         source.docstring_rewraps(WrapDocstrings::from_config(&config));
         source.expanded_docstrings(ExpandDocstrings);
         source.framed_docstrings(FrameDocstrings);
+        source.hold_spanning_pairs(&[]);
+        source.shed_super_args(Vec::new);
+        source.simplified_comprehensions(Vec::new);
         source.stranded_padding(config.stranded_padding());
         source
     }
@@ -445,6 +491,19 @@ mod tests {
         assert!(source.docstring_rewraps.get().is_some());
         assert!(source.expanded_docstrings.get().is_some());
         assert!(source.framed_docstrings.get().is_some());
+    }
+
+    #[test]
+    fn fix_groups_fill_once_from_the_rule_reading_them() {
+        let config = Config::default();
+        let source = parse("class A(B):\n    def f(self):\n        return list([x for x in y])\n");
+
+        let first = ShedSuperArgs::from_config(&config).apply(&source);
+        let second = SimplifyComprehensions::from_config(&config).apply(&source);
+
+        assert_eq!(source.shed_super_args.get(), Some(&first));
+        assert_eq!(source.simplified_comprehensions.get(), Some(&second));
+        assert_eq!(ShedSuperArgs::from_config(&config).apply(&source), first);
     }
 
     #[rstest]
@@ -511,6 +570,9 @@ mod tests {
         assert!(next.docstring_rewraps.get().is_none());
         assert!(next.expanded_docstrings.get().is_none());
         assert!(next.framed_docstrings.get().is_none());
+        assert!(next.shed_super_args.get().is_none());
+        assert!(next.simplified_comprehensions.get().is_none());
+        assert!(next.spanning_pairs.get().is_none());
         assert!(next.stranded_padding.get().is_none());
         assert_eq!(
             next.assert_carried_bindings_are_fresh("the reparsed source"),

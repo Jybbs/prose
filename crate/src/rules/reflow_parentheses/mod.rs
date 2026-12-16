@@ -422,6 +422,9 @@ impl ReflowParentheses {
 
 impl Rule for ReflowParentheses {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        if self.seat == Seat::Second && source.spanning_pairs().is_some_and(<[_]>::is_empty) {
+            return Vec::new();
+        }
         let candidates = candidates(source);
         let spanning: Vec<TextRange> = candidates
             .iter()
@@ -433,6 +436,7 @@ impl Rule for ReflowParentheses {
                 )
             })
             .collect();
+        source.hold_spanning_pairs(&spanning);
         if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
             return Vec::new();
         }
@@ -618,6 +622,34 @@ mod tests {
         pipeline::Pipeline,
         testing::{applied_text, parse},
     };
+
+    /// The second seat finds the pairs the first held over the source,
+    /// and no pair it holds reads as none.
+    #[rstest]
+    #[case::none("value = (1)\n", &[])]
+    #[case::one("value = (\n    compute(alpha)\n)\n", &[TextRange::new(0.into(), 30.into())])]
+    fn the_second_seat_reads_the_pairs_the_first_held(
+        #[case] src: &str,
+        #[case] held: &[TextRange],
+    ) {
+        let config = Config::default();
+        let first = ReflowParentheses::from_config(&config);
+        let second = ReflowSpanningParentheses::from_config(&config).pairs;
+        let source = parse(src);
+
+        assert_eq!(source.spanning_pairs(), None);
+        first.apply(&source);
+
+        assert_eq!(source.spanning_pairs(), Some(held));
+        assert_eq!(
+            second.apply(&source),
+            if held.is_empty() {
+                Vec::new()
+            } else {
+                second.apply(&parse(src))
+            }
+        );
+    }
 
     /// Every spanning pair landed beside the others prints as it prints
     /// alone.
