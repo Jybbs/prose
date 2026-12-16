@@ -245,11 +245,12 @@ def delta(
 
     def formatter(value: str) -> str:
         """
-        Renders a formatter that writes each module of the corpus as
-        `value`.
+        Renders a formatter that records its extraction path and writes
+        the top-level module as `value`.
         """
         return (
-            f'#!/bin/sh\necho "x = \'{value}\'" > "$5/module.py"\n'
+            '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
+            f'echo "x = \'{value}\'" > "$5/module.py"\n'
             'echo \'{"files_visited":1,"kind":"summary","schema_version":1}\'\n'
         )
 

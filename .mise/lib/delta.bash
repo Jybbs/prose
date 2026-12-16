@@ -42,8 +42,10 @@ fail_width() {
 
 format_side() {
   local side="$1" binary="$2" width="$3" target="$4" status=0 work
-  local record="$stage/.git/$side-$width"
-  work=$(mktemp -d "$(cd "$stage" && pwd)/$side-$width.XXXXXX")
+  local root record
+  root=$(cd "$stage" && pwd) || return
+  record="$root/.git/$side-$width"
+  work=$(mktemp -d "$root/$side-$width.XXXXXX")
   git -C "$stage" archive "$(< "$stage/.git/pristine")" | tar -x -C "$work"
   printf '%s\n' \
     "code-line-length = $width" \
@@ -82,16 +84,17 @@ format_widths() {
 }
 
 stage_corpus() {
-  local corpus="$1" git_dir="$stage/.git"
-  git init -b delta -q "$stage"
-  mkdir -p "$git_dir/info"
-  printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$git_dir/info/exclude"
+  local corpus="$1" git_dir="$stage/.git" tree
+  git init -b delta -q "$stage" || return
+  mkdir -p "$git_dir/info" || return
+  printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$git_dir/info/exclude" || return
 
-  git --git-dir="$git_dir" --work-tree="$corpus" \
+  git -c core.ignorecase=false --git-dir="$git_dir" --work-tree="$corpus" \
     ls-files -z --others --exclude-from="$git_dir/info/exclude" \
     | GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" \
-      --work-tree="$corpus" update-index -z --add --stdin
-  GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" write-tree \
-    > "$git_dir/pristine"
+      --work-tree="$corpus" update-index -z --add --stdin || return
+  tree=$(GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" write-tree) \
+    || return
+  printf '%s\n' "$tree" > "$git_dir/pristine" || return
   rm -f "$git_dir/corpus.index"
 }

@@ -201,6 +201,57 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
     )
 
 
+def test_delta_preserves_ignored_sources_through_a_relative_baked_stage(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
+    """
+    Pins that both sides of the comparison record the same Python paths
+    even when the stage is relative and the corpus ignores those paths.
+    """
+    (tmp_path / "corpus/.gitignore").write_text("module.py\npkg/\n", encoding="utf-8")
+    stage = tmp_path / "stage files"
+    baked = delta(
+        "rust/bake",
+        PROSE_DELTA_BASELINE = delta("rust/baseline").stdout.strip(),
+        PROSE_DELTA_STAGE    = "../stage files"
+    )
+
+    assert baked.returncode == 0, baked.stderr
+    finished = delta("rust/delta", PROSE_DELTA_STAGE="../stage files")
+
+    assert finished.returncode == 0, finished.stderr
+    assert "module.py" in finished.stdout.splitlines()
+    assert r"git -C ../stage\ files diff-tree" in finished.stdout
+    for name in ("pristine", "base-88", "head-88"):
+        tree = (stage / ".git" / name).read_text(encoding="utf-8").strip()
+        assert git(stage, "ls-tree", "-r", "--name-only", tree).splitlines() == [
+            "module.py",
+            "pkg/inner.py",
+            "pkg/outer.py"
+        ]
+
+
+def test_bake_leaves_an_existing_stage_intact(
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path
+):
+    """
+    Pins that a fresh bake cannot relabel a previous stage while leaving
+    records for other widths in place.
+    """
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    git(stage, "init", "-q", "-b", "delta")
+    baseline = stage / ".git/baseline"
+    baseline.write_text("previous\n", encoding="utf-8")
+    baked = delta("rust/bake", PROSE_DELTA_STAGE=str(stage))
+
+    assert baked.returncode != 0
+    assert "stage already initialized" in baked.stderr
+    assert baseline.read_text(encoding="utf-8") == "previous\n"
+
+
 def test_delta_reads_an_existing_main_worktree_as_it_stands(
     delta    : Callable[..., CompletedProcess],
     tmp_path : Path
@@ -270,9 +321,10 @@ def test_delta_writes_its_scratch_under_the_temporary_directory(
     `.cache`, which the remote runner leaves out.
     """
     assert delta("rust/delta").returncode == 0
-    assert [path.name.split(".")[0] for path in tmp_path.glob("prose-delta.*")] == [
-        "prose-delta"
-    ]
+    stage, = tmp_path.glob("prose-delta.*")
+    paths = (tmp_path / "format-paths").read_text(encoding="utf-8").splitlines()
+
+    assert [Path(path).parent for path in paths] == [stage, stage]
     assert not (tmp_path / "clone/.cache/scratch").exists()
 
 
@@ -303,13 +355,14 @@ def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Pa
 def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path):
     """
     Pins that a `.gitignore` inside the corpus drops no Python source from
-    the stage and adds no other file to it.
+    the stage and adds no other file to it, even when Git folds case.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     for name, text in {
         ".gitignore"   : "build/\n!notes.txt\n",
         "a.py"         : "x = 1\n",
         "build/gen.py" : "x = 1\n",
+        "build/b.PY"   : "x = 1\n",
         "notes.txt"    : "x\n"
     }.items():
         (corpus / name).parent.mkdir(exist_ok=True, parents=True)
@@ -319,7 +372,13 @@ def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path
     run(
         ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
         check = True,
-        env   = {**environ, "stage": str(stage)}
+        env   = {
+            **environ,
+            "stage"              : str(stage),
+            "GIT_CONFIG_COUNT"   : "1",
+            "GIT_CONFIG_KEY_0"   : "core.ignorecase",
+            "GIT_CONFIG_VALUE_0" : "true"
+        }
     )
 
     pristine = (stage / ".git/pristine").read_text().strip()
@@ -327,3 +386,25 @@ def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path
     assert git(stage, "ls-tree", "-r", "--name-only", pristine).splitlines() == [
         "a.py", "build/gen.py"
     ]
+
+
+def test_stage_corpus_stops_when_the_scratch_index_is_locked(tmp_path: Path):
+    """
+    Pins that a failed index update leaves no pristine tree, even when
+    the caller tests the return code and Bash suspends errexit.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    corpus.mkdir()
+    (corpus / "a.py").write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    git(stage, "init", "-q", "-b", "delta")
+    (stage / ".git/corpus.index.lock").touch()
+    script = 'source "$1/.mise/lib/delta.bash"; stage_corpus "$2" || exit $?'
+    finished = run(
+        ["bash", "-euo", "pipefail", "-c", script, "bash", str(ROOT), str(corpus)],
+        capture_output = True,
+        env            = {**environ, "stage": str(stage)}
+    )
+
+    assert finished.returncode != 0
+    assert not (stage / ".git/pristine").exists()

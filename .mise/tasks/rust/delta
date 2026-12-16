@@ -35,5 +35,5 @@ printf '\n'
 corpus_run delta "$stage" $(delta_widths)
 
 printf '\neach width survives as a tree pair in the stage, read one with\n'
-printf '  git -C %s diff-tree -p -r "$(< %s/.git/base-<width>)" \\\n' "$stage" "$stage"
-printf '    "$(< %s/.git/head-<width>)" [-- <path>]\n' "$stage"
+printf '  git -C %q diff-tree -p -r "$(< %q/.git/base-<width>)" \\\n' "$stage" "$stage"
+printf '    "$(< %q/.git/head-<width>)" [-- <path>]\n' "$stage"
