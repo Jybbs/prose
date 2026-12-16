@@ -260,19 +260,20 @@ def test_delta_stops_at_a_moved_main_worktree(
     assert git(moved, "status", "--porcelain") == "A  new.py\n"
 
 
-def test_delta_writes_its_scratch_under_the_project_root(
+def test_delta_writes_its_scratch_under_the_temporary_directory(
     delta    : Callable[..., CompletedProcess],
     tmp_path : Path
 ):
     """
-    Pins that the stage and the per-width worktrees land in the project's
-    `.cache/scratch`, and none in the temporary directory.
+    Pins that the stage, which holds each per-width extraction, is a `mktemp`
+    directory of the temporary directory, and none lands in the project's
+    `.cache`, which the remote runner leaves out.
     """
-    scratch = tmp_path / "clone/.cache/scratch"
-
     assert delta("rust/delta").returncode == 0
-    assert [path.name.split(".")[0] for path in scratch.iterdir()] == ["delta"]
-    assert not list(tmp_path.glob("prose-*"))
+    assert [path.name.split(".")[0] for path in tmp_path.glob("prose-delta.*")] == [
+        "prose-delta"
+    ]
+    assert not (tmp_path / "clone/.cache/scratch").exists()
 
 
 def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Path):
