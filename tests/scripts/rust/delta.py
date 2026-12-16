@@ -176,16 +176,49 @@ def test_delta_writes_its_scratch_under_the_project_root(
     assert not list(tmp_path.glob("prose-*"))
 
 
+@mark.parametrize(
+    "failed",
+    ["ls-files", "update-index", "write-tree", "commit-tree", "update-ref"]
+)
+def test_stage_corpus_returns_the_first_git_failure(failed: str, tmp_path: Path):
+    """
+    Pins that a caller checking the stage's exit status gets the failed
+    Git command's status and no pristine tag.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    corpus.mkdir()
+    (corpus / "a.py").write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    script = """
+    source "$1/.mise/lib/delta.bash"
+    git() {
+      for arg; do
+        [[ "$arg" != "$failed" ]] || return 42
+      done
+      command git "$@"
+    }
+    stage_corpus "$2" || exit $?
+    """
+    finished = run(
+        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
+        capture_output = True,
+        env            = {**environ, "failed": failed, "stage": str(stage)}
+    )
+
+    assert finished.returncode == 42, finished.stderr
+    assert git(stage, "for-each-ref") == ""
+
+
 def test_stage_corpus_stages_each_python_file_in_one_pass(tmp_path: Path):
     """
-    Pins that the stage commits every Python source of the corpus at any
-    depth, and nothing else, through one listing into a scratch index.
+    Pins that a relative stage commits only Python sources at any depth,
+    even when Git folds case and the corpus ignores some of its sources.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     (corpus / ".gitignore").parent.mkdir(parents=True)
     (corpus / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
     names = (
-        "a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.md", "ignored.py"
+        "a.py", "b.pyi", "c.pyw", "pkg/d.py", "pkg/e.txt", "f.PY", "ignored.py"
     )
     for name in names:
         (corpus / name).parent.mkdir(exist_ok=True, parents=True)
@@ -195,7 +228,14 @@ def test_stage_corpus_stages_each_python_file_in_one_pass(tmp_path: Path):
     run(
         ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
         check = True,
-        env   = {**environ, "stage": str(stage)}
+        cwd   = tmp_path,
+        env   = {
+            **environ,
+            "GIT_CONFIG_COUNT"   : "1",
+            "GIT_CONFIG_KEY_0"   : "core.ignorecase",
+            "GIT_CONFIG_VALUE_0" : "true",
+            "stage"              : stage.name
+        }
     )
 
     assert git(stage, "ls-tree", "-r", "--name-only", "pristine").splitlines() == [
