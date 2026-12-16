@@ -180,8 +180,8 @@ fn assert_settles(pipeline: &Pipeline, output: &str, domain: &str, case: &str, u
 }
 
 /// The domain, case, sidecar options, and default pipeline for `path`,
-/// taking one trip a run, or `None` for an `identity` fixture the
-/// full-pipeline sweeps pass over.
+/// taking the sidecar's trips a run, one without it, or `None` for an
+/// `identity` fixture the full-pipeline sweeps pass over.
 fn sweepable(path: &Path) -> Option<(&str, &str, HarnessOptions, Pipeline)> {
     let domain = domain_name(path);
     (domain != "identity").then(|| {
