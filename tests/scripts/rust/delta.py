@@ -154,7 +154,7 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
     and no linked worktree, and that the diffstat between its recorded trees
     is the one the same trees as commits produce.
     """
-    stage = tmp_path / "stage"
+    stage = tmp_path / "absolute stage"
     baked = delta(
         "rust/bake",
         PROSE_DELTA_BASELINE = delta("rust/baseline").stdout.strip(),
@@ -169,9 +169,16 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
     assert not [path for path in (stage / ".git/refs").rglob("*") if path.is_file()]
     assert git(stage, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert "corpus   3 files\n" in finished.stdout
+    quoted = run(
+        ["bash", "-c", 'printf %q "$1"', "bash", str(stage)],
+        capture_output = True,
+        check          = True,
+        text           = True
+    ).stdout
+
     assert (
-        f'  git -C {stage} diff-tree -p -r "$(< {stage}/.git/base-<width>)" \\\n'
-        f'    "$(< {stage}/.git/head-<width>)" [-- <path>]\n'
+        f'  git -C {quoted} diff-tree -p -r "$(< {quoted}/.git/base-<width>)" \\\n'
+        f'    "$(< {quoted}/.git/head-<width>)" [-- <path>]\n'
     ) in finished.stdout
 
     trees = [
