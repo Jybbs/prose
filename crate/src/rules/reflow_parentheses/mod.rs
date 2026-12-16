@@ -426,17 +426,18 @@ impl Rule for ReflowParentheses {
             return Vec::new();
         }
         let candidates = candidates(source);
-        let spanning: Vec<TextRange> = candidates
-            .iter()
-            .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
-            .map(|candidate| {
-                TextRange::new(
-                    source.logical_line_start(candidate.pair.start()).start(),
-                    source.logical_line_tail(candidate.pair.end()).end(),
-                )
-            })
-            .collect();
-        source.hold_spanning_pairs(&spanning);
+        let spanning = source.hold_spanning_pairs(|| {
+            candidates
+                .iter()
+                .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
+                .map(|candidate| {
+                    TextRange::new(
+                        source.logical_line_start(candidate.pair.start()).start(),
+                        source.logical_line_tail(candidate.pair.end()).end(),
+                    )
+                })
+                .collect()
+        });
         if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
             return Vec::new();
         }
@@ -451,7 +452,7 @@ impl Rule for ReflowParentheses {
                 let edits = outermost(mem::take(&mut shedder.edits));
                 match self.seat {
                     Seat::First => singleton_groups(edits),
-                    Seat::Second => lines_grouped(&spanning, edits),
+                    Seat::Second => lines_grouped(spanning, edits),
                 }
             })
         };
@@ -623,8 +624,8 @@ mod tests {
         testing::{applied_text, parse},
     };
 
-    /// The second seat finds the pairs the first held over the source,
-    /// and no pair it holds reads as none.
+    /// The second seat reuses the ranges the first seat found, even
+    /// when no pairs span rows.
     #[rstest]
     #[case::none("value = (1)\n", &[])]
     #[case::one("value = (\n    compute(alpha)\n)\n", &[TextRange::new(0.into(), 30.into())])]
@@ -641,6 +642,10 @@ mod tests {
         first.apply(&source);
 
         assert_eq!(source.spanning_pairs(), Some(held));
+        assert_eq!(
+            source.hold_spanning_pairs(|| unreachable!("the first seat found the ranges")),
+            held
+        );
         assert_eq!(
             second.apply(&source),
             if held.is_empty() {

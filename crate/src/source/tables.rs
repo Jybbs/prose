@@ -47,6 +47,7 @@ const REWRAPS: &str = "rewraps";
 const SEATING: &str = "seating";
 const SHED_SUPER: &str = "shed-super";
 const SIMPLIFIED: &str = "simplified";
+const SPANNING: &str = "spanning";
 const STRANDED: &str = "stranded";
 
 impl Source {
@@ -221,10 +222,16 @@ impl Source {
         );
     }
 
-    /// Holds `spanning` as the pairs [`spanning_pairs`](Self::spanning_pairs)
-    /// returns, keeping the first held.
-    pub(crate) fn hold_spanning_pairs(&self, spanning: &[TextRange]) {
-        let _ = self.spanning_pairs.set(spanning.to_vec());
+    /// Returns the logical lines of the pairs spanning rows, reading
+    /// them from the candidates through `walk` only on the first call.
+    pub(crate) fn hold_spanning_pairs(
+        &self,
+        walk: impl FnOnce() -> Vec<TextRange>,
+    ) -> &[TextRange] {
+        self.spanning_pairs.get_or_init(|| {
+            trace::built(SPANNING);
+            walk()
+        })
     }
 
     /// Fills the binding table `bindings` holds where `preserves` says
@@ -311,9 +318,8 @@ impl Source {
         })
     }
 
-    /// Returns the ranges of the pairs the first seat of
-    /// `reflow-parentheses` found spanning rows over this source, `None`
-    /// where it has not read the source. A reparse drops them.
+    /// Returns the ranges either seat of `reflow-parentheses` found
+    /// spanning rows, or `None` before the first read. A reparse drops them.
     pub(crate) fn spanning_pairs(&self) -> Option<&[TextRange]> {
         self.spanning_pairs.get().map(Vec::as_slice)
     }
@@ -462,7 +468,7 @@ mod tests {
         source.docstring_rewraps(WrapDocstrings::from_config(&config));
         source.expanded_docstrings(ExpandDocstrings);
         source.framed_docstrings(FrameDocstrings);
-        source.hold_spanning_pairs(&[]);
+        source.hold_spanning_pairs(Vec::new);
         source.shed_super_args(Vec::new);
         source.simplified_comprehensions(Vec::new);
         source.stranded_padding(config.stranded_padding());
@@ -495,15 +501,18 @@ mod tests {
 
     #[test]
     fn fix_groups_fill_once_from_the_rule_reading_them() {
-        let config = Config::default();
-        let source = parse("class A(B):\n    def f(self):\n        return list([x for x in y])\n");
+        let source =
+            parse("class A(B):\n    def f(self):\n        return super(A, self).f(dict())\n");
 
-        let first = ShedSuperArgs::from_config(&config).apply(&source);
-        let second = SimplifyComprehensions::from_config(&config).apply(&source);
+        let shed = ShedSuperArgs.apply(&source);
+        let simplified = SimplifyComprehensions.apply(&source);
 
-        assert_eq!(source.shed_super_args.get(), Some(&first));
-        assert_eq!(source.simplified_comprehensions.get(), Some(&second));
-        assert_eq!(ShedSuperArgs::from_config(&config).apply(&source), first);
+        assert!(!shed.is_empty());
+        assert!(!simplified.is_empty());
+        assert_eq!(source.shed_super_args.get(), Some(&shed));
+        assert_eq!(source.simplified_comprehensions.get(), Some(&simplified));
+        assert_eq!(ShedSuperArgs.apply(&source), shed);
+        assert_eq!(SimplifyComprehensions.apply(&source), simplified);
     }
 
     #[rstest]
