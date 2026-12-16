@@ -121,6 +121,36 @@ fn a_trip_whose_edits_cancel_ends_the_run() {
 }
 
 #[test]
+fn reruns_spend_the_runs_budget_and_leave_a_full_confirming_trip() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(never_settles("align-comments")),
+        capturing(&seen, "bare-imports", Vec::new()),
+    ])
+    .trips(3);
+
+    let (formatted, diagnostics, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "yyyy = 1\n");
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(trips.last_trip_at, 2);
+    assert!(trips.capped);
+    assert_eq!(captured(&seen), ["yy = 1\n", "yyyy = 1\n"]);
+}
+
+#[test]
+fn the_confirming_trip_can_still_settle_the_run_at_the_limit() {
+    let pipeline = Pipeline::from_rules(vec![Box::new(prefix_rule("align-comments", "x", "y"))])
+        .trips(2);
+
+    let (formatted, _, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "y = 1\n");
+    assert_eq!(trips.last_trip_at, 1);
+    assert!(!trips.capped);
+}
+
+#[test]
 fn trips_sets_how_many_a_run_takes() {
     let (formatted, _, trips) = stepping(3)
         .trips(2)

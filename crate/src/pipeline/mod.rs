@@ -166,14 +166,11 @@ impl Pipeline {
     /// groups from there instead of reading the buffer again, and every
     /// rule behind such a close reads the buffer.
     ///
-    /// Where `worklist` is set, `seats` spans every rule, and the run
-    /// allows a second trip, each rule that lands edits marks the seats
-    /// its [`reruns`](Self::reruns) entry names, and a pass that ends with
-    /// a mark standing closes its batch and reads only the marked seats
-    /// again, in order, until none stands or the trips the run allows are
-    /// spent. The returned flag is true when a pass ended with no mark
-    /// standing short of that limit, so no seat holds an edit another
-    /// read of the buffer would land.
+    /// With reruns left, each rule that lands edits marks the seats its
+    /// [`reruns`](Self::reruns) entry names. Each further pass reads only
+    /// those seats, in order, until no mark stands or `rerun_limit` of
+    /// those passes have run. The returned flag is true where the marks
+    /// have cleared and the run can skip its confirming trip.
     ///
     /// # Errors
     ///
@@ -187,20 +184,21 @@ impl Pipeline {
         seats: Range<usize>,
         gate: Option<Target>,
         held: Option<&SeatGroups>,
-        worklist: bool,
+        rerun_limit: usize,
     ) -> Result<(Source, bool), PipelineError> {
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         let mut opening = held;
-        let mut dirty = vec![false; if worklist { self.rules.len() } else { 0 }];
+        let marks = self.reruns.as_ref().filter(|_| rerun_limit > 0);
+        let mut dirty = vec![false; marks.map_or(0, Vec::len)];
         let mut reruns = 0;
         let mut next = seats.start;
-        loop {
+        let settled = loop {
             for seat in next..seats.end {
                 if reruns > 0 && !dirty[seat] {
                     continue;
                 }
-                if worklist {
+                if marks.is_some() {
                     dirty[seat] = false;
                 }
                 let rule = &self.rules[seat];
@@ -241,25 +239,23 @@ impl Pipeline {
                     collected.extend(format_diagnostics(&**rule, spliceable.groups));
                 }
                 batch.push(seat, &**rule, spliceable.edits);
-                if let Some(marks) = self.reruns.as_ref().filter(|_| worklist) {
+                if let Some(marks) = marks {
                     for &reader in &marks[seat] {
                         dirty[reader] = true;
                     }
                 }
             }
-            let Some(first) = dirty
-                .iter()
-                .position(|&marked| marked)
-                .filter(|_| reruns + 1 < self.trips)
-            else {
-                break;
+            let Some(first) = dirty.iter().position(|&marked| marked) else {
+                break marks.is_some();
             };
+            if reruns == rerun_limit {
+                break false;
+            }
             opening = None;
             reruns += 1;
             source = batch.close(source, gate, replays)?;
             next = first;
-        }
-        let settled = worklist && reruns + 1 < self.trips && !dirty.contains(&true);
+        };
         Ok((batch.close(source, gate, replays)?, settled))
     }
 
@@ -281,8 +277,8 @@ impl Pipeline {
     /// fails to parse, the fold runs again from its entry source with the
     /// check after every batch, so the error and the rule it names are
     /// the ones the per-batch check reports. A notebook keeps the check
-    /// after every batch. Returns the folded source and whether `worklist`
-    /// left it settled.
+    /// after every batch. Returns the folded source and whether its
+    /// reruns left it settled.
     ///
     /// # Errors
     ///
@@ -295,11 +291,11 @@ impl Pipeline {
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
         held: Option<&SeatGroups>,
-        worklist: bool,
+        rerun_limit: usize,
     ) -> Result<(Source, bool), PipelineError> {
         let gate = self.gate(&source);
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
-            return self.fold_batches(source, diagnostics, seats, gate, held, worklist);
+            return self.fold_batches(source, diagnostics, seats, gate, held, rerun_limit);
         };
         let entry = source.entry_buffer();
         let kept = diagnostics.as_deref().map_or(0, Vec::len);
@@ -309,7 +305,7 @@ impl Pipeline {
             seats.clone(),
             None,
             held,
-            worklist,
+            rerun_limit,
         ) && folded.semantic_error(target).is_none()
         {
             return Ok((folded, settled));
@@ -323,7 +319,7 @@ impl Pipeline {
             seats,
             Some(target),
             held,
-            worklist,
+            rerun_limit,
         )
     }
 
@@ -347,16 +343,23 @@ impl Pipeline {
     ) -> Result<(Source, bool, usize), PipelineError> {
         let (mut opened, mut held) = (first, held);
         let mut last_trip_at = 0;
-        for _ in 0..self.trips {
+        let mut remaining = self.trips;
+        while remaining > 0 {
             last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
             let entry = source.source_file().clone();
+            // Keep one full trip to confirm any marks the reruns leave.
+            let rerun_limit = if opened == 0 && self.reruns.is_some() {
+                remaining.saturating_sub(2)
+            } else {
+                0
+            };
             let settled;
             (source, settled) = self.fold_rules(
                 source,
                 diagnostics.as_deref_mut(),
                 opened..self.rules.len(),
                 held.take(),
-                opened == 0 && self.reruns.is_some(),
+                rerun_limit,
             )?;
             if source.text() == entry.source_text() {
                 return Ok((source, false, last_trip_at));
@@ -364,6 +367,7 @@ impl Pipeline {
             if settled {
                 return Ok((source, false, diagnostics.as_deref().map_or(0, Vec::len)));
             }
+            remaining -= 1 + rerun_limit;
             opened = 0;
         }
         Ok((source, true, last_trip_at))
@@ -492,7 +496,7 @@ impl Pipeline {
         source: Source,
         seats: Range<usize>,
     ) -> Result<Source, PipelineError> {
-        self.fold_rules(source, None, seats, None, false)
+        self.fold_rules(source, None, seats, None, 0)
             .map(|(folded, _)| folded)
     }
 
