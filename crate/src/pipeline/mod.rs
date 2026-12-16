@@ -169,8 +169,9 @@ impl Pipeline {
     /// With reruns left, each rule that lands edits marks the seats its
     /// [`reruns`](Self::reruns) entry names. Each further pass reads only
     /// those seats, in order, until no mark stands or `rerun_limit` of
-    /// those passes have run. The returned flag is true where the marks
-    /// have cleared and the run can skip its confirming trip.
+    /// those passes have run. A pass that leaves its own input unchanged
+    /// ends the run and returns where its diagnostics open. Restoring the
+    /// input of an earlier pass still counts as a change.
     ///
     /// # Errors
     ///
@@ -185,7 +186,7 @@ impl Pipeline {
         gate: Option<Target>,
         held: Option<&SeatGroups>,
         rerun_limit: usize,
-    ) -> Result<(Source, bool), PipelineError> {
+    ) -> Result<(Source, Option<usize>), PipelineError> {
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         let mut opening = held;
@@ -193,7 +194,9 @@ impl Pipeline {
         let mut dirty = vec![false; marks.map_or(0, Vec::len)];
         let mut reruns = 0;
         let mut next = seats.start;
-        let settled = loop {
+        loop {
+            let mut entry = None;
+            let pass_at = diagnostics.as_deref().map_or(0, Vec::len);
             for seat in next..seats.end {
                 if reruns > 0 && !dirty[seat] {
                     continue;
@@ -238,6 +241,7 @@ impl Pipeline {
                 if let Some(collected) = diagnostics.as_deref_mut() {
                     collected.extend(format_diagnostics(&**rule, spliceable.groups));
                 }
+                entry.get_or_insert_with(|| source.source_file().clone());
                 batch.push(seat, &**rule, spliceable.edits);
                 if let Some(marks) = marks {
                     for &reader in &marks[seat] {
@@ -245,18 +249,21 @@ impl Pipeline {
                     }
                 }
             }
-            let Some(first) = dirty.iter().position(|&marked| marked) else {
-                break marks.is_some();
-            };
-            if reruns == rerun_limit {
-                break false;
+            source = batch.close(source, gate, replays)?;
+            if entry.is_none_or(|before| source.text() == before.source_text()) {
+                return Ok((source, Some(pass_at)));
             }
+            let Some(first) = dirty
+                .iter()
+                .position(|&marked| marked)
+                .filter(|_| reruns < rerun_limit)
+            else {
+                return Ok((source, None));
+            };
             opening = None;
             reruns += 1;
-            source = batch.close(source, gate, replays)?;
             next = first;
-        };
-        Ok((batch.close(source, gate, replays)?, settled))
+        }
     }
 
     /// Folds each rule's edits into `source` in registration order
@@ -277,8 +284,8 @@ impl Pipeline {
     /// fails to parse, the fold runs again from its entry source with the
     /// check after every batch, so the error and the rule it names are
     /// the ones the per-batch check reports. A notebook keeps the check
-    /// after every batch. Returns the folded source and whether its
-    /// reruns left it settled.
+    /// after every batch. Returns the folded source and the start of
+    /// the settling pass's diagnostics, if a pass settled it.
     ///
     /// # Errors
     ///
@@ -292,7 +299,7 @@ impl Pipeline {
         seats: Range<usize>,
         held: Option<&SeatGroups>,
         rerun_limit: usize,
-    ) -> Result<(Source, bool), PipelineError> {
+    ) -> Result<(Source, Option<usize>), PipelineError> {
         let gate = self.gate(&source);
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
             return self.fold_batches(source, diagnostics, seats, gate, held, rerun_limit);
@@ -326,9 +333,8 @@ impl Pipeline {
     /// Folds the rules over `source` in trips, the first opening at seat
     /// `first` and each later one at the top, until a trip leaves the text
     /// as it read it or settles it. Returns the source, true where every
-    /// trip this pipeline allows edited, and where the last trip's
-    /// diagnostics open in `diagnostics`, the text standing as the last
-    /// trip left it, which for a settled trip is the end of the list.
+    /// trip this pipeline allows edited, and where the final pass's
+    /// diagnostics open in `diagnostics`.
     ///
     /// # Errors
     ///
@@ -346,7 +352,6 @@ impl Pipeline {
         let mut remaining = self.trips;
         while remaining > 0 {
             last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
-            let entry = source.source_file().clone();
             // Keep one full trip to confirm any marks the reruns leave.
             let rerun_limit = if opened == 0 && self.reruns.is_some() {
                 remaining.saturating_sub(2)
@@ -361,11 +366,8 @@ impl Pipeline {
                 held.take(),
                 rerun_limit,
             )?;
-            if source.text() == entry.source_text() {
-                return Ok((source, false, last_trip_at));
-            }
-            if settled {
-                return Ok((source, false, diagnostics.as_deref().map_or(0, Vec::len)));
+            if let Some(pass_at) = settled {
+                return Ok((source, false, pass_at));
             }
             remaining -= 1 + rerun_limit;
             opened = 0;
@@ -703,7 +705,7 @@ pub struct Trips {
     pub capped: bool,
     /// The rules that edited on any trip.
     pub fired: BTreeSet<RuleId>,
-    /// Where the last trip's diagnostics open in the list
+    /// Where the last pass's diagnostics open in the list
     /// [`Pipeline::run`] returns, 0 from every other path.
     pub last_trip_at: usize,
 }
