@@ -1,7 +1,7 @@
 ---
 source: crate/../tests/rust/integration.rs
 expression: render(diagnostics)
-input_file: tests/rust/fixtures/reflow_parentheses/doubled_operand_pair_sheds_its_extra_layer_in_fold/input.py
+input_file: tests/rust/fixtures/reflow_parentheses/kept_operand_layers_hold_in_fold/input.py
 ---
 reflow-parentheses@15..16
 reflow-parentheses@40..41

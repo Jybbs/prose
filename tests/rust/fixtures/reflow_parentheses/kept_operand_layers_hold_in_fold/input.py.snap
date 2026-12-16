@@ -1,6 +1,6 @@
 ---
 source: crate/../tests/rust/integration.rs
 expression: snapshot
-input_file: tests/rust/fixtures/reflow_parentheses/doubled_operand_pair_sheds_its_extra_layer_in_fold/input.py
+input_file: tests/rust/fixtures/reflow_parentheses/kept_operand_layers_hold_in_fold/input.py
 ---
 ready = (server.up or server.warm) and cache.warm
