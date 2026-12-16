@@ -166,12 +166,6 @@ impl Pipeline {
     /// groups from there instead of reading the buffer again, and every
     /// rule behind such a close reads the buffer.
     ///
-    /// # Errors
-    ///
-    /// Returns the `PipelineError`
-    /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
-    /// rule's output.
-    ///
     /// Where `worklist` is set, `seats` spans every rule, and the run
     /// allows a second trip, each rule that lands edits marks the seats
     /// its [`reruns`](Self::reruns) entry names, and a pass that ends with
@@ -180,6 +174,12 @@ impl Pipeline {
     /// spent. The returned flag is true when a pass ended with no mark
     /// standing short of that limit, so no seat holds an edit another
     /// read of the buffer would land.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `PipelineError`
+    /// [`reparse_or_reject`](error::reparse_or_reject) reports for a
+    /// rule's output.
     fn fold_batches(
         &self,
         mut source: Source,
@@ -281,9 +281,8 @@ impl Pipeline {
     /// fails to parse, the fold runs again from its entry source with the
     /// check after every batch, so the error and the rule it names are
     /// the ones the per-batch check reports. A notebook keeps the check
-    /// after every batch.
-    ///
-    /// Returns the folded source and whether `worklist` left it settled.
+    /// after every batch. Returns the folded source and whether `worklist`
+    /// left it settled.
     ///
     /// # Errors
     ///
