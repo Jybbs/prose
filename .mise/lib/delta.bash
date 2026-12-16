@@ -94,10 +94,12 @@ stage_corpus() {
 
   local tree
   tree=$(
-    export GIT_DIR="$stage/.git" GIT_INDEX_FILE="$stage/.git/corpus.index" GIT_WORK_TREE="$1"
+    export GIT_DIR="$stage/.git" GIT_INDEX_FILE="$stage/.git/corpus.index" \
+      GIT_WORK_TREE="$1"
     cd "$1"
-    git ls-files -z --others --exclude-from="$stage/.git/info/exclude" \
-      | git update-index -z --add --stdin
+    git -c core.ignorecase=false ls-files -z --others \
+      --exclude-from="$stage/.git/info/exclude" \
+      | git update-index -z --add --stdin || exit
     git write-tree
   )
   staged update-ref refs/heads/delta "$(staged commit-tree -m pristine "$tree")"

@@ -176,10 +176,10 @@ def test_delta_writes_its_scratch_under_the_project_root(
     assert not list(tmp_path.glob("prose-*"))
 
 
-def test_stage_corpus_stages_each_python_file_in_one_add(tmp_path: Path):
+def test_stage_corpus_stages_each_python_file_in_one_pass(tmp_path: Path):
     """
     Pins that the stage commits every Python source of the corpus at any
-    depth, and nothing else, through one add into a scratch index.
+    depth, and nothing else, through one listing into a scratch index.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     (corpus / ".gitignore").parent.mkdir(parents=True)
