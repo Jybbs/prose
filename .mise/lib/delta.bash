@@ -89,12 +89,14 @@ stage_corpus() {
   mkdir -p "$git_dir/info" || return
   printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$git_dir/info/exclude" || return
 
-  git -c core.ignorecase=false --git-dir="$git_dir" --work-tree="$corpus" \
-    ls-files -z --others --exclude-from="$git_dir/info/exclude" \
-    | GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" \
-      --work-tree="$corpus" update-index -z --add --stdin || return
-  tree=$(GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" write-tree) \
-    || return
+  tree=$(
+    set -o pipefail
+    git -c core.ignorecase=false --git-dir="$git_dir" --work-tree="$corpus" \
+      ls-files -z --others --exclude-from="$git_dir/info/exclude" \
+      | GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" \
+        --work-tree="$corpus" update-index -z --add --stdin || exit
+    GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" write-tree
+  ) || return
   printf '%s\n' "$tree" > "$git_dir/pristine" || return
   rm -f "$git_dir/corpus.index"
 }

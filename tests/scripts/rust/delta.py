@@ -395,6 +395,36 @@ def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path
     ]
 
 
+@mark.parametrize("failed", ["ls-files", "update-index", "write-tree"])
+def test_stage_corpus_returns_the_first_git_failure(failed: str, tmp_path: Path):
+    """
+    Pins that a caller checking the stage's exit status gets the failed
+    Git command's status and no pristine tree.
+    """
+    corpus, stage = tmp_path / "corpus", tmp_path / "stage"
+    corpus.mkdir()
+    (corpus / "a.py").write_text("x = 1\n", encoding="utf-8")
+    stage.mkdir()
+    script = """
+    source "$1/.mise/lib/delta.bash"
+    git() {
+      for arg; do
+        [[ "$arg" != "$failed" ]] || return 42
+      done
+      command git "$@"
+    }
+    stage_corpus "$2" || exit $?
+    """
+    finished = run(
+        ["bash", "-euc", script, "bash", str(ROOT), str(corpus)],
+        capture_output = True,
+        env            = {**environ, "failed": failed, "stage": str(stage)}
+    )
+
+    assert finished.returncode == 42, finished.stderr
+    assert not (stage / ".git/pristine").exists()
+
+
 def test_stage_corpus_stops_when_the_scratch_index_is_locked(tmp_path: Path):
     """
     Pins that a failed index update leaves no pristine tree, even when
