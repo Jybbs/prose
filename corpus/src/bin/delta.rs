@@ -35,7 +35,7 @@ struct Args {
     widths: Vec<String>,
 }
 
-/// One tagged cycle's summary record and the files each rule fired on.
+/// One cycle's summary record and the files each rule fired on.
 #[derive(Default)]
 struct Cycle {
     counts: BTreeMap<String, usize>,
