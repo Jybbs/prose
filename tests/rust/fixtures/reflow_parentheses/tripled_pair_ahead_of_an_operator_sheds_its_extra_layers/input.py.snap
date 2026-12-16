@@ -1,6 +1,6 @@
 ---
 source: crate/../tests/rust/integration.rs
 expression: snapshot
-input_file: tests/rust/fixtures/reflow_parentheses/tripled_pair_kept_holds/input.py
+input_file: tests/rust/fixtures/reflow_parentheses/tripled_pair_ahead_of_an_operator_sheds_its_extra_layers/input.py
 ---
 value = (first_alpha_operand or second_beta_operand) and third_gamma_operand

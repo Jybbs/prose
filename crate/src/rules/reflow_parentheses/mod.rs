@@ -555,8 +555,9 @@ impl Shedder<'_> {
     /// bracket holds its breaks, re-seating the rows its parens moved.
     /// Where none does, a pair holding the whole value of a `return` or an
     /// assignment that is one bracketed construct landing across rows
-    /// opens that bracket on the statement's row, and any other pair holds, whereas
-    /// a pair the break adds earns nothing.
+    /// opens that bracket on the statement's row, and any other pair holds,
+    /// whereas a pair the break adds earns nothing. A pair the pass keeps
+    /// loses every layer it wraps inside its outermost one.
     fn shed(&mut self, candidates: &[Candidate]) {
         for candidate in candidates {
             let pair = candidate.pair;
