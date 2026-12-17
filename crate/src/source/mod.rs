@@ -68,15 +68,17 @@ const UNTARGETED_SYNTAX: [PythonVersion; 2] = [PythonVersion::lowest(), PythonVe
 /// line index, the `CommentRanges` and `SuppressionMap` indexes derived
 /// from that token stream, and the `BindingAnalysis`, alignment-column,
 /// and stranded-padding walks each built on first read or carried
-/// across a reparse from the source before it, beside the f-string
-/// forecast, the call seating, the chain breaks, and the docstring
-/// framings, expansions, and rewraps each reparse drops. `semantic`
+/// across a reparse from the source before it. A reparse drops the
+/// f-string forecast, call seating, chain breaks, docstring framings,
+/// expansions and rewraps, spanning pairs, and the fix groups of
+/// `shed-super-args` and `simplify-comprehensions`. `semantic`
 /// holds the semantic-syntax errors the first check found beside the
 /// target it ran at, and `unsupported` the constructs the version a read
-/// parsed at does not support, `read_at` naming the target of that read. `source_type` is the parse mode and
-/// `line_ending` the sequence the text breaks its lines with, leaving
-/// `cell_offsets` and `cell_numbers` to carry a notebook's cell
-/// boundaries and positions, empty for a module.
+/// parsed at does not support, `read_at` naming the target of that read.
+/// `source_type` is the parse mode and `line_ending` the sequence the
+/// text breaks its lines with, leaving `cell_offsets` and `cell_numbers`
+/// to carry a notebook's cell boundaries and positions, empty for a
+/// module.
 #[derive(Debug)]
 pub struct Source {
     ast: ModModule,
@@ -101,7 +103,10 @@ pub struct Source {
     paren_followers: OnceLock<FxHashSet<TextSize>>,
     read_at: Target,
     semantic: OnceLock<Box<(Target, Vec<SemanticSyntaxError>)>>,
+    shed_super_args: OnceLock<Vec<Vec<Edit>>>,
+    simplified_comprehensions: OnceLock<Vec<Vec<Edit>>>,
     source_type: PySourceType,
+    spanning_pairs: OnceLock<Vec<TextRange>>,
     stranded_padding: OnceLock<Box<(Stranding, Vec<Edit>)>>,
     suppression: Box<SuppressionMap>,
     tokens: Tokens,
@@ -174,7 +179,10 @@ impl Source {
             paren_followers: OnceLock::new(),
             read_at: Target::Unset,
             semantic: OnceLock::new(),
+            shed_super_args: OnceLock::new(),
+            simplified_comprehensions: OnceLock::new(),
             source_type,
+            spanning_pairs: OnceLock::new(),
             stranded_padding: OnceLock::new(),
             suppression,
             tokens,
@@ -454,7 +462,10 @@ impl Clone for Source {
             paren_followers: OnceLock::new(),
             read_at: self.read_at,
             semantic: OnceLock::new(),
+            shed_super_args: OnceLock::new(),
+            simplified_comprehensions: OnceLock::new(),
             source_type: self.source_type,
+            spanning_pairs: OnceLock::new(),
             stranded_padding: OnceLock::new(),
             suppression: self.suppression.clone(),
             tokens: self.tokens.clone(),

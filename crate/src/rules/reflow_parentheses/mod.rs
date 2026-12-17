@@ -422,17 +422,22 @@ impl ReflowParentheses {
 
 impl Rule for ReflowParentheses {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        if self.seat == Seat::Second && source.spanning_pairs().is_some_and(<[_]>::is_empty) {
+            return Vec::new();
+        }
         let candidates = candidates(source);
-        let spanning: Vec<TextRange> = candidates
-            .iter()
-            .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
-            .map(|candidate| {
-                TextRange::new(
-                    source.logical_line_start(candidate.pair.start()).start(),
-                    source.logical_line_tail(candidate.pair.end()).end(),
-                )
-            })
-            .collect();
+        let spanning = source.hold_spanning_pairs(|| {
+            candidates
+                .iter()
+                .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
+                .map(|candidate| {
+                    TextRange::new(
+                        source.logical_line_start(candidate.pair.start()).start(),
+                        source.logical_line_tail(candidate.pair.end()).end(),
+                    )
+                })
+                .collect()
+        });
         if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
             return Vec::new();
         }
@@ -447,7 +452,7 @@ impl Rule for ReflowParentheses {
                 let edits = outermost(mem::take(&mut shedder.edits));
                 match self.seat {
                     Seat::First => singleton_groups(edits),
-                    Seat::Second => lines_grouped(&spanning, edits),
+                    Seat::Second => lines_grouped(spanning, edits),
                 }
             })
         };
@@ -623,6 +628,38 @@ mod tests {
         pipeline::Pipeline,
         testing::{applied_text, parse},
     };
+
+    /// The second seat reuses the ranges the first seat found, even
+    /// when no pairs span rows.
+    #[rstest]
+    #[case::none("value = (1)\n", &[])]
+    #[case::one("value = (\n    compute(alpha)\n)\n", &[TextRange::new(0.into(), 30.into())])]
+    fn the_second_seat_reads_the_pairs_the_first_held(
+        #[case] src: &str,
+        #[case] held: &[TextRange],
+    ) {
+        let config = Config::default();
+        let first = ReflowParentheses::from_config(&config);
+        let second = ReflowSpanningParentheses::from_config(&config).pairs;
+        let source = parse(src);
+
+        assert_eq!(source.spanning_pairs(), None);
+        first.apply(&source);
+
+        assert_eq!(source.spanning_pairs(), Some(held));
+        assert_eq!(
+            source.hold_spanning_pairs(|| unreachable!("the first seat found the ranges")),
+            held
+        );
+        assert_eq!(
+            second.apply(&source),
+            if held.is_empty() {
+                Vec::new()
+            } else {
+                second.apply(&parse(src))
+            }
+        );
+    }
 
     /// Every spanning pair landed beside the others prints as it prints
     /// alone.
