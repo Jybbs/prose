@@ -146,12 +146,22 @@ impl BandPlan<'_> {
             return;
         }
         let sorted_heads = heads([&imports, &leading, &trailing]);
+        // A head's comment reads as the band's heading only while no other
+        // member carries a comment of its own, else it stays with its head.
+        let owns_comment = |band: &[usize], head: usize| {
+            band.iter()
+                .any(|idx| *idx != head && self.attached.contains_key(idx))
+        };
+        let source_bands = [&imports, &leading, &trailing];
         drained.shifts.extend(
             source_heads
                 .into_iter()
                 .zip(sorted_heads)
-                .filter_map(|(before, after)| before.zip(after))
-                .filter(|(before, after)| before != after),
+                .zip(source_bands)
+                .filter_map(|((before, after), band)| {
+                    let (before, after) = before.zip(after)?;
+                    (before != after && !owns_comment(band, before)).then_some((before, after))
+                }),
         );
         drained.banded.extend(banded);
     }
