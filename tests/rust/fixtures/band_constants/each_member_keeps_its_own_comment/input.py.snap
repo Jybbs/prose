@@ -1,0 +1,9 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/band_constants/each_member_keeps_its_own_comment/input.py
+---
+# Seconds an answer stays fresh.
+FRESH = 2.0
+# Where a run writes.
+OUT = "/tmp"

@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/band_constants/each_member_keeps_its_own_comment/input.py
+---
+band-constants@2..79
