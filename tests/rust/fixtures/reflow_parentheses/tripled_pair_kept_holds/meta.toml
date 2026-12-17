@@ -1,7 +1,7 @@
 [docs]
 previewable = false
-title       = "A Tripled Pair Ahead of an Operator Sheds Its Extra Layers"
+title       = "A Tripled Pair Ahead of an Operator Stays as Written"
 
 description = '''
-`(((first_alpha_operand or second_beta_operand)))` wraps an `or` chain in three pairs ahead of an `and`. **The pass keeps the one pair the operator needs and removes the two layers around it**, so the row reads `value = (first_alpha_operand or second_beta_operand) and third_gamma_operand`.
+`(((first_alpha_operand or second_beta_operand)))` wraps an `or` chain in three pairs ahead of an `and`. **The pass leaves the three pairs as written**, since the pair the operator needs stays and the layers around it are no part of what the rule removes.
 '''

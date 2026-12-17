@@ -57,23 +57,14 @@ impl Candidate<'_> {
         self.pair == self.inner
     }
 
-    /// The edits taking the pair's parenthesis characters out, the
-    /// removal a pair inside an open fold earns: the outermost layer's
-    /// two characters, then the inner layers [`Self::inner_layer_removals`]
-    /// reads, the removal a one-row pair earns once the fold has closed.
-    pub(super) fn lone_paren_removals(&self, source: &Source) -> Vec<Edit> {
+    /// The two edits removing just the outer characters of a pair
+    /// inside an open fold, whose inner layers are handled separately.
+    pub(super) fn lone_paren_removals(&self) -> [Edit; 2] {
         let paren = TextSize::of('(');
-        let mut edits = self
-            .flush
-            .flanking(
-                TextRange::at(self.pair.start(), paren),
-                TextRange::at(self.pair.end() - paren, paren),
-            )
-            .to_vec();
-        if let Some(layers) = self.inner_layer_removals(source) {
-            edits.splice(1..1, layers);
-        }
-        edits
+        self.flush.flanking(
+            TextRange::at(self.pair.start(), paren),
+            TextRange::at(self.pair.end() - paren, paren),
+        )
     }
 
     /// The two edits taking out every layer the pair wraps inside its

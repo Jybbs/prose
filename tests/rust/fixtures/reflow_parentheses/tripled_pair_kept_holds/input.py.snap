@@ -3,4 +3,4 @@ source: crate/../tests/rust/integration.rs
 expression: snapshot
 input_file: tests/rust/fixtures/reflow_parentheses/tripled_pair_kept_holds/input.py
 ---
-value = (first_alpha_operand or second_beta_operand) and third_gamma_operand
+value = (((first_alpha_operand or second_beta_operand))) and third_gamma_operand
