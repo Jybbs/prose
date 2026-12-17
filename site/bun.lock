@@ -888,7 +888,7 @@
 
     "section-matter": ["section-matter@1.0.0", "", { "dependencies": { "extend-shallow": "^2.0.1", "kind-of": "^6.0.0" } }, "sha512-vfD3pmTzGpufjScBh50YHKzEu2lxBWhVEHsNGoEXmCmn2hKGfeNLYMzCJpe8cD7gqX7TJluOVpBkAequ6dgMmA=="],
 
-    "semver": ["semver@7.8.5", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA=="],
+    "semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 
     "shiki": ["shiki@4.6.1", "", { "dependencies": { "@shikijs/core": "4.6.1", "@shikijs/engine-javascript": "4.6.1", "@shikijs/engine-oniguruma": "4.6.1", "@shikijs/langs": "4.6.1", "@shikijs/themes": "4.6.1", "@shikijs/types": "4.6.1", "@shikijs/vscode-textmate": "^10.1.0", "@types/hast": "^3.0.5" } }, "sha512-5DTMpgkOtBExDcBueXJZ/KcJ9CJtmrlg43cRn/5NMpAHqVfArgwFWatKpG4aJw48t3lv+/8edZ/i/ieYpzaIRA=="],
 
