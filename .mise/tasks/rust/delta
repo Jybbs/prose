@@ -8,15 +8,14 @@ source "$MISE_PROJECT_ROOT/.mise/lib/delta.bash"
 head_bin=$(built_binary)
 corpus_build
 
-if [[ -n "${PROSE_DELTA_STAGE:-}" ]]; then
-  stage="$PROSE_DELTA_STAGE"
-else
+stage="${PROSE_DELTA_STAGE:-$(mktemp -d "${TMPDIR:-/tmp}/prose-delta.XXXXXX")}"
+
+if [[ -z "${PROSE_DELTA_STAGE:-}" ]]; then
   base_tree=$(baseline_root "${1:-}")
   [[ "$base_tree" != "$(git rev-parse --show-toplevel)" ]] \
     || { echo "baseline $base_tree is this tree" >&2; exit 1; }
   base_bin=$(baseline_binary "$base_tree")
   corpus=$(corpus_root "${2:-}")
-  stage=$(scratch_dir delta)
   stage_corpus "$corpus"
   baseline_label "$base_tree" > "$stage/.git/baseline"
 fi
@@ -26,7 +25,7 @@ target=$(corpus_target)
 printf 'baseline %s\nhead     %s\ncorpus   %d files\ntarget   %s\nstage    %s\n\n' \
   "$(< "$stage/.git/baseline")" \
   "$(git describe --always --dirty)" \
-  "$(staged ls-tree -r --name-only pristine | wc -l)" \
+  "$(git -C "$stage" ls-tree -r --name-only "$(< "$stage/.git/pristine")" | wc -l)" \
   "$target" \
   "$stage"
 
@@ -35,5 +34,6 @@ format_widths "$target" ${base_bin:+"base=$base_bin"} "head=$head_bin"
 printf '\n'
 corpus_run delta "$stage" $(delta_widths)
 
-printf '\neach width survives as a tag pair in the stage, read one with\n'
-printf '  git -C %s diff base-<width> head-<width> [-- <path>]\n' "$stage"
+printf '\neach width survives as a tree pair in the stage, read one with\n'
+printf '  git -C %q diff-tree -p -r "$(< %q/.git/base-<width>)" \\\n' "$stage" "$stage"
+printf '    "$(< %q/.git/head-<width>)" [-- <path>]\n' "$stage"

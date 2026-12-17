@@ -4,7 +4,8 @@
 //! carrying a run's summary record and one `{code, filename}` record per fix,
 //! and renders per width the rules whose firing count moved, sorted by the
 //! size of the move, the files each rule newly fires on or no longer fires
-//! on, and git's diffstat between the two tags.
+//! on, and git's diffstat between the two recorded trees, each named by the
+//! tree id in `<stage>/.git/<side>-<width>`.
 
 use std::{
     cmp::Reverse,
@@ -27,14 +28,14 @@ const SHOWN: usize = 3;
 /// Renders the delta between a stage's base and head cycles.
 #[derive(Parser)]
 struct Args {
-    /// The stage holding both cycles' tags and records.
+    /// The stage holding both cycles' trees and records.
     stage: PathBuf,
     /// The widths to report, one section apiece.
     #[arg(required = true)]
     widths: Vec<String>,
 }
 
-/// One tagged cycle's summary record and the files each rule fired on.
+/// One cycle's summary record and the files each rule fired on.
 #[derive(Default)]
 struct Cycle {
     counts: BTreeMap<String, usize>,
@@ -124,15 +125,18 @@ impl Report {
         indented(&table.build().with(Style::blank()).to_string())
     }
 
-    /// Returns git's own diffstat between the two tags, capped at five files.
+    /// Returns git's own diffstat between the two recorded trees, capped at
+    /// five files.
     fn diffstat(&self) -> Result<String, Box<dyn Error>> {
         let text = git(
             &self.stage,
             &[
-                "diff",
+                "diff-tree",
+                "-r",
                 "--stat-count=5",
-                &format!("base-{}", self.width),
-                &format!("head-{}", self.width),
+                "--stat",
+                &self.tree("base")?,
+                &self.tree("head")?,
             ],
         )?;
         let trimmed = text.lines().map(str::trim).join("\n");
@@ -195,6 +199,15 @@ impl Report {
             self.movements()
         ))
     }
+
+    /// Reads the tree id the stage recorded for one side of this width.
+    fn tree(&self, side: &str) -> Result<String, Box<dyn Error>> {
+        let path = self
+            .stage
+            .join(".git")
+            .join(format!("{side}-{}", self.width));
+        Ok(fs_err::read_to_string(path)?.trim().to_owned())
+    }
 }
 
 /// Runs `git` with `args` inside `dir`, failing on a nonzero exit.
@@ -233,6 +246,41 @@ fn section(text: &str, empty: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            drop(fs_err::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn diffstat_reads_base_to_head_and_caps_the_files() {
+        let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
+        fs_err::create_dir_all(&stage).unwrap();
+        let _scratch = Scratch(stage.clone());
+        git(&stage, &["init", "-q"]).unwrap();
+        for (side, text) in [("base", "x\n"), ("head", "x\ny\nz\n")] {
+            for name in ["a", "b", "c", "d", "e", "f"] {
+                fs_err::write(stage.join(format!("{name}.py")), text).unwrap();
+            }
+            git(&stage, &["add", "--all"]).unwrap();
+            let tree = git(&stage, &["write-tree"]).unwrap();
+            fs_err::write(stage.join(format!(".git/{side}-88")), tree).unwrap();
+        }
+        let report = Report {
+            base: Cycle::default(),
+            head: Cycle::default(),
+            stage: stage.clone(),
+            width: "88".to_owned(),
+        };
+        let stat = report.diffstat().unwrap();
+
+        assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
+        assert!(!stat.contains("(-)"), "{stat}");
+        assert_eq!(stat.matches(".py").count(), 5);
+    }
 
     #[test]
     fn named_counts_the_files_past_the_cap() {
