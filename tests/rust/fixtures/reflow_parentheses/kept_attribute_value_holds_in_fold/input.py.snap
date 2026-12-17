@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_parentheses/kept_attribute_value_holds_in_fold/input.py
+---
+ready = (server.up or server.warm).ready and cache.warm

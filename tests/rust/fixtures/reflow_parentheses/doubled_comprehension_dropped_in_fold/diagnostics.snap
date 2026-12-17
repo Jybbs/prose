@@ -1,0 +1,12 @@
+---
+source: tests/integration.rs
+expression: render(&diagnostics)
+input_file: tests/fixtures/reflow_parentheses/doubled_comprehension_dropped_in_fold/input.py
+---
+reflow-parentheses@14..15
+reflow-parentheses@15..25
+reflow-parentheses@54..60
+reflow-parentheses@60..61
+reflow-parentheses@61..66
+reflow-parentheses@72..74
+reflow-parentheses@8..14

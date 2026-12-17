@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "The Pair Under an Attribute Access Stays Inside a Fold"
+
+description = '''
+`((server.up or server.warm).ready)` wraps an attribute access on an `or` group inside a fold. **The fold removes the outer layer and keeps the pair the attribute needs**, so the row reads `ready = (server.up or server.warm).ready and cache.warm`.
+'''

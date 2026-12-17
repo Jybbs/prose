@@ -1,0 +1,12 @@
+---
+source: tests/integration.rs
+expression: render(&diagnostics)
+input_file: tests/fixtures/reflow_parentheses/doubled_call_argument_dropped_in_fold/input.py
+---
+reflow-parentheses@21..22
+reflow-parentheses@22..23
+reflow-parentheses@28..29
+reflow-parentheses@29..30
+reflow-parentheses@31..36
+reflow-parentheses@45..47
+reflow-parentheses@9..15
