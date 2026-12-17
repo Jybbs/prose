@@ -182,8 +182,8 @@ def test_delta_writes_its_scratch_under_the_project_root(
 )
 def test_stage_corpus_returns_the_first_git_failure(failed: str, tmp_path: Path):
     """
-    Pins that a caller checking the stage's exit status gets the failed
-    Git command's status and no pristine tag.
+    Pins that a caller checking the stage's exit status gets the failed Git
+    command's status and no pristine tag.
     """
     corpus, stage = tmp_path / "corpus", tmp_path / "stage"
     corpus.mkdir()
