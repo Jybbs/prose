@@ -87,18 +87,24 @@ git_in() {
 }
 
 stage_corpus() {
-  local glob
+  local commit git_dir="$stage/.git" tree
+  [[ "$git_dir" == /* ]] || git_dir="$PWD/$git_dir"
+  staged init -b delta -q || return
+  mkdir -p "$git_dir/info" || return
+  printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$git_dir/info/exclude" || return
 
-  staged init -b delta -q
-
-  for glob in '*.py' '*.pyi' '*.pyw'; do
-    if [[ -n $(find "$1" -name "$glob" -print -quit) ]]; then
-      staged --work-tree="$1" add -f -- "$glob"
-    fi
-  done
-
-  staged commit -m pristine -q
-  staged tag pristine
+  tree=$(
+    set -o pipefail
+    cd "$1" || exit
+    export GIT_DIR="$git_dir" GIT_INDEX_FILE="$git_dir/corpus.index" GIT_WORK_TREE=.
+    git -c core.ignorecase=false ls-files -z --others \
+      --exclude-from="$git_dir/info/exclude" \
+      | git update-index -z --add --stdin || exit
+    git write-tree
+  ) || return
+  commit=$(staged commit-tree -m pristine "$tree") || return
+  staged update-ref refs/heads/delta "$commit" || return
+  staged tag pristine delta
 }
 
 staged() {
