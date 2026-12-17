@@ -172,7 +172,8 @@ impl BandPlan<'_> {
     /// region, a region whose reorder would seat an eager reference
     /// ahead of its referent draining in its incoming order instead,
     /// and moves each comment heading a band's source-order head onto
-    /// the member the sort seated first.
+    /// the member the sort seated first wherever no other member of the
+    /// band carries a comment of its own.
     fn drained(
         &mut self,
         body: &[Stmt],
@@ -246,8 +247,8 @@ impl BandPlan<'_> {
     /// Applies the plan to `order`, draining each section's slots into
     /// imports, leading constants, definitions, then trailing constants.
     /// A comment heading a band's source-order head moves to whichever
-    /// member the sort seats first, so it heads the band still. Returns
-    /// the [`Banding`] when the plan is sound and the assembled order
+    /// member the sort seats first, so it heads the band still, unless
+    /// another member carries a comment of its own. Returns the [`Banding`] when the plan is sound and the assembled order
     /// differs from `order`, moves a comment onto another member, or opens
     /// a tier blank line, rewriting `order` in place. Leaves `order`
     /// untouched otherwise.
@@ -350,7 +351,8 @@ pub(super) enum Subcategory {
 }
 
 /// The drained order of a body, its import bands, and the `(from, to)`
-/// head shift of every band the sort reseated.
+/// head shift of every band the sort reseated whose other members carry
+/// no comment of their own.
 struct Drained {
     banded: Vec<usize>,
     imports: Vec<ImportBand>,
@@ -448,6 +450,16 @@ mod tests {
             "the note stays with the member it documents"
         );
         assert!(carry.trails, "the joined line fits inside the budget");
+    }
+
+    #[test]
+    fn apply_leaves_each_trailing_comment_on_its_own_constant() {
+        let source = parse(
+            "def make():\n    return 1\n\n\ndef build():\n    return 2\n\n\n# writes\nZED = make\n# fresh\nALPHA = build\n",
+        );
+        let (banding, order) = banded(&source);
+        assert_eq!(order, vec![0, 1, 3, 2]);
+        assert!(banding.carries.is_empty(), "each comment stays on its own constant");
     }
 
     #[test]

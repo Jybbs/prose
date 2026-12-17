@@ -325,6 +325,7 @@ mod tests {
     #[case::sort_reseats_the_heading("# heads the run\nfrom .p import a\nfrom ..q import b\n", Some((0, 1, false)))]
     #[case::run_binds_back_as_a_trailer("import os\n# documents os\n\nfrom x import y\n", Some((1, 0, true)))]
     #[case::run_binds_back_above_a_wide_line("import os\n# documents os at a length the line cannot take within the width\n\nfrom x import y\n", Some((1, 0, false)))]
+    #[case::each_import_keeps_its_own_comment("# heads the run\nfrom .p import a\n# second\nfrom ..q import b\n", None)]
     #[case::heading_stays_on_the_sorted_head(
         "# heads the run\nfrom ..q import b\nfrom .p import a\n",
         None
