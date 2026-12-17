@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Every Layer of a Comprehension Operand Is Removed Inside a Join"
+
+description = '''
+`total = (` opens a multi-line pair whose first operand is a list comprehension in two redundant pairs. **Both pairs are removed as the operands join in one pass**, so the row reads `total = [item.size for item in items] + base`.
+'''

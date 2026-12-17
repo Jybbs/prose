@@ -147,5 +147,6 @@ zizmor                             = "1.32.0"
 [vars]
 AUDIT_IGNORE = """
 CVE-2026-124249 The http.cookiejar advisory against python names no patched release
+CVE-2026-147483 The http.client advisory against python names no patched release
 rust OSV.dev holds no advisory source for the Rust toolchain, so mise audit lists it as unchecked
 """
