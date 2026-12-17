@@ -245,8 +245,8 @@ def delta(
 
     def formatter(value: str) -> str:
         """
-        Renders a formatter that records its extraction path and writes
-        the top-level module as `value`.
+        Renders a formatter that records its extraction path and writes the
+        top-level module as `value`.
         """
         return (
             '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
