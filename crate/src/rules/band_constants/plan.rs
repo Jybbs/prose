@@ -103,8 +103,8 @@ impl BandPlan<'_> {
     /// flat otherwise, and is recorded as one import band whose head is
     /// the import [`grouped_head`] names. Both constant bands sort by
     /// `(tier, subcategory, name)`. Records a `(from, to)` shift for every
-    /// sorted band whose head member changed and whose other members carry
-    /// no comment of their own. Clears `region`.
+    /// sorted band whose head member changed and whose other members have
+    /// no comment above them. Clears `region`.
     fn drain_region(
         &self,
         body: &[Stmt],
@@ -135,13 +135,13 @@ impl BandPlan<'_> {
         let banded = [imports.as_slice(), &leading, &definitions, &trailing].concat();
         let holds = self.region_holds_its_references(&banded);
         // A head's comment reads as the band's heading only while no other
-        // member carries a comment of its own, else it stays with its head.
-        let owns_comment = |band: &[usize], head: usize| {
+        // member has a comment above it, else it stays with its head.
+        let others_carry_comments = |band: &[usize], head: usize| {
             band.iter()
                 .any(|idx| *idx != head && self.attached.contains_key(idx))
         };
         if let Some(head) = head {
-            let sorted_head = if holds && !owns_comment(&imports, head) {
+            let sorted_head = if holds && !others_carry_comments(&imports, head) {
                 imports[0]
             } else {
                 head
@@ -165,7 +165,8 @@ impl BandPlan<'_> {
                 .zip(source_bands)
                 .filter_map(|((before, after), band)| {
                     let (before, after) = before.zip(after)?;
-                    (before != after && !owns_comment(band, before)).then_some((before, after))
+                    (before != after && !others_carry_comments(band, before))
+                        .then_some((before, after))
                 }),
         );
         drained.banded.extend(banded);
@@ -177,7 +178,7 @@ impl BandPlan<'_> {
     /// ahead of its referent draining in its incoming order instead,
     /// and moves each comment heading a band's source-order head onto
     /// the member the sort seated first wherever no other member of the
-    /// band carries a comment of its own.
+    /// band has a comment above it.
     fn drained(
         &mut self,
         body: &[Stmt],
@@ -252,7 +253,7 @@ impl BandPlan<'_> {
     /// imports, leading constants, definitions, then trailing constants.
     /// A comment heading a band's source-order head moves to whichever
     /// member the sort seats first, so it heads the band still, unless
-    /// another member carries a comment of its own. Returns the
+    /// another member has a comment above it. Returns the
     /// [`Banding`] when the plan is sound and the assembled order
     /// differs from `order`, moves a comment onto another member, or opens
     /// a tier blank line, rewriting `order` in place. Leaves `order`
@@ -356,8 +357,8 @@ pub(super) enum Subcategory {
 }
 
 /// The drained order of a body, its import bands, and the `(from, to)`
-/// head shift of every band the sort reseated whose other members carry
-/// no comment of their own.
+/// head shift of every band the sort reseated whose other members have
+/// no comment above them.
 struct Drained {
     banded: Vec<usize>,
     imports: Vec<ImportBand>,
