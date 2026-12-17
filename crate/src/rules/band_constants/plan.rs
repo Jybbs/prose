@@ -103,7 +103,8 @@ impl BandPlan<'_> {
     /// flat otherwise, and is recorded as one import band whose head is
     /// the import [`grouped_head`] names. Both constant bands sort by
     /// `(tier, subcategory, name)`. Records a `(from, to)` shift for every
-    /// sorted band whose head member changed. Clears `region`.
+    /// sorted band whose head member changed and whose other members carry
+    /// no comment of their own. Clears `region`.
     fn drain_region(
         &self,
         body: &[Stmt],
