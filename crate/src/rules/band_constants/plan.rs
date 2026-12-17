@@ -134,8 +134,18 @@ impl BandPlan<'_> {
         trailing.sort_by_key(|idx| self.keys[idx]);
         let banded = [imports.as_slice(), &leading, &definitions, &trailing].concat();
         let holds = self.region_holds_its_references(&banded);
+        // A head's comment reads as the band's heading only while no other
+        // member carries a comment of its own, else it stays with its head.
+        let owns_comment = |band: &[usize], head: usize| {
+            band.iter()
+                .any(|idx| *idx != head && self.attached.contains_key(idx))
+        };
         if let Some(head) = head {
-            let sorted_head = if holds { imports[0] } else { head };
+            let sorted_head = if holds && !owns_comment(&imports, head) {
+                imports[0]
+            } else {
+                head
+            };
             drained.imports.push(ImportBand {
                 head,
                 slots,
@@ -147,12 +157,6 @@ impl BandPlan<'_> {
             return;
         }
         let sorted_heads = heads([&imports, &leading, &trailing]);
-        // A head's comment reads as the band's heading only while no other
-        // member carries a comment of its own, else it stays with its head.
-        let owns_comment = |band: &[usize], head: usize| {
-            band.iter()
-                .any(|idx| *idx != head && self.attached.contains_key(idx))
-        };
         let source_bands = [&imports, &leading, &trailing];
         drained.shifts.extend(
             source_heads
@@ -248,7 +252,8 @@ impl BandPlan<'_> {
     /// imports, leading constants, definitions, then trailing constants.
     /// A comment heading a band's source-order head moves to whichever
     /// member the sort seats first, so it heads the band still, unless
-    /// another member carries a comment of its own. Returns the [`Banding`] when the plan is sound and the assembled order
+    /// another member carries a comment of its own. Returns the
+    /// [`Banding`] when the plan is sound and the assembled order
     /// differs from `order`, moves a comment onto another member, or opens
     /// a tier blank line, rewriting `order` in place. Leaves `order`
     /// untouched otherwise.
@@ -459,7 +464,10 @@ mod tests {
         );
         let (banding, order) = banded(&source);
         assert_eq!(order, vec![0, 1, 3, 2]);
-        assert!(banding.carries.is_empty(), "each comment stays on its own constant");
+        assert!(
+            banding.carries.is_empty(),
+            "each comment stays on its own constant"
+        );
     }
 
     #[test]
