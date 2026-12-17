@@ -7,13 +7,19 @@ baseline_label() {
 }
 
 baseline_root() {
-  local name="${1:-main}" tree
-  tree="$name"
-  [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$name"
-  if [[ "$name" == main && ! -d "$tree" ]]; then
-    git worktree add --detach "$tree" main >&2 || return
-  fi
+  local tree
+  tree=$(baseline_tree "${1:-main}")
+  [[ -d "$tree" ]] || {
+    echo "no baseline worktree at $tree, add it with mise run rust:baseline" >&2
+    return 1
+  }
   git -C "$tree" rev-parse --show-toplevel
+}
+
+baseline_tree() {
+  local tree="$1"
+  [[ -d "$tree" ]] || tree="$MISE_PROJECT_ROOT/../$1"
+  printf '%s\n' "$tree"
 }
 
 built_binary() {
@@ -35,8 +41,12 @@ fail_width() {
 }
 
 format_side() {
-  local side="$1" binary="$2" width="$3" target="$4" work="$5" status=0
-  local record="$stage/.git/$side-$width"
+  local side="$1" binary="$2" width="$3" target="$4" status=0 work
+  local root record
+  root=$(cd "$stage" && pwd) || return
+  record="$root/.git/$side-$width"
+  work=$(mktemp -d "$root/$side-$width.XXXXXX")
+  git -C "$stage" archive "$(< "$stage/.git/pristine")" | tar -x -C "$work"
   printf '%s\n' \
     "code-line-length = $width" \
     'report-unstable-output = false' \
@@ -50,21 +60,20 @@ format_side() {
   jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
     "$record.ndjson" > /dev/null \
     || fail_width "$binary visited no file" "$width" "$record"
-  git_in "$work" commit --allow-empty -am "$side at width $width" -q
-  staged tag -f "$side-$width" "$(git_in "$work" rev-parse HEAD)" > /dev/null
-  staged worktree remove --force "$work"
+  GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" --work-tree="$work" \
+    add --all
+  GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" write-tree > "$record"
+  rm -rf "$work" "$record.index"
 }
 
 format_widths() {
-  local target="$1" pair pid pids=() reducer width work failed=0
+  local target="$1" pair pid pids=() reducer width failed=0
   shift
   reducer=$(probe_binary record probe --quiet) || return
   for width in $(delta_widths); do
     for pair in "$@"; do
       printf '%s at width %s\n' "${pair%%=*}" "$width"
-      work=$(scratch_dir "delta-${pair%%=*}-$width")
-      staged worktree add -q --detach "$work" pristine
-      format_side "${pair%%=*}" "${pair#*=}" "$width" "$target" "$work" &
+      format_side "${pair%%=*}" "${pair#*=}" "$width" "$target" &
       pids+=("$!")
     done
   done
@@ -74,33 +83,20 @@ format_widths() {
   (( ! failed ))
 }
 
-git_in() {
-  local dir="$1"
-  shift
-  git -C "$dir" \
-    -c commit.gpgsign=false \
-    -c gc.auto=0 \
-    -c tag.gpgsign=false \
-    -c user.email=delta@prose.fyi \
-    -c user.name=prose-delta \
-    "$@"
-}
-
 stage_corpus() {
-  local glob
+  local corpus="$1" git_dir="$stage/.git" tree
+  git init -b delta -q "$stage" || return
+  mkdir -p "$git_dir/info" || return
+  printf '%s\n' '*' '!*/' '!*.py' '!*.pyi' '!*.pyw' > "$git_dir/info/exclude" || return
 
-  staged init -b delta -q
-
-  for glob in '*.py' '*.pyi' '*.pyw'; do
-    if [[ -n $(find "$1" -name "$glob" -print -quit) ]]; then
-      staged --work-tree="$1" add -f -- "$glob"
-    fi
-  done
-
-  staged commit -m pristine -q
-  staged tag pristine
-}
-
-staged() {
-  git_in "$stage" "$@"
+  tree=$(
+    set -o pipefail
+    git -c core.ignorecase=false --git-dir="$git_dir" --work-tree="$corpus" \
+      ls-files -z --others --exclude-from="$git_dir/info/exclude" \
+      | GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" \
+        --work-tree="$corpus" update-index -z --add --stdin || exit
+    GIT_INDEX_FILE="$git_dir/corpus.index" git --git-dir="$git_dir" write-tree
+  ) || return
+  printf '%s\n' "$tree" > "$git_dir/pristine" || return
+  rm -f "$git_dir/corpus.index"
 }

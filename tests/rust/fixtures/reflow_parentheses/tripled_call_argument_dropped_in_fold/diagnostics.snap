@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/tripled_call_argument_dropped_in_fold/input.py
+---
+reflow-parentheses@21..22
+reflow-parentheses@22..24
+reflow-parentheses@29..31
+reflow-parentheses@31..32
+reflow-parentheses@33..38
+reflow-parentheses@47..49
+reflow-parentheses@9..15

@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "Each Member Keeps Its Own Comment"
+
+description = '''
+`OUT` and `FRESH` each carry a comment directly above them, so neither comment describes the band as a whole. **Each comment moves with its constant**, and `FRESH` seats first with `# Seconds an answer stays fresh.` above it while `# Where a run writes.` stays above `OUT`.
+'''
