@@ -1564,7 +1564,9 @@ mod tests {
         #[case] src: &str,
         #[values(48, 88)] width: usize,
     ) {
-        let actual = configured(src, |config| config.code_line_length = NonZeroUsize::new(width));
+        let actual = configured(src, |config| {
+            config.code_line_length = NonZeroUsize::new(width)
+        });
         assert_eq!(actual, src);
     }
 
