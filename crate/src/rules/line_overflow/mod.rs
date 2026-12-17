@@ -19,7 +19,6 @@ use ruff_python_ast::{
     helpers::is_compound_statement,
     visitor::{Visitor, walk_expr},
 };
-use ruff_python_trivia::is_pragma_comment;
 use ruff_source_file::{LineRanges, UniversalNewlineIterator, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
@@ -48,7 +47,7 @@ use crate::{
         wrap_docstrings::WrapDocstrings,
     },
     source::Source,
-    suppression::{is_directive_comment, is_keep_marker},
+    suppression::{is_directive_comment, is_keep_marker, is_pragma_comment},
 };
 
 mod split;

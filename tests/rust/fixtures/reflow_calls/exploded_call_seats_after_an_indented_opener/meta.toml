@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "An Exploded Call Seats Its First Argument After an Indented Row"
+
+description = '''
+`fetch(` breaks after its opener in the source with its first argument two columns in, and its arguments explode inside a list under `code-line-length = 34`. **The first argument sits on the column the rest take**, so a second run finds nothing to change.
+'''

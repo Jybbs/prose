@@ -3,6 +3,7 @@
 #MISE depends     = ["site:press"]
 #MISE description = "Check every page of the static docs bundle in Chromium for overflow at a wide and a narrow width"
 #MISE dir         = "site"
+#MISE sources     = ["@group:crate", "@group:site"]
 
 playwright install --only-shell chromium
 vitest run --config .vitepress/vitest.config.ts --project fit "$@"

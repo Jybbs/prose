@@ -8,14 +8,15 @@
 
 use std::borrow::Cow;
 
-use ruff_python_ast::{Expr, ExprCall, token::TokenKind};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprCall, token::TokenKind};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{CollectionLayout, Exploder, Seat};
 use crate::primitives::{
     edit::{apply_inline_edits, placed_head},
-    inline::{indent_width, last_line, settled_head_column, spans_rows},
+    inline::{display_width, indent_width, last_line, settled_head_column, spans_rows},
+    layout::is_fractured,
     slots::holds_exactly,
     tokens::{is_closer, is_opener},
     travel::{Travel, shifted_block},
@@ -133,18 +134,25 @@ impl<'a> Exploder<'a> {
             )
     }
 
+    /// True where [`Self::indent_for`] reads this walk's own indent for
+    /// `offset`, the row it settles on being the one the region opens on.
+    pub(super) fn opens_region_row(&self, offset: TextSize) -> bool {
+        let anchor = self.settled_row_anchor(offset).max(self.region.start());
+        self.indent.is_some() && self.source.same_line(self.region.start(), anchor)
+    }
+
     /// The indent of the row `offset` settles on, which an exploded
     /// closing bracket drops to where `offset` opens a construct: this
     /// walk's own indent where that row is the one the region opens on,
     /// and otherwise the placed indent of the row
     /// [`Self::settled_row_anchor`] resolves for `offset`.
     pub(super) fn indent_for(&self, offset: TextSize) -> usize {
-        let anchor = self.settled_row_anchor(offset).max(self.region.start());
         if let Some(indent) = self.indent
-            && self.source.same_line(self.region.start(), anchor)
+            && self.opens_region_row(offset)
         {
             return indent;
         }
+        let anchor = self.settled_row_anchor(offset).max(self.region.start());
         let placed = placed_head(self.source, &self.edits, anchor, self.region.start());
         indent_width(last_line(&placed))
     }
@@ -168,10 +176,68 @@ impl<'a> Exploder<'a> {
     /// The column `call`'s `(` reaches once this walk's earlier edits
     /// place the text ahead of it, a call whose rendered callee holds
     /// no break starting from the column `align_equals` shifts its row
-    /// to in a module walk.
+    /// to in a module walk. A callee spanning rows takes the column
+    /// [`Self::joined_open_paren_column`] reads where it applies.
     pub(super) fn open_paren_column(&self, call: &ExprCall) -> usize {
         let callee = apply_inline_edits(self.source, call.func.range(), &self.edits);
+        if spans_rows(&callee)
+            && let Some(column) = self.joined_open_paren_column(call)
+        {
+            return column;
+        }
         self.placed_column(call.arguments.start(), !spans_rows(&callee))
+    }
+
+    /// The column `call`'s `(` reaches where the only rows its callee
+    /// spans lie inside the construct opening the callee's chain, one
+    /// `reflow-collections` rejoins onto its row. It sums the column the
+    /// chain's start reaches, aligned, the rejoined form, and the one-row
+    /// text between that construct and the `(`. Read only for an
+    /// argument list written exploded one per row, which this walk keeps
+    /// exploded, so the rejoin measures its tail through the `(` as
+    /// `reflow-collections` does once this walk lands. `None` where this
+    /// walk edited inside the callee, the list sits on one row or is
+    /// fractured, the construct stays across rows, or the text after it
+    /// spans rows.
+    fn joined_open_paren_column(&self, call: &ExprCall) -> Option<usize> {
+        let rejoined = self.rejoined?;
+        if self.indent.is_some()
+            || !self.one_row.joins_literals()
+            || !self.source.contains_line_break(call.arguments.range())
+            || is_fractured(self.source, call.arguments.range())
+            || self
+                .edits
+                .iter()
+                .any(|edit| call.func.range().contains_range(edit.range()))
+        {
+            return None;
+        }
+        let mut parent = AnyNodeRef::from(call);
+        let mut root: &Expr = &call.func;
+        loop {
+            let next = match root {
+                Expr::Attribute(attribute) => &*attribute.value,
+                Expr::Subscript(subscript) => &*subscript.value,
+                Expr::Call(inner) => &*inner.func,
+                _ => break,
+            };
+            if !self.source.contains_line_break(next.range()) {
+                break;
+            }
+            parent = AnyNodeRef::from(root);
+            root = next;
+        }
+        let after = TextRange::new(root.end(), call.arguments.start());
+        if root.start() != call.func.start() || self.source.contains_line_break(after) {
+            return None;
+        }
+        let start = self.placed_column(root.start(), true);
+        let tail = self.one_row.row_tail(self.source, self.padding, root.end());
+        let form = self
+            .one_row
+            .rejoined(self.source, root, parent, start, tail)?;
+        rejoined.set(true);
+        Some(start + display_width(&form) + self.settled_slice_width(after))
     }
 
     /// Where `expr` sits once this walk's earlier edits place the text

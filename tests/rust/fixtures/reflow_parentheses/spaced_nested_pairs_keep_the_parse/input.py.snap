@@ -1,0 +1,9 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_parentheses/spaced_nested_pairs_keep_the_parse/input.py
+---
+x = (
+f(
+)
+).r

@@ -18,7 +18,7 @@
 //! `stack_method_chains` measures a relocated chain from, and `render`
 //! builds the replacement.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{
@@ -32,11 +32,13 @@ use crate::{
     config::Config,
     primitives::{
         call_keywords::{CallTargets, module_call_params},
-        edit::{apply_inline_edits, singleton_groups},
+        edit::{apply_inline_edits, apply_inline_edits_mapped, shifted_past, singleton_groups},
         layout::is_collapsible,
         one_row, padding, reserve,
         slots::item_covering,
-        travel::{Landing, block_shift, shifted_block, spans_a_string_part},
+        travel::{
+            Landing, block_shift, shifted_beside_written, shifted_block, spans_a_string_part,
+        },
     },
     rules::{
         Rule, RuleId, alphabetize_siblings::Reorders, prefer_fstring::PreferFstring,
@@ -75,7 +77,9 @@ pub(crate) enum Reach<'a> {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Equal where the walk the two run is the same: `written` picks which
+/// of the walk's two seatings a read takes and changes no walk.
+#[derive(Clone, Debug)]
 pub(crate) struct ReflowCalls {
     fstrings: PreferFstring,
     one_row: one_row::Settings<'static>,
@@ -83,6 +87,18 @@ pub(crate) struct ReflowCalls {
     reservations: reserve::Reservations,
     signatures: reflow_signatures::Terms,
     stranding: padding::Stranding,
+    written: bool,
+}
+
+impl PartialEq for ReflowCalls {
+    fn eq(&self, other: &Self) -> bool {
+        self.fstrings == other.fstrings
+            && self.one_row == other.one_row
+            && self.reorders == other.reorders
+            && self.reservations == other.reservations
+            && self.signatures == other.signatures
+            && self.stranding == other.stranding
+    }
 }
 
 impl ReflowCalls {
@@ -100,13 +116,32 @@ impl ReflowCalls {
             reservations: config.equals_reservations(),
             signatures: reflow_signatures::Terms::from_config(config),
             stranding: config.stranded_padding(),
+            written: false,
+        }
+    }
+
+    /// This rule reading the seat of each call as the source writes its
+    /// callee, the seating a diagnose pass reports against.
+    #[must_use]
+    pub(crate) fn reading_written(&self) -> Self {
+        Self {
+            written: true,
+            ..self.clone()
         }
     }
 
     /// Walks what `reach` spans in `source` and returns the edits that
     /// explode or rejoin its argument lists, recording what it reaches
-    /// into `seating` when one is given.
-    fn walk(&self, source: &Source, reach: Reach, seating: Option<&RefCell<Seating>>) -> Vec<Edit> {
+    /// into `seating` when one is given. Where `rejoined` is set, a call
+    /// whose callee `reflow-collections` rejoins measures its `(` from
+    /// the rejoined form, and the walk sets `rejoined` when one does.
+    fn walk(
+        &self,
+        source: &Source,
+        reach: Reach,
+        seating: Option<&RefCell<Seating>>,
+        rejoined: Option<&Cell<bool>>,
+    ) -> Vec<Edit> {
         let targets = module_call_params(source);
         let reservations = reserve::Lazy::new(source, &self.reservations);
         let rewrites = source.fstring_rewrites(self.fstrings);
@@ -123,9 +158,12 @@ impl ReflowCalls {
             layout: None,
             line_shift: 0,
             one_row: self.one_row.against(&targets).forecasting(&rewrites),
+            opening: Vec::new(),
+            opening_shift: None,
             origin_column: 0,
             padding: &padding,
             region: source.module_range(),
+            rejoined,
             reorders: self.reorders,
             reservations: &reservations,
             seating,
@@ -169,14 +207,19 @@ impl ReflowCalls {
     /// `source` records, walked on each read.
     pub(crate) fn recorded(&self, source: &Source, reach: Reach) -> Seating {
         let seating = RefCell::default();
-        self.walk(source, reach, Some(&seating));
+        self.walk(source, reach, Some(&seating), None);
         seating.into_inner()
     }
 
     /// The seat this rule's walk over `source` records for the call or
     /// attribute access spanning `range`, `None` where it records none.
     pub(crate) fn seat(&self, source: &Source, range: TextRange) -> Option<Seat> {
-        source.call_seating(self).seat(range)
+        let seating = source.call_seating(self);
+        if self.written {
+            seating.written_seat(range)
+        } else {
+            seating.seat(range)
+        }
     }
 
     /// The [`Seating`] this rule's walk over `source` records, with no
@@ -184,14 +227,42 @@ impl ReflowCalls {
     /// this rule, which never moves, or inside a literal
     /// `reflow-collections` expands, an interpolation `prefer-fstring`
     /// converts, or a replacement field, where the walk does not reach.
+    /// It holds the walk's edits, and where the walk measured a callee
+    /// from its rejoined form, the walk that measures each as written.
     pub(crate) fn seating(&self, source: &Source) -> Seating {
-        self.recorded(source, Reach::Module)
+        let rejoined = Cell::new(false);
+        let mut seating = self.module_seating(source, Some(&rejoined));
+        if rejoined.get() {
+            seating.written = Some(Box::new(self.module_seating(source, None)));
+        }
+        seating
+    }
+
+    fn module_seating(&self, source: &Source, rejoined: Option<&Cell<bool>>) -> Seating {
+        let recorded = RefCell::default();
+        let edits = self.walk(source, Reach::Module, Some(&recorded), rejoined);
+        Seating {
+            edits,
+            ..recorded.into_inner()
+        }
     }
 }
 
 impl Rule for ReflowCalls {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        singleton_groups(self.walk(source, Reach::Module, None))
+        singleton_groups(source.call_seating(self).edits.iter().cloned())
+    }
+
+    /// The groups a walk that measures each callee as written edits,
+    /// where the walk measures some call's `(` from the rejoined form
+    /// of its callee, since `reflow-collections` writes that rejoin in
+    /// the same run. `None` where no call takes that measure.
+    fn as_written(&self, source: &Source) -> Option<Vec<Vec<Edit>>> {
+        source
+            .call_seating(self)
+            .written
+            .as_ref()
+            .map(|written| singleton_groups(written.edits.iter().cloned()))
     }
 
     fn id(&self) -> RuleId {
@@ -244,6 +315,10 @@ impl<'a> Reshaper<'a> {
         // opening row renders one move short of the landing indent and
         // the shift below carries it there.
         let rows = travel.map_or(0, |travel| travel.rows);
+        // A move farther than the landing indent leaves no column to
+        // write the exploded rows at before it, so they move by the
+        // landing indent alone.
+        let past = rows > 0 && rows.cast_unsigned() > landing.indent;
         let mut exploder = Exploder {
             edits: Vec::new(),
             held: &[],
@@ -251,9 +326,12 @@ impl<'a> Reshaper<'a> {
             layout: self.layout,
             line_shift: rows,
             one_row: self.one_row,
+            opening: Vec::new(),
+            opening_shift: past.then(|| landing.indent.cast_signed()),
             origin_column: landing.column,
             padding: self.padding,
             region: range,
+            rejoined: None,
             reorders: self.reorders,
             reservations: self.reservations,
             seating: None,
@@ -266,12 +344,50 @@ impl<'a> Reshaper<'a> {
         if exploder.edits.is_empty() {
             return None;
         }
+        let Some(travel) = travel else {
+            return Some(apply_inline_edits(self.source, range, &exploder.edits).into_owned());
+        };
+        if past
+            && let Some((text, written)) =
+                woven(self.source, range, &exploder.edits, &exploder.opening)
+        {
+            return Some(shifted_beside_written(
+                &text,
+                travel,
+                &written,
+                landing.indent,
+            ));
+        }
         let text = apply_inline_edits(self.source, range, &exploder.edits);
-        Some(match travel {
-            Some(travel) => shifted_block(&text, travel).into_owned(),
-            None => text.into_owned(),
-        })
+        Some(shifted_block(&text, travel).into_owned())
     }
+}
+
+/// `range`'s text in `source` with `edits` woven in and the span each of
+/// `opening` takes there, `None` where two edits overlap.
+fn woven(
+    source: &Source,
+    range: TextRange,
+    edits: &[Edit],
+    opening: &[TextRange],
+) -> Option<(String, Vec<(usize, usize)>)> {
+    let (text, map) = apply_inline_edits_mapped(source, range, edits)?;
+    let markers = map.markers();
+    let at = |offset: TextSize| {
+        if markers
+            .first()
+            .is_some_and(|marker| marker.source() <= offset)
+        {
+            shifted_past(offset, markers).to_usize()
+        } else {
+            (offset - range.start()).to_usize()
+        }
+    };
+    let written = opening
+        .iter()
+        .map(|span| (at(span.start()), at(span.end())))
+        .collect();
+    Some((text, written))
 }
 
 /// The position a call or attribute access takes once the walk
@@ -294,7 +410,9 @@ pub(crate) struct Seat {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Seating {
     converted: Vec<TextRange>,
+    edits: Vec<Edit>,
     seats: FxHashMap<TextRange, Seat>,
+    written: Option<Box<Seating>>,
 }
 
 impl Seating {
@@ -311,6 +429,17 @@ impl Seating {
     pub(crate) fn seat(&self, range: TextRange) -> Option<Seat> {
         self.seats.get(&range).copied()
     }
+
+    /// True where the walk measured some callee from its rejoined form.
+    pub(crate) fn has_written(&self) -> bool {
+        self.written.is_some()
+    }
+
+    /// The seat [`Self::seat`] reads, from the walk that measures each
+    /// callee as written where the walk measured one rejoined.
+    pub(crate) fn written_seat(&self, range: TextRange) -> Option<Seat> {
+        self.written.as_deref().unwrap_or(self).seat(range)
+    }
 }
 
 /// Walks a module, or one relocated expression, emitting the explode
@@ -319,7 +448,10 @@ impl Seating {
 /// the columns every later line moves by, `tail` the columns the text
 /// assembling the region writes after its last row, and `indent` is the
 /// indent an exploded closing bracket drops to, unset where each call
-/// answers to its own source line. `padding` is every edit
+/// answers to its own source line. `opening_shift`, where set, is the
+/// columns the rows of a call opening on the region's first row move
+/// by in place of `line_shift`, and `opening` the argument lists the
+/// walk wrote there. `padding` is every edit
 /// `strip-stranded-padding` emits over the source merged with the
 /// forecast `prefer-fstring` rewrites, `held` the start of
 /// each parameter list `reflow-signatures` lays out one per line,
@@ -336,9 +468,12 @@ struct Exploder<'a> {
     layout: Option<&'a dyn CollectionLayout>,
     line_shift: isize,
     one_row: one_row::Settings<'a>,
+    opening: Vec<TextRange>,
+    opening_shift: Option<isize>,
     origin_column: usize,
     padding: &'a [Edit],
     region: TextRange,
+    rejoined: Option<&'a Cell<bool>>,
     reorders: Reorders,
     reservations: &'a dyn reserve::Table,
     seating: Option<&'a RefCell<Seating>>,

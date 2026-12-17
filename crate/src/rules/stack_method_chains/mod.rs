@@ -110,6 +110,22 @@ impl Rule for StackMethodChains {
         source.chain_breaks(self).into_owned()
     }
 
+    /// The groups the walk reports where it seats each chain from the
+    /// call seating as the source writes it, which differs from the one
+    /// the fold reads where `reflow-calls` measured a callee rejoined.
+    /// `None` where no seating held that measure.
+    fn as_written(&self, source: &Source) -> Option<Vec<Vec<Edit>>> {
+        source
+            .holds_written_call_seating(&self.reflow_calls)
+            .then(|| {
+                Self {
+                    reflow_calls: self.reflow_calls.reading_written(),
+                    ..self.clone()
+                }
+                .breaks(source)
+            })
+    }
+
     fn id(&self) -> RuleId {
         Self::SLUG
     }

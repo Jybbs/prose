@@ -3,6 +3,7 @@
 #MISE depends     = ["site:bake", "wasm:pack"]
 #MISE description = "Copy the packed web module out of `public/` and run the browser smoke test against it"
 #MISE dir         = "site"
+#MISE sources     = ["@group:site", "@group:wasm"]
 
 pkg=../tests/site/wasm/pkg
 rm -rf "$pkg"

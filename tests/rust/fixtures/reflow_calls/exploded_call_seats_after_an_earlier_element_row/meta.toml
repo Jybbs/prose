@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "An Exploded Call Seats Past a Row Move After an Earlier Element"
+
+description = '''
+`h(1)` breaks after its opener in a list under `code-line-length = 34`, and the element after it explodes `fetch(list(items), another_value).a(b)`. **The later call's arguments sit one indent step past the row it opens on and its closer returns to that row's indent**, so a second run finds nothing to change.
+'''

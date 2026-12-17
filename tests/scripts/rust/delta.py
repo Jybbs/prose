@@ -110,7 +110,7 @@ def test_delta_reads_an_existing_main_worktree_as_it_stands(
     """
     main = tmp_path / "main"
     git(tmp_path / "clone", "worktree", "add", "-q", "--detach", "../main", "feature")
-    (main / "Cargo.toml").write_text("[profile.probe]\n\n", encoding="utf-8")
+    (main / "Cargo.toml").write_text("[profile.profiling]\n\n", encoding="utf-8")
     held     = git(main, "rev-parse", "HEAD")
     finished = delta("rust/delta", "main")
 
