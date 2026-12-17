@@ -386,6 +386,7 @@ impl ReflowParentheses {
             code_line_length: self.code_line_length,
             edits: Vec::new(),
             folds: Vec::new(),
+            in_place: Vec::new(),
             landed,
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
             padding: &padding,
@@ -516,7 +517,8 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// tables every measure settles a row through. `one_row` holds the terms
 /// the layout rules join a bracketed construct onto one row under,
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
-/// the module those groups rewrite, and `breaks` holds, for the
+/// the module those groups rewrite, `in_place` the removals of every
+/// pair shed in place so far, ascending, and `breaks` holds, for the
 /// candidate under test, whether each later pair on its row breaks.
 struct Shedder<'a> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
@@ -524,6 +526,7 @@ struct Shedder<'a> {
     code_line_length: usize,
     edits: Vec<Edit>,
     folds: Vec<TextRange>,
+    in_place: Vec<Edit>,
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
     padding: &'a [Edit],
@@ -544,9 +547,9 @@ struct Landed<'a> {
 
 impl Shedder<'_> {
     /// Emits the edits for every candidate, folding a wrapped pair whose
-    /// joined line fits the budget. A candidate inside an open fold
-    /// drops its parentheses alone, leaving that fold's own edits to
-    /// close the break. A pair whose joined line overflows breaks across
+    /// joined line fits the budget. Inside an open fold, every pair
+    /// drops its inner layers and only a pair the rule sheds loses its
+    /// outer layer. A pair whose joined line overflows breaks across
     /// rows where it holds an operator chain or a conditional expression.
     /// Otherwise a pair the source wrote sheds in place where an enclosing
     /// bracket holds its breaks, re-seating the rows its parens moved.
@@ -566,6 +569,11 @@ impl Shedder<'_> {
             {
                 continue;
             }
+            if collapsing && let Some(layers) = candidate.inner_layer_removals(self.source) {
+                for layer in layers {
+                    insert_edit(&mut self.edits, layer);
+                }
+            }
             if !candidate.sheds {
                 continue;
             }
@@ -573,12 +581,15 @@ impl Shedder<'_> {
             let removals = if collapsing {
                 candidate.lone_paren_removals()
             } else if folding && !self.fits(candidate, candidates) {
-                let Some((open, close)) = self.shed_in_place_spans(candidate) else {
+                let Some(removals) = self.shed_in_place_edits(candidate) else {
                     self.push_opened_edits(candidate, candidates);
                     continue;
                 };
                 folding = false;
-                candidate.flush.flanking(open, close)
+                for removal in &removals {
+                    insert_edit(&mut self.in_place, removal.clone());
+                }
+                removals
             } else {
                 candidate.paren_removals()
             };
@@ -1541,6 +1552,40 @@ mod tests {
         #[values(false, true)] returns: bool,
     ) {
         settled_at_every_width(value, returns, true);
+    }
+
+    #[rstest]
+    #[case::operator("value = (((a or b))) and c\n")]
+    #[case::condition("if ((a or b)) and c:\n    pass\n")]
+    #[case::negated("flag = not ((a or b))\n")]
+    #[case::receiver("value = (((alpha or beta))).gamma\n")]
+    #[case::argument("value = compute(\n    ((alpha or beta)) and gamma,\n    delta,\n)\n")]
+    fn kept_layers_outside_a_fold_stay_as_written(
+        #[case] src: &str,
+        #[values(48, 88)] width: usize,
+    ) {
+        let actual = configured(src, |config| {
+            config.code_line_length = NonZeroUsize::new(width)
+        });
+        assert_eq!(actual, src);
+    }
+
+    #[rstest]
+    #[case::kept(
+        "ready = (\n    ((server.up or server.warm))\n    and cache.warm\n)\n",
+        "ready = (server.up or server.warm) and cache.warm\n"
+    )]
+    #[case::shed(
+        "result = (\n    fetch((((alpha))))\n    and ready\n)\n",
+        "result = fetch(alpha) and ready\n"
+    )]
+    #[case::beside_a_kept_pair(
+        "a = (((b or c))) and d; r = (\n    f((((x))))\n    and y\n)\n",
+        "a = (((b or c))) and d; r = f(x) and y\n"
+    )]
+    fn only_a_fold_loses_the_extra_layers_in_one_trip(#[case] src: &str, #[case] expected: &str) {
+        assert_eq!(applied(src, true), expected);
+        assert_eq!(applied(expected, true), expected);
     }
 
     #[test]

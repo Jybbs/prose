@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Every Layer of a Call Argument Is Removed Inside a Join"
+
+description = '''
+`fetch(((alpha)))` sits in a multi-line pair that joins into one row. **The argument's redundant layers are removed with the outer pair in one pass**, so the condition reads `result = fetch(alpha) and ready`.
+'''

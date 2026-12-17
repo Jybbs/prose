@@ -1,0 +1,6 @@
+---
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/reflow_parentheses/doubled_call_argument_dropped_in_fold/input.py
+---
+result = fetch(alpha) and ready
