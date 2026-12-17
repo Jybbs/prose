@@ -75,10 +75,10 @@ const UNTARGETED_SYNTAX: [PythonVersion; 2] = [PythonVersion::lowest(), PythonVe
 /// holds the semantic-syntax errors the first check found beside the
 /// target it ran at, and `unsupported` the constructs the version a read
 /// parsed at does not support, `read_at` naming the target of that read.
-/// `source_type` is the parse mode and
-/// `line_ending` the sequence the text breaks its lines with, leaving
-/// `cell_offsets` and `cell_numbers` to carry a notebook's cell
-/// boundaries and positions, empty for a module.
+/// `source_type` is the parse mode and `line_ending` the sequence the
+/// text breaks its lines with, leaving `cell_offsets` and `cell_numbers`
+/// to carry a notebook's cell boundaries and positions, empty for a
+/// module.
 #[derive(Debug)]
 pub struct Source {
     ast: ModModule,

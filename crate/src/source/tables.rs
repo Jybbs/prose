@@ -228,10 +228,7 @@ impl Source {
         &self,
         walk: impl FnOnce() -> Vec<TextRange>,
     ) -> &[TextRange] {
-        self.spanning_pairs.get_or_init(|| {
-            trace::built(SPANNING);
-            walk()
-        })
+        built_once(&self.spanning_pairs, SPANNING, walk)
     }
 
     /// Fills the binding table `bindings` holds where `preserves` says
@@ -298,10 +295,7 @@ impl Source {
     /// the groups, so the source it builds walks again. The rule and both
     /// seats of `reflow-parentheses` read the one walk back.
     pub(crate) fn shed_super_args(&self, walk: impl FnOnce() -> Vec<Vec<Edit>>) -> &[Vec<Edit>] {
-        self.shed_super_args.get_or_init(|| {
-            trace::built(SHED_SUPER);
-            walk()
-        })
+        built_once(&self.shed_super_args, SHED_SUPER, walk)
     }
 
     /// Returns the groups `simplify-comprehensions` emits over this
@@ -312,10 +306,7 @@ impl Source {
         &self,
         walk: impl FnOnce() -> Vec<Vec<Edit>>,
     ) -> &[Vec<Edit>] {
-        self.simplified_comprehensions.get_or_init(|| {
-            trace::built(SIMPLIFIED);
-            walk()
-        })
+        built_once(&self.simplified_comprehensions, SIMPLIFIED, walk)
     }
 
     /// Returns the ranges either seat of `reflow-parentheses` found
@@ -380,6 +371,19 @@ fn inherited<T>(
     moved
         .map(Box::new)
         .map_or_else(OnceLock::new, OnceLock::from)
+}
+
+/// What `walk` returns on the first read of `slot`, kept for every read
+/// after it and reported under `table`.
+fn built_once<'a, T>(
+    slot: &'a OnceLock<T>,
+    table: &'static str,
+    walk: impl FnOnce() -> T,
+) -> &'a T {
+    slot.get_or_init(|| {
+        trace::built(table);
+        walk()
+    })
 }
 
 /// The value `build` derives for `key`, read back from `slot` where it
