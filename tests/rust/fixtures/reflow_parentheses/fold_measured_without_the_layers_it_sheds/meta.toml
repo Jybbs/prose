@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Fold Is Measured Without the Layers It Sheds"
+
+description = '''
+`value = (` wraps a chained call whose receiver sits inside a doubled pair. **The rule leaves the doubled pair's parentheses out of the fold's measure**, since the same pass removes them, so at a budget of 50 both of the receiver's layers shed and `"text".run(` opens on its own row inside `value = (`.
+'''

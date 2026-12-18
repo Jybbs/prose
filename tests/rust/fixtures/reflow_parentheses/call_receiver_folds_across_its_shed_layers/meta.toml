@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Call Receiver Folds Across the Layers It Sheds"
+
+description = '''
+`value = (` wraps a call receiver that sits inside a doubled pair and whose own receiver `("text")` breaks across rows. **The rule measures the receiver's fold with those nested layers already shed**, so every layer goes on the first run with no other rule enabled and the row reads `value = "text".run(0).run(`.
+'''

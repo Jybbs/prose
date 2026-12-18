@@ -389,6 +389,7 @@ impl ReflowParentheses {
             in_place: Vec::new(),
             landed,
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
+            opened: Vec::new(),
             padding: &padding,
             reservations: &reservations,
             simplified,
@@ -451,7 +452,7 @@ impl Rule for ReflowParentheses {
                 shedder.shed(&candidates);
                 let edits = outermost(mem::take(&mut shedder.edits));
                 match self.seat {
-                    Seat::First => singleton_groups(edits),
+                    Seat::First => opened_grouped(&shedder.opened, edits),
                     Seat::Second => lines_grouped(spanning, edits),
                 }
             })
@@ -512,6 +513,18 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
     groups
 }
 
+/// `edits` filed into one group per merged range of `opened` that holds
+/// them and one group per edit outside every range, ascending.
+fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let (bound, free): (Vec<Edit>, Vec<Edit>) = edits
+        .into_iter()
+        .partition(|edit| opened.iter().any(|pair| pair.contains_range(edit.range())));
+    let mut groups = lines_grouped(opened, bound);
+    groups.extend(singleton_groups(free));
+    groups.sort_by_key(|group| group[0].start());
+    groups
+}
+
 /// Turns a candidate list into edits, walking it in source order so each
 /// budget test reads the columns the preceding edits produce. `calls`
 /// holds the outermost call ranges `reflow-calls` explodes where their
@@ -523,8 +536,10 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// the layout rules join a bracketed construct onto one row under,
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
 /// the module those groups rewrite, `in_place` the removals of every
-/// pair shed in place so far, ascending, and `breaks` holds, for the
-/// candidate under test, whether each later pair on its row breaks.
+/// pair shed in place so far, ascending, `opened` each pair opened on its
+/// statement's row, whose edits land as one group, and `breaks` holds,
+/// for the candidate under test, whether each later pair on its row
+/// breaks.
 struct Shedder<'a> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
     calls: Vec<TextRange>,
@@ -534,6 +549,7 @@ struct Shedder<'a> {
     in_place: Vec<Edit>,
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
+    opened: Vec<TextRange>,
     padding: &'a [Edit],
     reservations: &'a dyn reserve::Table,
     simplified: &'a [Vec<Edit>],
@@ -567,25 +583,21 @@ impl Shedder<'_> {
             let pair = candidate.pair;
             self.breaks.get_mut().clear();
             self.folds.retain(|fold| fold.contains_range(pair));
-            let collapsing = !self.folds.is_empty();
-            if !collapsing
-                && self.overflows(candidate, candidates)
-                && self.push_break_edits(candidate, candidates)
-            {
+            if !self.folds.is_empty() {
+                for removal in candidate.collapsed_removals(self.source) {
+                    insert_edit(&mut self.edits, removal);
+                }
                 continue;
             }
-            if collapsing && let Some(layers) = candidate.inner_layer_removals(self.source) {
-                for layer in layers {
-                    insert_edit(&mut self.edits, layer);
-                }
+            if self.overflows(candidate, candidates) && self.push_break_edits(candidate, candidates)
+            {
+                continue;
             }
             if !candidate.sheds {
                 continue;
             }
-            let mut folding = !collapsing && self.source.contains_line_break(pair);
-            let removals = if collapsing {
-                candidate.lone_paren_removals()
-            } else if folding && !self.fits(candidate, candidates) {
+            let mut folding = self.source.contains_line_break(pair);
+            let removals = if folding && !self.fits(candidate, candidates) {
                 let Some(removals) = self.shed_in_place_edits(candidate) else {
                     self.push_opened_edits(candidate, candidates);
                     continue;
@@ -598,7 +610,7 @@ impl Shedder<'_> {
             } else {
                 candidate.paren_removals()
             };
-            if !collapsing && !folding {
+            if !folding {
                 push_reseat_edits(self.source, &removals, &mut self.edits);
             }
             for removal in removals {
@@ -1067,7 +1079,7 @@ mod tests {
     #[case::spanning_call_on_a_dict_call_measured_at_its_literal(
         "value = (\n    transform(dict(alpha=1, beta=2), second_argument_name,\n        third)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(65),
-        "value = transform(dict(alpha=1, beta=2), second_argument_name,\n    third)\n"
+        "value = transform(dict(alpha=1, beta=2), second_argument_name, third)\n"
     )]
     #[case::one_row_call_on_a_one_entry_dict_call_past_the_indented_row_with_reflow_calls_off(
         "value = (\n    transform(dict(alpha_value=1), second_argument_name_long)\n)\n",

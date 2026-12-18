@@ -95,18 +95,20 @@ pub(crate) fn repeat_edit(range: TextRange, unit: &str, n: usize) -> Edit {
     replacement_or_deletion(range, unit.repeat(n))
 }
 
-/// Wraps each edit in its own single-edit fix group, the shape a rule
-/// whose edits are mutually independent returns from `apply`.
-pub(crate) fn singleton_groups(edits: impl IntoIterator<Item = Edit>) -> Vec<Vec<Edit>> {
-    edits.into_iter().map(|edit| vec![edit]).collect()
-}
-
-fn replacement_or_deletion(range: TextRange, content: String) -> Edit {
+/// The edit rewriting `range` to `content`, a deletion when `content` is
+/// empty.
+pub(crate) fn replacement_or_deletion(range: TextRange, content: String) -> Edit {
     if content.is_empty() {
         Edit::range_deletion(range)
     } else {
         Edit::range_replacement(content, range)
     }
+}
+
+/// Wraps each edit in its own single-edit fix group, the shape a rule
+/// whose edits are mutually independent returns from `apply`.
+pub(crate) fn singleton_groups(edits: impl IntoIterator<Item = Edit>) -> Vec<Vec<Edit>> {
+    edits.into_iter().map(|edit| vec![edit]).collect()
 }
 
 #[cfg(test)]
