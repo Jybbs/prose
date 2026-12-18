@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Gathered Row Parted by a Class Keeps One Space"
+
+description = '''
+The two `from . import` statements gather into one row below `ProactorEventLoop`, while `from .log import logger` stays above that class. `band-constants` hoists no class, so the two rows never share an `align-imports` run. **The gathered row keeps one space ahead of `import`** and fits the `code-line-length` of `48`, rather than taking the wider column of `from .log`.
+'''

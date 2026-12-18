@@ -1,0 +1,14 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 116
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_imports/gathered_row_parted_by_a_class_keeps_one_space/input.py
+---
+reflow-imports@134..409
+space-statements@104..105
+space-statements@134..137
+space-statements@182..183
+space-statements@254..255
+space-statements@340..341
+space-statements@378..379
+space-statements@89..90
