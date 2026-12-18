@@ -701,8 +701,9 @@ pub enum Sharing {
 /// What a run's trips through the enabled rules came to.
 #[derive(Debug, Default)]
 pub struct Trips {
-    /// True where every trip the run allows edited, so a further one may
-    /// still edit the source it left.
+    /// True where the run spent every trip it allows, each rerun pass
+    /// counting as one, and its last pass still edited, so a further one
+    /// may still edit the source it left.
     pub capped: bool,
     /// The rules that edited on any trip.
     pub fired: BTreeSet<RuleId>,

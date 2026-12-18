@@ -32,13 +32,14 @@ pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/rust/f
 pub struct HarnessOptions {
     rules: Vec<RuleId>,
     pub skip_ruff_coexistence: bool,
-    /// How many trips a case's runs take, one unless a case pins that a
-    /// rerun inside its first trip settles it.
+    /// How many trips a case's runs take, one unless the case's input
+    /// settles only once a later rule's edits reach an earlier rule.
     pub trips: Option<usize>,
 }
 
 /// Returns the pipeline that exercises a fixture directory, each run
-/// taking one trip so a rule that edits its own output fails the case.
+/// taking one trip unless the sidecar sets `[harness] trips`, so a rule
+/// that edits its own output fails the case.
 ///
 /// `composition` fixtures pin a named subset of rules and the sidecar's
 /// `[harness] rules = [...]` field selects exactly that subset, so the
