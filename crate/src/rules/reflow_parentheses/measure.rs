@@ -4,6 +4,8 @@
 //! shortening rules settle its row, and the spans an in-place shed
 //! removes.
 
+use std::iter::successors;
+
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{Expr, token::TokenKind};
 use ruff_python_trivia::PythonWhitespace;
@@ -27,7 +29,7 @@ use crate::{
         slots::starting_within,
         splice::edits_preserve_tree,
         tokens::{is_closer, is_opener, string_run_breaks, tokens_within},
-        walk::{Interpolations, any_over_expr_within},
+        walk::{Interpolations, any_over_expr_within, filter_map_within_expr},
     },
     source::Source,
 };
@@ -79,17 +81,14 @@ impl Shedder<'_> {
     /// candidate, whose joining a later rule decides.
     fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
         let inner = candidate.inner;
-        let nested: Vec<&Candidate> = starting_within(candidates, inner, |other| other.pair.start())
-            .filter(|other| inner.contains_range(other.pair))
-            .collect();
-        let mut arguments = Vec::new();
-        any_over_expr_within(candidate.expr, Interpolations::Skip, |expr| {
-            arguments.extend(
-                expr.as_call_expr()
-                    .filter(|call| call.arguments.is_empty())
-                    .map(|call| call.arguments.start()),
-            );
-            false
+        let nested: Vec<&Candidate> =
+            starting_within(candidates, inner, |other| other.pair.start())
+                .filter(|other| inner.contains_range(other.pair))
+                .collect();
+        let arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
+            expr.as_call_expr()
+                .filter(|call| call.arguments.is_empty())
+                .map(|call| call.arguments.start())
         });
         let mut open = Vec::new();
         let joinable = tokens_within(self.source, inner).all(|token| {
@@ -112,9 +111,18 @@ impl Shedder<'_> {
             return None;
         }
         let mut edits = fold_edits(self.source, inner);
-        edits.extend(narrowing_edits_within(self.source, candidate.expr, self.padding));
+        edits.extend(narrowing_edits_within(
+            self.source,
+            candidate.expr,
+            self.padding,
+        ));
         for other in nested {
-            edits.extend(other.inner_layer_removals(self.source).into_iter().flatten());
+            edits.extend(
+                other
+                    .inner_layer_removals(self.source)
+                    .into_iter()
+                    .flatten(),
+            );
             if other.sheds {
                 edits.extend(other.lone_paren_removals());
             }
@@ -202,18 +210,19 @@ impl Shedder<'_> {
     /// emitted so far apply: the start of each edit joining the break
     /// ahead of its row, followed back row by row, else `offset` itself.
     fn landing(&self, offset: TextSize) -> TextSize {
-        let mut at = offset;
-        loop {
+        successors(Some(offset), |&at| {
             let row = self.source.text().line_start(at);
-            let Some(join) = self.edits.iter().find(|edit| {
-                edit.start() < row
-                    && row <= edit.end()
-                    && !edit.content().is_some_and(|text| text.contains('\n'))
-            }) else {
-                return at;
-            };
-            at = join.start();
-        }
+            self.edits
+                .iter()
+                .find(|edit| {
+                    edit.start() < row
+                        && row <= edit.end()
+                        && !edit.content().is_some_and(|text| text.contains('\n'))
+                })
+                .map(Ranged::start)
+        })
+        .last()
+        .unwrap_or(offset)
     }
 
     /// The columns `pair`'s own row carries past its closing paren once

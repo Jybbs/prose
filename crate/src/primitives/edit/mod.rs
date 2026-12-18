@@ -101,7 +101,9 @@ pub(crate) fn singleton_groups(edits: impl IntoIterator<Item = Edit>) -> Vec<Vec
     edits.into_iter().map(|edit| vec![edit]).collect()
 }
 
-fn replacement_or_deletion(range: TextRange, content: String) -> Edit {
+/// The edit rewriting `range` to `content`, a deletion when `content` is
+/// empty.
+pub(crate) fn replacement_or_deletion(range: TextRange, content: String) -> Edit {
     if content.is_empty() {
         Edit::range_deletion(range)
     } else {

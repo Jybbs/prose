@@ -5,12 +5,12 @@ expression: snapshot
 input_file: tests/rust/fixtures/reflow_parentheses/nested_pair_measured_on_its_padded_row/input.py
 ---
 def step(alpha, beta):
-    first = alpha
+    first       = alpha
     second_name = beta
-    value = (
+    value       = (
         (
           ((alpha or gamma_value_name) or (0 or alpha))
         ).run(item.name,
-                k1="text" or 0)
+                k1 = "text" or 0)
     )
     return value

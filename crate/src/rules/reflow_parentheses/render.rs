@@ -19,7 +19,7 @@ use super::{
 use crate::{
     primitives::{
         comparison::narrowing_edits_within,
-        edit::{apply_inline_edits, forward_start, insert_edit},
+        edit::{apply_inline_edits, forward_start, insert_edit, replacement_or_deletion},
         fracture::outermost,
         inline::{display_width, folded_line_form, indent_width, settled_width, spans_rows},
         layout::{Separator, explode_parens, item_indent},
@@ -293,10 +293,16 @@ fn opened_edits(
     let inner = candidate.inner;
     let hung = hanging_block_through(source, inner, &[], indent)?;
     let written = source.slice(inner);
+    if written.universal_newlines().count() != hung.universal_newlines().count() {
+        return None;
+    }
     let mut edits = nested_shed_edits(candidate, candidates);
     edits.extend(candidate.paren_removals());
     let mut rows = written.universal_newlines().zip(hung.universal_newlines());
-    if rows.next().is_some_and(|(row, landed)| row.as_str() != landed.as_str()) {
+    if rows
+        .next()
+        .is_some_and(|(row, landed)| row.as_str() != landed.as_str())
+    {
         return None;
     }
     for (row, landed) in rows {
@@ -312,14 +318,9 @@ fn opened_edits(
         if source.slice(lead) == hang {
             continue;
         }
-        edits.push(if hang.is_empty() {
-            Edit::range_deletion(lead)
-        } else {
-            Edit::range_replacement(hang.to_owned(), lead)
-        });
+        edits.push(replacement_or_deletion(lead, hang.to_owned()));
     }
-    (written.universal_newlines().count() == hung.universal_newlines().count())
-        .then(|| outermost(edits))
+    Some(outermost(edits))
 }
 
 /// The paren removals every candidate `candidate` encloses earns,
