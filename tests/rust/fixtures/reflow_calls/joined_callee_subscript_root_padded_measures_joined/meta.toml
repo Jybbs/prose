@@ -1,0 +1,8 @@
+[docs]
+canonical   = false
+previewable = true
+title       = "A Padded Row Measures a Subscript Callee's Parenthesis Joined"
+
+description = '''
+Inside a function, `table[alpha, beta]` opens the callee of `run(...)` on a row `align-equals` pads against `other_value`, and the subscript arrives broken across two rows ahead of an argument list written one per row. **The subscript rejoins and the parentheses around the row go in the same run**, because [[reflow-calls]] measures the `(` at the column it reaches from the padded start of the row and the rejoined subscript, `value       = table[alpha, beta].run(`, rather than from the broken row.
+'''

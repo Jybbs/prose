@@ -7,6 +7,10 @@ source "$MISE_PROJECT_ROOT/.mise/lib/delta.bash"
 corpus=$(corpus_root "${1:-}")
 budget="${2:-600}"
 stage="${PROSE_DELTA_STAGE:?names the directory the baked stage lands in}"
+if [[ -e "$stage/.git" || -L "$stage/.git" ]]; then
+  echo "stage already initialized at $stage, choose a fresh directory" >&2
+  exit 1
+fi
 target=$(corpus_target)
 
 if [[ -n "${PROSE_DELTA_BASELINE:-}" ]]; then
@@ -23,7 +27,6 @@ stage_corpus "$corpus"
 echo "$baseline" > "$stage/.git/baseline"
 
 format_widths "$target" "base=$binary"
-staged gc -q --prune=now
 
 if [[ -n "${PROSE_SETTLE_MUTATIONS:-}" ]]; then
   mutate_corpus "$corpus" "$PROSE_SETTLE_MUTATIONS" "$budget"

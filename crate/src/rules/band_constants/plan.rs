@@ -103,7 +103,8 @@ impl BandPlan<'_> {
     /// flat otherwise, and is recorded as one import band whose head is
     /// the import [`grouped_head`] names. Both constant bands sort by
     /// `(tier, subcategory, name)`. Records a `(from, to)` shift for every
-    /// sorted band whose head member changed. Clears `region`.
+    /// sorted band whose head member changed and whose other members have
+    /// no comment above them. Clears `region`.
     fn drain_region(
         &self,
         body: &[Stmt],
@@ -133,8 +134,18 @@ impl BandPlan<'_> {
         trailing.sort_by_key(|idx| self.keys[idx]);
         let banded = [imports.as_slice(), &leading, &definitions, &trailing].concat();
         let holds = self.region_holds_its_references(&banded);
+        // A head's comment reads as the band's heading only while no other
+        // member has a comment above it, else it stays with its head.
+        let others_carry_comments = |band: &[usize], head: usize| {
+            band.iter()
+                .any(|idx| *idx != head && self.attached.contains_key(idx))
+        };
         if let Some(head) = head {
-            let sorted_head = if holds { imports[0] } else { head };
+            let sorted_head = if holds && !others_carry_comments(&imports, head) {
+                imports[0]
+            } else {
+                head
+            };
             drained.imports.push(ImportBand {
                 head,
                 slots,
@@ -146,12 +157,17 @@ impl BandPlan<'_> {
             return;
         }
         let sorted_heads = heads([&imports, &leading, &trailing]);
+        let source_bands = [&imports, &leading, &trailing];
         drained.shifts.extend(
             source_heads
                 .into_iter()
                 .zip(sorted_heads)
-                .filter_map(|(before, after)| before.zip(after))
-                .filter(|(before, after)| before != after),
+                .zip(source_bands)
+                .filter_map(|((before, after), band)| {
+                    let (before, after) = before.zip(after)?;
+                    (before != after && !others_carry_comments(band, before))
+                        .then_some((before, after))
+                }),
         );
         drained.banded.extend(banded);
     }
@@ -161,7 +177,8 @@ impl BandPlan<'_> {
     /// region, a region whose reorder would seat an eager reference
     /// ahead of its referent draining in its incoming order instead,
     /// and moves each comment heading a band's source-order head onto
-    /// the member the sort seated first.
+    /// the member the sort seated first wherever no other member of the
+    /// band has a comment above it.
     fn drained(
         &mut self,
         body: &[Stmt],
@@ -235,8 +252,9 @@ impl BandPlan<'_> {
     /// Applies the plan to `order`, draining each section's slots into
     /// imports, leading constants, definitions, then trailing constants.
     /// A comment heading a band's source-order head moves to whichever
-    /// member the sort seats first, so it heads the band still. Returns
-    /// the [`Banding`] when the plan is sound and the assembled order
+    /// member the sort seats first, so it heads the band still, unless
+    /// another member has a comment above it. Returns the
+    /// [`Banding`] when the plan is sound and the assembled order
     /// differs from `order`, moves a comment onto another member, or opens
     /// a tier blank line, rewriting `order` in place. Leaves `order`
     /// untouched otherwise.
@@ -339,7 +357,8 @@ pub(super) enum Subcategory {
 }
 
 /// The drained order of a body, its import bands, and the `(from, to)`
-/// head shift of every band the sort reseated.
+/// head shift of every band the sort reseated whose other members have
+/// no comment above them.
 struct Drained {
     banded: Vec<usize>,
     imports: Vec<ImportBand>,
@@ -437,6 +456,19 @@ mod tests {
             "the note stays with the member it documents"
         );
         assert!(carry.trails, "the joined line fits inside the budget");
+    }
+
+    #[test]
+    fn apply_leaves_each_trailing_comment_on_its_own_constant() {
+        let source = parse(
+            "def make():\n    return 1\n\n\ndef build():\n    return 2\n\n\n# writes\nZED = make\n# fresh\nALPHA = build\n",
+        );
+        let (banding, order) = banded(&source);
+        assert_eq!(order, vec![0, 1, 3, 2]);
+        assert!(
+            banding.carries.is_empty(),
+            "each comment stays on its own constant"
+        );
     }
 
     #[test]

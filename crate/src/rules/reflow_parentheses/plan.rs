@@ -57,14 +57,40 @@ impl Candidate<'_> {
         self.pair == self.inner
     }
 
-    /// The two edits taking the pair's parenthesis characters out and
-    /// nothing else, the removal a pair inside an open fold earns.
+    /// The two edits removing just the outer characters of a pair
+    /// inside an open fold, whose inner layers are handled separately.
     pub(super) fn lone_paren_removals(&self) -> [Edit; 2] {
         let paren = TextSize::of('(');
         self.flush.flanking(
             TextRange::at(self.pair.start(), paren),
             TextRange::at(self.pair.end() - paren, paren),
         )
+    }
+
+    /// The two edits taking out every layer the pair wraps inside its
+    /// outermost one: the span from the next layer's `(` to the interior
+    /// and from the interior through the next layer's `)`, or `None`
+    /// where the pair wraps no further layer.
+    pub(super) fn inner_layer_removals(&self, source: &Source) -> Option<[Edit; 2]> {
+        if self.adds() {
+            return None;
+        }
+        let paren = TextSize::of('(');
+        let open = tokens_within(
+            source,
+            TextRange::new(self.pair.start() + paren, self.inner.start()),
+        )
+        .find(|token| token.kind() == TokenKind::Lpar)?;
+        let close = tokens_within(
+            source,
+            TextRange::new(self.inner.end(), self.pair.end() - paren),
+        )
+        .filter(|token| token.kind() == TokenKind::Rpar)
+        .last()?;
+        Some([
+            Edit::range_deletion(TextRange::new(open.start(), self.inner.start())),
+            Edit::range_deletion(TextRange::new(self.inner.end(), close.end())),
+        ])
     }
 
     /// The two edits taking the pair's own parentheses out, each

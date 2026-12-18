@@ -1,0 +1,9 @@
+---
+source: crate/tests/integration.rs
+expression: snapshot
+input_file: crate/tests/fixtures/reflow_parentheses/nested_pairs_around_a_subscript_keep_the_parse/input.py
+---
+def f():
+    return (
+        [key, gamma]
+    )[alpha]

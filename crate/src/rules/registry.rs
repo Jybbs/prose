@@ -91,6 +91,14 @@ pub(crate) trait Rule: fmt::Debug + Send + Sync {
         Vec::new()
     }
 
+    /// The fix groups the report over the source as written lists in
+    /// place of `apply`'s, `None` where they are the same. A rule whose
+    /// edit rests on text a later rule writes in the same run reports
+    /// what it would edit without it, while its edit still folds in.
+    fn as_written(&self, _source: &Source) -> Option<Vec<Vec<Edit>>> {
+        None
+    }
+
     /// Reports what the run's suppression directives held out of it,
     /// read off `held` once every rule's lint diagnostics have passed
     /// the suppression filter. The pipeline adds the returned

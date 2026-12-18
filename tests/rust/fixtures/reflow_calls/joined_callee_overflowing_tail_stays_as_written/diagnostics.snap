@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_calls/joined_callee_overflowing_tail_stays_as_written/input.py
+---
+

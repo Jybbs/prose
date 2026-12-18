@@ -43,19 +43,23 @@ impl ShedSuperArgs {
 
 impl Rule for ShedSuperArgs {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        let analysis = source.binding_analysis();
-        if analysis.binds_name("__class__") || analysis.binds_name("super") {
-            return Vec::new();
-        }
-        let mut walker = Walker {
-            analysis,
-            classes: Vec::new(),
-            frames: Vec::new(),
-            groups: Vec::new(),
-            source,
-        };
-        walker.visit_body(&source.ast().body);
-        walker.groups
+        source
+            .shed_super_args(|| {
+                let analysis = source.binding_analysis();
+                if analysis.binds_name("__class__") || analysis.binds_name("super") {
+                    return Vec::new();
+                }
+                let mut walker = Walker {
+                    analysis,
+                    classes: Vec::new(),
+                    frames: Vec::new(),
+                    groups: Vec::new(),
+                    source,
+                };
+                walker.visit_body(&source.ast().body);
+                walker.groups
+            })
+            .to_vec()
     }
 
     fn id(&self) -> RuleId {

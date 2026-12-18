@@ -1,0 +1,6 @@
+---
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/reflow_parentheses/doubled_comprehension_dropped_in_fold/input.py
+---
+total = [item.size for item in items] + base

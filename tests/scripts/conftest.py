@@ -207,8 +207,9 @@ def delta(
         monkeypatch.setenv(name, str(value))
     stand_in(
         "cargo",
+        'set -- $(echo "$*" | sed "s/ -p prose_unify//")\n'
         'probe="build --locked -p prose -p prose_corpus"\n'
-        'binary="${CARGO_TARGET_DIR:-$PWD/target}/probe/$8"\n'
+        'binary="${CARGO_TARGET_DIR:-$PWD/target}/probe/${8}"\n'
         'case "$*" in\n'
         '  "$probe --bin prose --message-format json-render-diagnostics'
         ' --profile profiling")\n'
@@ -218,8 +219,8 @@ def delta(
         '  "$probe --bin delta --message-format json-render-diagnostics'
         ' --profile probe --quiet")\n'
         '    mkdir -p "${binary%/*}"\n'
-        '    printf \'#!/bin/sh\\ngit -C "$1" diff --name-only'
-        ' "base-$2" "head-$2"\\n\' > "$binary"\n'
+        '    printf \'#!/bin/sh\\ngit -C "$1" diff-tree -r --name-only'
+        ' "$(cat "$1/.git/base-$2")" "$(cat "$1/.git/head-$2")"\\n\' > "$binary"\n'
         '    chmod 755 "$binary"\n'
         "    ;;\n"
         '  "$probe --bin record --message-format json-render-diagnostics'
@@ -231,7 +232,7 @@ def delta(
         '  "$probe --bins --profile probe --quiet") exit ;;\n'
         '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
-        'printf \'{"executable":"%s","target":{"name":"%s"}}\' "$binary" "$8"\n'
+        'printf \'{"executable":"%s","target":{"name":"%s"}}\' "$binary" "${8}"\n'
     )
     stand_in(
         "mise",
@@ -244,17 +245,20 @@ def delta(
 
     def formatter(value: str) -> str:
         """
-        Renders a formatter that writes each module of the corpus as
-        `value`.
+        Renders a formatter that records its extraction path and writes the
+        top-level module as `value`.
         """
         return (
-            f'#!/bin/sh\necho "x = \'{value}\'" > "$5/module.py"\n'
+            '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
+            f'echo "x = \'{value}\'" > "$5/module.py"\n'
             'echo \'{"files_visited":1,"kind":"summary","schema_version":1}\'\n'
         )
 
     workdir(
         {
             "corpus/module.py"             : "x = ''\n",
+            "corpus/pkg/inner.py"          : "x = ''\n",
+            "corpus/pkg/outer.py"          : "x = ''\n",
             "upstream/Cargo.toml"          : "[profile.profiling]\n",
             "upstream/crate/src/formatter" : formatter("main")
         }

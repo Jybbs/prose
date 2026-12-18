@@ -7,8 +7,11 @@ from collections.abc import Callable
 from pytest          import mark, param
 from subprocess      import CompletedProcess
 
-SUITE = ["cargo test --bins --exclude prose_wasm --lib --locked --workspace"]
-WASM  = [*SUITE, "cargo test --locked --package prose_wasm"]
+SUITE = [
+    "cargo test --bins --exclude prose_wasm --lib --locked --workspace",
+    "cargo test --lib --locked --package annotate-snippets@0.12.18"
+]
+WASM = [*SUITE, "cargo test --locked --package prose_wasm"]
 
 
 @mark.parametrize(
@@ -24,6 +27,7 @@ WASM  = [*SUITE, "cargo test --locked --package prose_wasm"]
         param("harness/src/lib.rs", SUITE, id = "harness"),
         param("tests/rust/fixtures/case/input.py", SUITE, id = "fixture"),
         param("tools/bench/src/lib.rs", SUITE, id = "nested member"),
+        param("vendor/annotate-snippets/src/lib.rs", SUITE, id = "vendored crate"),
         param("tools/core/src/lib.rs", WASM, id = "member reached through crate"),
         param("wasm/src/lib.rs", WASM, id = "wasm")
     ]
@@ -35,11 +39,12 @@ def test_affected_runs_the_suite_once_a_change_reaches_a_rust_path(
 ):
     """
     Pins that a change to a Rust source, a workspace member `cargo metadata`
-    lists, the integration tests and fixtures under `tests/rust/`, or a file
-    configuring the workspace's build or its toolchain runs the one `cargo
-    test` of `rust:suite`, followed by the `prose_wasm` tests only where
-    the change reaches `prose_wasm`, a member it depends on outside its dev
-    dependencies, or the workspace manifest and lockfile.
+    lists, the integration tests and fixtures under `tests/rust/`, the
+    vendored crates under `vendor/`, or a file configuring the workspace's
+    build or its toolchain runs both `cargo test` commands of `rust:suite`,
+    followed by the `prose_wasm` tests only where the change reaches
+    `prose_wasm`, a member it depends on outside its dev dependencies, or
+    the workspace manifest and lockfile.
     """
     finished = affected(changed, "edited", group="rust")
 
