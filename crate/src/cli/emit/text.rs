@@ -77,7 +77,12 @@ impl Text {
     }
 
     /// Renders `diag` through `annotate-snippets`.
-    fn render_snippet(&self, out: &mut Vec<u8>, run: &Run<'_>, diag: &Diagnostic) -> io::Result<()> {
+    fn render_snippet(
+        &self,
+        out: &mut Vec<u8>,
+        run: &Run<'_>,
+        diag: &Diagnostic,
+    ) -> io::Result<()> {
         let path = run.file.name();
         let (base, header, text, line_start) = view(run.file, run.notebook_index, annotated(diag));
         if let Some(header) = header {
@@ -93,9 +98,10 @@ impl Text {
         );
         let mut groups = vec![warning];
         if let Some(fix) = &diag.fix {
-            let snippet = framed(text, line_start, path).patches(fix.edits().iter().map(|edit| {
-                Patch::new(shift(edit.range()), edit.content().unwrap_or_default())
-            }));
+            let snippet =
+                framed(text, line_start, path).patches(fix.edits().iter().map(|edit| {
+                    Patch::new(shift(edit.range()), edit.content().unwrap_or_default())
+                }));
             groups.push(Level::HELP.secondary_title("replace with").element(snippet));
         }
         writeln!(out, "{}", self.renderer.render(&groups))
@@ -252,38 +258,53 @@ impl<'a> SingleLine<'a> {
         if span.end() > end || line.is_empty() || !plain(line) {
             return None;
         }
-        let window = &source[TextRange::new(
+        let rows = &source[TextRange::new(
             code.line_start(index.saturating_sub(CONTEXT_LINES)),
             code.line_end(index),
         )];
         let number = index.to_string();
         let column = (diag.range.start() - start).to_usize();
-        let indent = if line.trim().is_empty() {
-            0
-        } else {
-            line.len() - line.trim_start().len()
-        };
         let shortened = diag.fix.is_none()
             && diag.range.end() == start
             && (index.get() - 1).to_string().len() != number.len();
-        let uncut = indent.min(column) <= UNCUT_MARGIN
+        let uncut = indent(line).min(column) <= UNCUT_MARGIN
             && line.len() + GUTTER_PAD + number.len() <= DEFAULT_TERM_WIDTH;
+        if shortened
+            || !uncut
+            || rows
+                .split('\r')
+                .skip(1)
+                .any(|after| !after.starts_with('\n'))
+        {
+            return None;
+        }
         let fix = match &diag.fix {
             Some(fix) => Some(Splice::new(line, start, fix.edits())?),
             None => None,
         };
-        (!shortened
-            && uncut
-            && window
-                .match_indices('\r')
-                .all(|(at, _)| window[at + 1..].starts_with('\n')))
-        .then(|| Self {
+        Some(Self {
             carets: diag.range.len().to_usize().max(1),
             column,
             fix,
             line,
             number,
         })
+    }
+
+    /// A row opened on the blank gutter and its bar.
+    fn gutter<'o>(&self, out: &'o mut Vec<u8>, palette: &Palette) -> io::Result<Row<'o>> {
+        let mut row = Row::new(out);
+        row.fill(Style::new(), b' ', self.number.len() + 1)?
+            .put(palette.line_num, "|")?;
+        Ok(row)
+    }
+
+    /// A row opened on the line number and the space after it.
+    fn numbered<'o>(&self, out: &'o mut Vec<u8>, palette: &Palette) -> io::Result<Row<'o>> {
+        let mut row = Row::new(out);
+        row.put(palette.line_num, &self.number)?
+            .put(Style::new(), " ")?;
+        Ok(row)
     }
 
     /// Writes the warning, its caret, and the fix in the renderer's rows.
@@ -295,31 +316,26 @@ impl<'a> SingleLine<'a> {
         palette: &Palette,
     ) -> io::Result<()> {
         let none = Style::new();
-        let gutter = self.number.len() + 1;
         Row::new(out)
             .put(palette.warning, "warning")?
             .put(palette.emphasis, ": ")?
             .text(palette.emphasis, &diag.message)?
             .end()?;
         Row::new(out)
-            .fill(none, b' ', gutter - 1)?
+            .fill(none, b' ', self.number.len())?
             .put(palette.line_num, "--> ")?
             .put(
                 none,
                 format_args!("{path}:{}:{}", self.number, self.column + 1),
             )?
             .end()?;
-        bar(out, gutter, palette)?;
-        Row::new(out)
-            .put(palette.line_num, &self.number)?
-            .put(none, " ")?
+        self.gutter(out, palette)?.end()?;
+        self.numbered(out, palette)?
             .put(palette.line_num, "|")?
             .put(none, " ")?
             .put(none, self.line)?
             .end()?;
-        Row::new(out)
-            .fill(none, b' ', gutter)?
-            .put(palette.line_num, "|")?
+        self.gutter(out, palette)?
             .fill(none, b' ', self.column + 1)?
             .fill(palette.warning, b'^', self.carets)?
             .put(none, " ")?
@@ -328,17 +344,15 @@ impl<'a> SingleLine<'a> {
         let Some(splice) = &self.fix else {
             return Ok(());
         };
-        bar(out, gutter, palette)?;
+        self.gutter(out, palette)?.end()?;
         Row::new(out)
             .put(palette.help, "help")?
             .put(none, ": replace with")?
             .end()?;
-        bar(out, gutter, palette)?;
+        self.gutter(out, palette)?.end()?;
         let added = || splice.marks.iter().map(|mark| mark.added.clone());
         if splice.diff {
-            Row::new(out)
-                .put(palette.line_num, &self.number)?
-                .put(none, " ")?
+            self.numbered(out, palette)?
                 .put(palette.removal, "- ")?
                 .marked(
                     self.line,
@@ -346,26 +360,28 @@ impl<'a> SingleLine<'a> {
                     palette.removal,
                 )?
                 .end()?;
-            Row::new(out)
-                .put(palette.line_num, &self.number)?
-                .put(none, " ")?
+            self.numbered(out, palette)?
                 .put(palette.addition, "+ ")?
                 .marked(&splice.complete, added(), palette.addition)?
                 .end()?;
-            return bar(out, gutter, palette);
+            return self.gutter(out, palette)?.end();
         }
-        Row::new(out)
-            .put(palette.line_num, &self.number)?
-            .put(none, " ")?
+        self.numbered(out, palette)?
             .put(palette.line_num, "| ")?
             .marked(&splice.complete, added(), palette.addition)?
             .end()?;
-        let mut row = Row::new(out);
-        row.fill(none, b' ', gutter)?.put(palette.line_num, "|")?;
+        let mut row = self.gutter(out, palette)?;
         let mut at = 0;
-        for mark in splice.marks.iter().filter(|mark| !mark.underline.is_empty()) {
-            row.fill(none, b' ', mark.underline.start + 1 - at)?
-                .fill(palette.addition, mark.symbol, mark.underline.len())?;
+        for mark in splice
+            .marks
+            .iter()
+            .filter(|mark| !mark.underline.is_empty())
+        {
+            row.fill(none, b' ', mark.underline.start + 1 - at)?.fill(
+                palette.addition,
+                mark.symbol,
+                mark.underline.len(),
+            )?;
             at = mark.underline.end + 1;
         }
         row.end()
@@ -386,8 +402,6 @@ impl Splice {
     /// overlap once narrowed, or the renderer draws the new line in
     /// another shape: blank, unchanged, or one edit's text alone.
     fn new(line: &str, start: TextSize, edits: &[Edit]) -> Option<Self> {
-        let mut edits: Vec<&Edit> = edits.iter().collect();
-        edits.sort_by_key(|edit| edit.start());
         let mut complete = String::with_capacity(line.len());
         let mut diff = false;
         let mut marks = Vec::with_capacity(edits.len());
@@ -403,15 +417,10 @@ impl Splice {
             }
             let replaced = line[span.clone()].trim();
             let blank = text.trim().is_empty();
-            diff |= !replaced.is_empty()
-                && (blank || sandwiched(replaced, text.trim()).is_none());
+            diff |= !replaced.is_empty() && (blank || sandwiched(replaced, text.trim()).is_none());
             complete.push_str(&line[at..span.start]);
             let added = complete.len()..complete.len() + text.len();
-            let lead = if blank {
-                0
-            } else {
-                text.len() - text.trim_start().len()
-            };
+            let lead = indent(text);
             let width = if blank { text.len() } else { text.trim().len() };
             complete.push_str(text);
             marks.push(Mark {
@@ -427,16 +436,15 @@ impl Splice {
             at = span.end;
         }
         complete.push_str(&line[at..]);
-        let sole = match marks.as_slice() {
-            [mark] => complete[mark.added.clone()].trim() == complete.trim(),
-            _ => false,
-        };
-        (!marks.is_empty() && !complete.trim().is_empty() && complete != line && (diff || !sole))
-            .then_some(Self {
-                complete,
-                diff,
-                marks,
-            })
+        let sole = matches!(
+            marks.as_slice(),
+            [mark] if complete[mark.added.clone()].trim() == complete.trim()
+        );
+        (!complete.trim().is_empty() && complete != line && (diff || !sole)).then_some(Self {
+            complete,
+            diff,
+            marks,
+        })
     }
 }
 
@@ -447,14 +455,6 @@ fn annotated(diag: &Diagnostic) -> TextRange {
         .iter()
         .flat_map(Fix::edits)
         .fold(diag.range, |span, edit| span.cover(edit.range()))
-}
-
-/// Writes the gutter's bare separator row, its bar in column `gutter`.
-fn bar(out: &mut Vec<u8>, gutter: usize, palette: &Palette) -> io::Result<()> {
-    Row::new(out)
-        .fill(Style::new(), b' ', gutter)?
-        .put(palette.line_num, "|")?
-        .end()
 }
 
 /// The notebook cells `range` runs across, paired with the byte range
@@ -494,10 +494,21 @@ fn framed<'a, T: Clone>(text: &'a str, line_start: usize, path: &'a str) -> Snip
     Snippet::source(text).line_start(line_start).path(path)
 }
 
+/// The width of the whitespace `text` opens on, zero where `text` is
+/// blank.
+fn indent(text: &str) -> usize {
+    if text.trim().is_empty() {
+        0
+    } else {
+        text.len() - text.trim_start().len()
+    }
+}
+
 /// True where every byte of `text` is printable ASCII, a space included,
 /// the text the renderer draws one column per byte with no substitution.
 fn plain(text: &str) -> bool {
-    text.bytes().all(|byte| byte == b' ' || byte.is_ascii_graphic())
+    text.bytes()
+        .all(|byte| byte == b' ' || byte.is_ascii_graphic())
 }
 
 /// The prefix length, the inserted text, and the suffix length where
@@ -616,20 +627,21 @@ mod tests {
     /// `taken` says, writing the renderer's bytes under both color
     /// settings wherever it does.
     fn assert_direct(source: &Source, diag: &Diagnostic, taken: bool) {
+        let run = Run::new(source.source_file(), std::slice::from_ref(diag), None);
+        let single = SingleLine::new(&run, diag);
+        assert_eq!(single.is_some(), taken, "{diag:?}");
+        let Some(single) = single else {
+            return;
+        };
         for color in [false, true] {
             let text = Text::new(color);
-            let run = Run::new(source.source_file(), std::slice::from_ref(diag), None);
-            let single = SingleLine::new(&run, diag);
-            assert_eq!(single.is_some(), taken, "{diag:?} color {color}");
-            if let Some(single) = single {
-                assert_eq!(
-                    rendered(|out| single
-                        .write(out, run.file.name(), diag, &text.palette)
-                        .expect("writes")),
-                    rendered(|out| text.render_snippet(out, &run, diag).expect("renders")),
-                    "{diag:?} color {color}",
-                );
-            }
+            assert_eq!(
+                rendered(|out| single
+                    .write(out, run.file.name(), diag, &text.palette)
+                    .expect("writes")),
+                rendered(|out| text.render_snippet(out, &run, diag).expect("renders")),
+                "{diag:?} color {color}",
+            );
         }
     }
 
@@ -750,7 +762,11 @@ mod tests {
         let index = notebook_index(&COMMENTED_CELLS);
         let diag = unfixed(range(0, 1));
 
-        let run = Run::new(source.source_file(), std::slice::from_ref(&diag), Some(&index));
+        let run = Run::new(
+            source.source_file(),
+            std::slice::from_ref(&diag),
+            Some(&index),
+        );
 
         assert!(SingleLine::new(&run, &diag).is_none());
     }
