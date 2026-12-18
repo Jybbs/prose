@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 112
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/fold_measured_without_the_layers_it_sheds/input.py
+---
+reflow-parentheses@100..111
+reflow-parentheses@117..126
+reflow-parentheses@126..127
+reflow-parentheses@162..173
+reflow-parentheses@86..99
+reflow-parentheses@99..100

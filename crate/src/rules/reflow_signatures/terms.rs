@@ -36,7 +36,8 @@ impl Terms {
     /// [`module_call_params`](crate::primitives::call_keywords::module_call_params)
     /// builds for it, `rewrites` the f-string rewrites `prefer-fstring`
     /// forecasts over it, and `padding` the edits `strip-stranded-padding`
-    /// emits over it merged with those rewrites.
+    /// emits over it merged with the edits `align-colons` writes inside
+    /// dict literals and with those rewrites.
     pub(crate) fn over<'a>(
         self,
         source: &'a Source,

@@ -26,6 +26,7 @@ use crate::{
     },
     rules::{
         RuleId,
+        align_colons::AlignColons,
         alphabetize_siblings::lookup_dicts,
         expand_docstrings::ExpandDocstrings,
         frame_docstrings::FrameDocstrings,
@@ -40,6 +41,7 @@ use crate::{
 const BINDINGS: &str = "bindings";
 const CHAINS: &str = "chains";
 const COLUMNS: &str = "columns";
+const DICT_COLONS: &str = "dict-colons";
 const EXPANDED: &str = "expanded";
 const FRAMED: &str = "framed";
 const FSTRINGS: &str = "fstrings";
@@ -160,6 +162,17 @@ impl Source {
                     || reservations.columns(self),
                     |carry| carry.0.completed(self, &carry.1),
                 )
+        })
+    }
+
+    /// Returns the edits `colons` writes inside this source's dict
+    /// literals, per [`AlignColons::dict_padding`], walking the tree on
+    /// the first read. A reparse drops the walk, so the source it builds
+    /// walks again. Each walk `reflow-calls` runs over the source reads
+    /// it back, whereas a read carrying other settings walks for itself.
+    pub(crate) fn dict_colon_padding(&self, colons: &AlignColons) -> Cow<'_, [Edit]> {
+        keyed(&self.dict_colon_padding, DICT_COLONS, colons, |colons| {
+            colons.dict_padding(self)
         })
     }
 
@@ -433,6 +446,7 @@ fn table_diff(fresh: &impl std::fmt::Debug, held: &impl std::fmt::Debug, label: 
 mod tests {
     use std::num::NonZeroUsize;
 
+    use itertools::Itertools;
     use rstest::rstest;
     use ruff_notebook::CellOffsets;
     use ruff_python_ast::PythonVersion;
@@ -469,6 +483,7 @@ mod tests {
         source.call_seating(&config.call_seating());
         source.chain_breaks(&StackMethodChains::from_config(&config));
         source.columns(&config.equals_reservations());
+        source.dict_colon_padding(&AlignColons::from_config(&config));
         source.docstring_rewraps(WrapDocstrings::from_config(&config));
         source.expanded_docstrings(ExpandDocstrings);
         source.framed_docstrings(FrameDocstrings);
@@ -565,6 +580,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn dict_colon_padding_holds_the_align_colons_edits_inside_dicts_alone() {
+        let text = "x: int = 1\nlonger: str = 2\nd = {\n    \"a\": {\n        \"b\": 1,\n        \"ccc\": 2,\n    },\n    \"dddd\": 3,\n}\n";
+        let source = parse(text);
+        let colons = AlignColons::from_config(&Config::default());
+        let dict = range(31, 101);
+
+        let padding = source.dict_colon_padding(&colons);
+
+        let every = colons.apply(&source).concat();
+        assert!(every.iter().any(|edit| !dict.contains_range(edit.range())));
+        assert_eq!(
+            padding.to_vec(),
+            every
+                .into_iter()
+                .filter(|edit| dict.contains_range(edit.range()))
+                .sorted_by_key(Ranged::start)
+                .collect::<Vec<_>>(),
+        );
+        assert!(source.dict_colon_padding.get().is_some());
+    }
+
     #[rstest]
     #[case::preserving(true)]
     #[case::declining(false)]
@@ -580,6 +617,7 @@ mod tests {
         assert!(next.call_seating.get().is_none());
         assert!(next.chain_breaks.get().is_none());
         assert!(next.columns.get().is_none());
+        assert!(next.dict_colon_padding.get().is_none());
         assert!(next.docstring_rewraps.get().is_none());
         assert!(next.expanded_docstrings.get().is_none());
         assert!(next.framed_docstrings.get().is_none());

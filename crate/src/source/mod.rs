@@ -24,6 +24,7 @@ use crate::{
         reserve::{Carry, Columns, Reservations},
     },
     rules::{
+        align_colons::AlignColons,
         expand_docstrings::ExpandDocstrings,
         frame_docstrings::FrameDocstrings,
         prefer_fstring::PreferFstring,
@@ -69,9 +70,9 @@ const UNTARGETED_SYNTAX: [PythonVersion; 2] = [PythonVersion::lowest(), PythonVe
 /// from that token stream, and the `BindingAnalysis`, alignment-column,
 /// and stranded-padding walks each built on first read or carried
 /// across a reparse from the source before it. A reparse drops the
-/// f-string forecast, call seating, chain breaks, docstring framings,
-/// expansions and rewraps, spanning pairs, and the fix groups of
-/// `shed-super-args` and `simplify-comprehensions`. `semantic`
+/// f-string forecast, call seating, dict colon padding, chain breaks,
+/// docstring framings, expansions and rewraps, spanning pairs, and the
+/// fix groups of `shed-super-args` and `simplify-comprehensions`. `semantic`
 /// holds the semantic-syntax errors the first check found beside the
 /// target it ran at, and `unsupported` the constructs the version a read
 /// parsed at does not support, `read_at` naming the target of that read.
@@ -90,6 +91,7 @@ pub struct Source {
     columns: OnceLock<Box<(Reservations, Columns)>>,
     columns_carry: OnceLock<Box<(Reservations, Carry)>>,
     comment_ranges: CommentRanges,
+    dict_colon_padding: OnceLock<Box<(AlignColons, Vec<Edit>)>>,
     docstring_rewraps: OnceLock<Box<(WrapDocstrings, Vec<Rewrap>)>>,
     expandable_literals: OnceLock<Vec<TextRange>>,
     expanded_docstrings: OnceLock<Box<(ExpandDocstrings, Vec<Vec<Edit>>)>>,
@@ -166,6 +168,7 @@ impl Source {
             columns: OnceLock::new(),
             columns_carry: OnceLock::new(),
             comment_ranges,
+            dict_colon_padding: OnceLock::new(),
             docstring_rewraps: OnceLock::new(),
             expandable_literals: OnceLock::new(),
             expanded_docstrings: OnceLock::new(),
@@ -449,6 +452,7 @@ impl Clone for Source {
             columns: OnceLock::new(),
             columns_carry: OnceLock::new(),
             comment_ranges: self.comment_ranges.clone(),
+            dict_colon_padding: OnceLock::new(),
             docstring_rewraps: OnceLock::new(),
             expandable_literals: OnceLock::new(),
             expanded_docstrings: OnceLock::new(),

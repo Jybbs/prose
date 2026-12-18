@@ -1,0 +1,11 @@
+---
+source: tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/composition/call_measured_past_the_colon_pad/input.py
+---
+d = {
+    "key_one_abcdefghi" : f(
+        1
+    ),  # a
+    "key_two_abcdefghi" : f(2)  # b
+}

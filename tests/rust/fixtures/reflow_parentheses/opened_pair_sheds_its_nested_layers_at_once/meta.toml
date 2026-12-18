@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "An Opened Pair Sheds Its Nested Layers in One Pass"
+
+description = '''
+`value = (` holds a doubled pair whose operands each sit in a pair of their own, `(gamma_value_name)` and `("text")`. **Each nested removal inside the opened pair lands with it as one fix**, so the first run sheds both pairs together and a second run of the full pipeline changes nothing.
+'''

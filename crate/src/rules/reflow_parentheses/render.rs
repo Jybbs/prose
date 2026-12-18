@@ -8,7 +8,7 @@
 
 use ruff_diagnostics::Edit;
 use ruff_source_file::UniversalNewlines;
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use super::{
     Shedder,
@@ -19,7 +19,7 @@ use super::{
 use crate::{
     primitives::{
         comparison::narrowing_edits_within,
-        edit::{apply_inline_edits, forward_start, insert_edit},
+        edit::{apply_inline_edits, forward_start, insert_edit, replacement_or_deletion},
         fracture::outermost,
         inline::{display_width, folded_line_form, indent_width, settled_width, spans_rows},
         layout::{Separator, explode_parens, item_indent},
@@ -63,22 +63,27 @@ impl Shedder<'_> {
 
     /// The text replacing `candidate`'s pair with the construct it holds,
     /// that construct's opening bracket landing on the pair's row and its
-    /// rows hung from the statement's indent, rendered through the pairs
-    /// inside it this pass sheds. `None` unless the pair holds the whole
-    /// value of a `return` or an assignment and that value is a construct
-    /// [`Self::lands_across_rows`] reports, and `None` where the rows
-    /// cannot hang from that indent or the opened row runs past the
-    /// budget.
-    fn opened_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
+    /// rows hung from the statement's `indent`, rendered through the pairs
+    /// inside it this pass sheds and each fractured argument list inside
+    /// it `reflow-calls` joins, per [`Self::opened_nested`]. `None` unless
+    /// the pair holds the whole value of a `return` or an assignment and
+    /// that value is a construct [`Self::lands_across_rows`] reports, and
+    /// `None` where the rows cannot hang from that indent or the opened
+    /// row runs past the budget.
+    fn opened_form(
+        &self,
+        candidate: &Candidate,
+        candidates: &[Candidate],
+        indent: usize,
+    ) -> Option<String> {
         if !candidate.value {
             return None;
         }
-        let indent = self.statement_indent(candidate.pair);
         let column = self.shifted_column(candidate.pair.start());
         if !self.opens_inside_the_budget(candidate, candidates, indent, column) {
             return None;
         }
-        let nested = nested_shed_edits(candidate, candidates);
+        let nested = self.opened_nested(candidate, candidates);
         let block = hanging_block_through(self.source, candidate.inner, &nested, indent)?;
         let text = candidate.flush.padded(&block).into_owned();
         splice_preserves_tree(self.source, candidate.pair, &text).then_some(text)
@@ -116,10 +121,29 @@ impl Shedder<'_> {
                         .opens_inside_the_budget(other, landed.candidates, indent, column)
                 });
         }
-        let nested = nested_shed_edits(candidate, candidates);
+        let nested = self.opened_nested(candidate, candidates);
         let block = hung_block_through(self.source, candidate.inner, &nested, indent);
         self.lands_across_rows(candidate.expr, indent)
             && !self.opens_past_the_budget(candidate, &candidate.flush.padded(&block), column)
+    }
+
+    /// The [`nested_shed_edits`] an opened `candidate` renders through,
+    /// together with its [`Self::argument_folds`], so the opened rows hang
+    /// as `reflow-calls` leaves them.
+    fn opened_nested(&self, candidate: &Candidate, candidates: &[Candidate]) -> Vec<Edit> {
+        let mut edits = nested_shed_edits(candidate, candidates);
+        edits.extend(self.argument_folds(candidate));
+        outermost(edits)
+    }
+
+    /// The [`fold_edits`] closing each fractured argument list inside
+    /// `candidate` that `reflow-calls` joins, ascending by start.
+    fn argument_folds(&self, candidate: &Candidate) -> Vec<Edit> {
+        self.one_row
+            .joins(self.source, candidate.expr)
+            .ranges()
+            .flat_map(|range| fold_edits(self.source, range))
+            .collect()
     }
 
     /// The edits closing the soft breaks inside each operand of `chain`
@@ -259,16 +283,64 @@ impl Shedder<'_> {
         true
     }
 
-    /// Emits the replacement [`Self::opened_form`] writes for
-    /// `candidate`'s pair, where it writes one.
+    /// Emits the text [`Self::opened_form`] writes for `candidate`'s
+    /// pair, where it writes one, as the [`opened_edits`] landing it, or
+    /// as one replacement of the pair where those edits do not land that
+    /// text, and records the pair in `opened`.
     pub(super) fn push_opened_edits(&mut self, candidate: &Candidate, candidates: &[Candidate]) {
-        if let Some(text) = self.opened_form(candidate, candidates) {
-            insert_edit(
-                &mut self.edits,
-                Edit::range_replacement(text, candidate.pair),
-            );
+        let indent = self.statement_indent(candidate.pair);
+        let Some(text) = self.opened_form(candidate, candidates, indent) else {
+            return;
+        };
+        let nested = self.opened_nested(candidate, candidates);
+        let edits = opened_edits(self.source, candidate, &nested, indent)
+            .filter(|edits| apply_inline_edits(self.source, candidate.pair, edits) == text)
+            .unwrap_or_else(|| vec![Edit::range_replacement(text, candidate.pair)]);
+        self.opened.push(candidate.pair);
+        for edit in edits {
+            insert_edit(&mut self.edits, edit);
         }
     }
+}
+
+/// The edits opening `candidate` from a statement at `indent`: its own
+/// paren removals, `nested`, the edits [`Shedder::opened_nested`] renders
+/// its interior through, and the indent each continuation row those
+/// edits leave takes once hung from `indent`, ascending and disjoint.
+/// `None` where the interior cannot hang from that indent.
+fn opened_edits(
+    source: &Source,
+    candidate: &Candidate,
+    nested: &[Edit],
+    indent: usize,
+) -> Option<Vec<Edit>> {
+    let inner = candidate.inner;
+    let hung = hanging_block_through(source, inner, nested, indent)?;
+    let mut edits = nested.to_vec();
+    edits.extend(candidate.paren_removals());
+    let rows = source
+        .slice(inner)
+        .universal_newlines()
+        .filter(|row| {
+            let at = inner.start() + row.start();
+            !nested
+                .iter()
+                .any(|edit| edit.start() < at && at <= edit.end())
+        })
+        .zip(hung.universal_newlines())
+        .skip(1);
+    for (row, landed) in rows {
+        let hang = &landed[..landed.len() - landed.trim_start().len()];
+        let lead = TextRange::at(
+            inner.start() + row.start(),
+            row.as_str().text_len() - row.trim_start().text_len(),
+        );
+        if source.slice(lead) == hang {
+            continue;
+        }
+        edits.push(replacement_or_deletion(lead, hang.to_owned()));
+    }
+    Some(outermost(edits))
 }
 
 /// The paren removals every candidate `candidate` encloses earns,
