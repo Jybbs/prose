@@ -106,17 +106,78 @@ fn a_run_takes_eight_editing_trips_at_most(
     assert_eq!(pipeline.unsettled(&formatted).is_empty(), steps < 9);
 }
 
-#[test]
-fn a_trip_whose_edits_cancel_ends_the_run() {
+#[rstest]
+#[case::ordinary("x-to-y", "y-to-x")]
+#[case::registered("reflow-calls", "reflow-collections")]
+fn a_trip_whose_edits_cancel_ends_the_run(
+    #[case] first: &'static str,
+    #[case] second: &'static str,
+) {
     let pipeline = Pipeline::from_rules(vec![
-        Box::new(prefix_rule("x-to-y", "x", "y")),
-        Box::new(prefix_rule("y-to-x", "y", "x")),
+        Box::new(prefix_rule(first, "x", "y")),
+        Box::new(prefix_rule(second, "y", "x")),
     ]);
 
     let (formatted, diagnostics, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
 
     assert_eq!(formatted.text(), "x = 1\n");
     assert_eq!(diagnostics.len(), 2);
+    assert_eq!(trips.last_trip_at, 0);
+    assert!(!trips.capped);
+}
+
+#[test]
+fn restoring_an_earlier_pass_input_still_takes_the_confirming_trip() {
+    let pipeline = Pipeline::from_rules(vec![
+        sentinel("strip-none-return", Vec::new()),
+        Box::new(prefix_rule("reflow-calls", "a", "b")),
+        Box::new(prefix_rule("reflow-collections", "c", "a")),
+        Box::new(prefix_rule("prefer-fstring", "b", "c")),
+    ])
+    .trips(3);
+
+    let (formatted, diagnostics, trips) = pipeline.run(parse("a = 1\n")).expect("the run succeeds");
+    let (as_written, _, as_written_trips) = pipeline
+        .run_as_written(parse("a = 1\n"))
+        .expect("the run succeeds");
+    let bare = pipeline.format(parse("a = 1\n")).expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "c = 1\n");
+    assert_eq!(as_written.text(), formatted.text());
+    assert_eq!(bare.text(), formatted.text());
+    assert_eq!(diagnostics.len(), 5);
+    assert_eq!(trips.last_trip_at, 3);
+    assert!(trips.capped);
+    assert!(as_written_trips.capped);
+}
+
+#[test]
+fn reruns_spend_the_runs_budget_and_leave_a_full_confirming_trip() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let pipeline = Pipeline::from_rules(vec![
+        Box::new(never_settles("align-comments")),
+        capturing(&seen, "bare-imports", Vec::new()),
+    ])
+    .trips(3);
+
+    let (formatted, diagnostics, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "yyyy = 1\n");
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(trips.last_trip_at, 2);
+    assert!(trips.capped);
+    assert_eq!(captured(&seen), ["yy = 1\n", "yyyy = 1\n"]);
+}
+
+#[test]
+fn the_confirming_trip_can_still_settle_the_run_at_the_limit() {
+    let pipeline =
+        Pipeline::from_rules(vec![Box::new(prefix_rule("align-comments", "x", "y"))]).trips(2);
+
+    let (formatted, _, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
+
+    assert_eq!(formatted.text(), "y = 1\n");
+    assert_eq!(trips.last_trip_at, 1);
     assert!(!trips.capped);
 }
 

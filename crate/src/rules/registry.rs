@@ -428,6 +428,31 @@ const INDEPENDENT: [[bool; KNOWN_IDS.len()]; KNOWN_IDS.len()] = {
     table
 };
 
+/// Each seat reaches its direct dependencies and every seat they
+/// reach. The registry requires dependencies to precede their readers,
+/// so each dependency's row is complete when a reader inherits it.
+const REACHES: [[bool; KNOWN_IDS.len()]; KNOWN_IDS.len()] = {
+    let mut table = [[false; KNOWN_IDS.len()]; KNOWN_IDS.len()];
+    let mut reader = 0;
+    while reader < KNOWN_IDS.len() {
+        let column = PIPELINE_DEPENDENCIES[reader];
+        let mut index = 0;
+        while index < column.len() {
+            if let Some(writer) = slug_index(column[index]) {
+                table[reader][writer] = true;
+                let mut earlier = 0;
+                while earlier < writer {
+                    table[reader][earlier] |= table[writer][earlier];
+                    earlier += 1;
+                }
+            }
+            index += 1;
+        }
+        reader += 1;
+    }
+    table
+};
+
 /// For each of `ids` in order, the earlier positions in `ids` whose
 /// rule it declares [`independent`], an id outside the registry
 /// sharing with none.
@@ -447,6 +472,33 @@ pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
                 .collect()
         })
         .collect()
+}
+
+/// For each of `ids` in order, the positions in `ids` that read again
+/// once its rule lands edits: its own, each whose dependency column
+/// [reaches](runs_behind) it, and each its own column names. `None`
+/// where an id sits outside the registry, which has no column to read.
+pub(crate) fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
+    let seats = ids
+        .iter()
+        .map(|id| slug_index(id.as_str()))
+        .collect::<Option<Vec<_>>>()?;
+    Some(
+        seats
+            .iter()
+            .enumerate()
+            .map(|(writer, &seat)| {
+                ids.iter()
+                    .enumerate()
+                    .positions(|(reader, id)| {
+                        reader == writer
+                            || REACHES[seats[reader]][seat]
+                            || PIPELINE_DEPENDENCIES[seat].contains(&id.as_str())
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 /// Returns `true` when `earlier` is registered before `later`, and
@@ -518,30 +570,10 @@ pub(super) const fn slug_index(slug: &str) -> Option<usize> {
 /// column, directly or through the column of a rule that column names.
 /// The const counterpart of [`runs_behind`].
 const fn reaches(seat: usize, slug: &str) -> bool {
-    let mut seen = [false; KNOWN_IDS.len()];
-    let mut pending = [0usize; KNOWN_IDS.len()];
-    let mut depth = 1;
-    pending[0] = seat;
-    seen[seat] = true;
-    while depth > 0 {
-        depth -= 1;
-        let column = PIPELINE_DEPENDENCIES[pending[depth]];
-        let mut i = 0;
-        while i < column.len() {
-            if slug_bytes_equal(column[i].as_bytes(), slug.as_bytes()) {
-                return true;
-            }
-            if let Some(next) = slug_index(column[i])
-                && !seen[next]
-            {
-                seen[next] = true;
-                pending[depth] = next;
-                depth += 1;
-            }
-            i += 1;
-        }
+    match slug_index(slug) {
+        Some(earlier) => REACHES[seat][earlier],
+        None => false,
     }
-    false
 }
 
 /// The registry index of `id`, which every id outside a test carries.
@@ -644,6 +676,47 @@ mod tests {
     #[case("not-a-rule", false)]
     fn preserves_tree_reads_each_rules_declaration(#[case] slug: &str, #[case] expected: bool) {
         assert_eq!(preserves_tree(slug), expected);
+    }
+
+    #[test]
+    fn reruns_of_follows_each_dependency_column_in_pipeline_order() {
+        let ids = KNOWN_IDS.iter().rev().copied().collect_vec();
+        let reruns = reruns_of(&ids).expect("every id is registered");
+        for (writer, readers) in ids.iter().zip(reruns) {
+            let expected = ids
+                .iter()
+                .positions(|reader| {
+                    reader == writer
+                        || dependencies_of(writer.as_str()).contains(&reader.as_str())
+                        || dependencies_of(reader.as_str()).iter().any(|&parent| {
+                            parent == writer.as_str() || runs_behind(parent, writer.as_str())
+                        })
+                })
+                .collect_vec();
+            assert_eq!(readers, expected, "reruns after {writer}");
+        }
+    }
+
+    #[test]
+    fn reruns_of_reaches_a_reader_transitively_and_a_dependency_directly() {
+        let ids = [
+            RuleId::from("reflow-parentheses"),
+            RuleId::from("align-comments"),
+        ];
+        assert!(
+            !dependencies_of("align-comments").contains(&"reflow-parentheses"),
+            "the direct column does not name it",
+        );
+        assert_eq!(reruns_of(&ids), Some(vec![vec![0, 1], vec![1]]));
+    }
+
+    #[test]
+    fn reruns_of_reads_nothing_for_an_id_outside_the_registry() {
+        let ids = [
+            RuleId::from("align-comments"),
+            RuleId::from("outside-the-registry"),
+        ];
+        assert_eq!(reruns_of(&ids), None);
     }
 
     #[test]
