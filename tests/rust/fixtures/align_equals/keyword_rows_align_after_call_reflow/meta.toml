@@ -1,7 +1,7 @@
 [docs]
 previewable = true
-title       = "A Keyword Row Spaces Its Equals Once `reflow-calls` Breaks the Call"
+title       = "Keyword Rows Space Their Equals Once `reflow-calls` Breaks the Call"
 
 description = '''
-`reflow-collections` joins the empty `f(` and `)` pair, and `reflow-calls`, rerun over the joined line, breaks each argument of `fetch` onto its own row under the line length of 48. **`align-equals` then spaces `k2 = beta` under a `max-shift` of `0`** in the same run.
+`compute(alpha=1, beta_value=22, gamma=333)` overruns the line length of 40, so `reflow-calls` breaks each keyword argument onto its own row. **`align-equals` then spaces the `=` signs under a `max-shift` of `0`** in the same run.
 '''

@@ -1,4 +1,1 @@
-value = [x for x in f(
-)][fetch(
-  "text", alpha, k2=beta
-    )]
+result = compute(alpha=1, beta_value=22, gamma=333)
