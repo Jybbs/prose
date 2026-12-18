@@ -8,7 +8,7 @@
 
 use ruff_diagnostics::Edit;
 use ruff_source_file::UniversalNewlines;
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use super::{
     Shedder,
@@ -259,16 +259,67 @@ impl Shedder<'_> {
         true
     }
 
-    /// Emits the replacement [`Self::opened_form`] writes for
-    /// `candidate`'s pair, where it writes one.
+    /// Emits the text [`Self::opened_form`] writes for `candidate`'s
+    /// pair, where it writes one, as the [`opened_edits`] landing it, so
+    /// each pair inside it is measured and reflowed at the row and column
+    /// the opening moves it to, and as one replacement of the pair where
+    /// those edits do not land that text.
     pub(super) fn push_opened_edits(&mut self, candidate: &Candidate, candidates: &[Candidate]) {
-        if let Some(text) = self.opened_form(candidate, candidates) {
-            insert_edit(
-                &mut self.edits,
-                Edit::range_replacement(text, candidate.pair),
-            );
+        let Some(text) = self.opened_form(candidate, candidates) else {
+            return;
+        };
+        let indent = self.statement_indent(candidate.pair);
+        let edits = opened_edits(self.source, candidate, candidates, indent)
+            .filter(|edits| apply_inline_edits(self.source, candidate.pair, edits) == text)
+            .unwrap_or_else(|| vec![Edit::range_replacement(text, candidate.pair)]);
+        self.opened.push(candidate.pair);
+        for edit in edits {
+            insert_edit(&mut self.edits, edit);
         }
     }
+}
+
+/// The edits opening `candidate` from a statement at `indent`: its own
+/// paren removals, the [`nested_shed_edits`], and the indent each
+/// continuation row of its interior takes once hung from `indent`,
+/// ascending and disjoint. `None` where hanging the interior changes a
+/// row past its indent.
+fn opened_edits(
+    source: &Source,
+    candidate: &Candidate,
+    candidates: &[Candidate],
+    indent: usize,
+) -> Option<Vec<Edit>> {
+    let inner = candidate.inner;
+    let hung = hanging_block_through(source, inner, &[], indent)?;
+    let written = source.slice(inner);
+    let mut edits = nested_shed_edits(candidate, candidates);
+    edits.extend(candidate.paren_removals());
+    let mut rows = written.universal_newlines().zip(hung.universal_newlines());
+    if rows.next().is_some_and(|(row, landed)| row.as_str() != landed.as_str()) {
+        return None;
+    }
+    for (row, landed) in rows {
+        let body = row.trim_start();
+        if body != landed.trim_start() {
+            return None;
+        }
+        let lead = TextRange::at(
+            inner.start() + row.start(),
+            row.as_str().text_len() - body.text_len(),
+        );
+        let hang = &landed[..landed.len() - body.len()];
+        if source.slice(lead) == hang {
+            continue;
+        }
+        edits.push(if hang.is_empty() {
+            Edit::range_deletion(lead)
+        } else {
+            Edit::range_replacement(hang.to_owned(), lead)
+        });
+    }
+    (written.universal_newlines().count() == hung.universal_newlines().count())
+        .then(|| outermost(edits))
 }
 
 /// The paren removals every candidate `candidate` encloses earns,

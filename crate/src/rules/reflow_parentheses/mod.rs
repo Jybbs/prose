@@ -389,6 +389,7 @@ impl ReflowParentheses {
             in_place: Vec::new(),
             landed,
             one_row: self.one_row.against(&targets).forecasting(&fstrings),
+            opened: Vec::new(),
             padding: &padding,
             reservations: &reservations,
             simplified,
@@ -451,7 +452,7 @@ impl Rule for ReflowParentheses {
                 shedder.shed(&candidates);
                 let edits = outermost(mem::take(&mut shedder.edits));
                 match self.seat {
-                    Seat::First => singleton_groups(edits),
+                    Seat::First => opened_grouped(&shedder.opened, edits),
                     Seat::Second => lines_grouped(spanning, edits),
                 }
             })
@@ -512,6 +513,18 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
     groups
 }
 
+/// `edits` filed into one group per merged range of `opened` that holds
+/// them and one group per edit outside every range, ascending.
+fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let (bound, free): (Vec<Edit>, Vec<Edit>) = edits
+        .into_iter()
+        .partition(|edit| opened.iter().any(|pair| pair.contains_range(edit.range())));
+    let mut groups = lines_grouped(opened, bound);
+    groups.extend(singleton_groups(free));
+    groups.sort_by_key(|group| group[0].start());
+    groups
+}
+
 /// Turns a candidate list into edits, walking it in source order so each
 /// budget test reads the columns the preceding edits produce. `calls`
 /// holds the outermost call ranges `reflow-calls` explodes where their
@@ -523,8 +536,10 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// the layout rules join a bracketed construct onto one row under,
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
 /// the module those groups rewrite, `in_place` the removals of every
-/// pair shed in place so far, ascending, and `breaks` holds, for the
-/// candidate under test, whether each later pair on its row breaks.
+/// pair shed in place so far, ascending, `opened` each pair opened on its
+/// statement's row, whose edits land as one group, and `breaks` holds,
+/// for the candidate under test, whether each later pair on its row
+/// breaks.
 struct Shedder<'a> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
     calls: Vec<TextRange>,
@@ -534,6 +549,7 @@ struct Shedder<'a> {
     in_place: Vec<Edit>,
     landed: Option<Landed<'a>>,
     one_row: one_row::Settings<'a>,
+    opened: Vec<TextRange>,
     padding: &'a [Edit],
     reservations: &'a dyn reserve::Table,
     simplified: &'a [Vec<Edit>],

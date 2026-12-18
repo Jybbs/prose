@@ -5,7 +5,7 @@
 //! removes.
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::Expr;
+use ruff_python_ast::{Expr, token::TokenKind};
 use ruff_python_trivia::PythonWhitespace;
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -18,14 +18,15 @@ use crate::{
     primitives::{
         comparison::narrowing_edits_within,
         edit::{apply_inline_edits, insert_edit},
+        fracture::outermost,
         inline::{
             display_width, run_closes_to_a_space, settled_head_column, settled_slice_width,
-            settled_width, soft_wrap_runs,
+            settled_width, soft_wrap_runs, spans_rows,
         },
         layout::{is_layoutable, item_indent},
         slots::starting_within,
         splice::edits_preserve_tree,
-        tokens::string_run_breaks,
+        tokens::{is_closer, is_opener, string_run_breaks, tokens_within},
         walk::{Interpolations, any_over_expr_within},
     },
     source::Source,
@@ -66,6 +67,58 @@ impl Shedder<'_> {
             .column_under(self.source, &self.edits, range.end(), column)
     }
 
+    /// The text `candidate`'s fold leaves its interior as: its
+    /// [`fold_edits`] and [`narrowing_edits_within`], with each pair
+    /// inside it losing its inner layers and each such pair this pass
+    /// sheds its own parens, the edits [`Self::shed`] makes inside an
+    /// open fold. `None` where a break inside the interior sits within a
+    /// bracket other than an empty argument list or a pair carrying a
+    /// candidate, whose joining a later rule decides.
+    fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
+        let inner = candidate.inner;
+        let nested: Vec<&Candidate> = starting_within(candidates, inner, |other| other.pair.start())
+            .filter(|other| inner.contains_range(other.pair))
+            .collect();
+        let mut arguments = Vec::new();
+        any_over_expr_within(candidate.expr, Interpolations::Skip, |expr| {
+            arguments.extend(
+                expr.as_call_expr()
+                    .filter(|call| call.arguments.is_empty())
+                    .map(|call| call.arguments.start()),
+            );
+            false
+        });
+        let mut open = Vec::new();
+        let joinable = tokens_within(self.source, inner).all(|token| {
+            if is_opener(token.kind()) {
+                open.push(token);
+            } else if is_closer(token.kind()) {
+                open.pop();
+            }
+            token.kind() != TokenKind::NonLogicalNewline
+                || open.last().is_some_and(|opener| {
+                    opener.kind() == TokenKind::Lpar
+                        && (arguments.contains(&opener.start())
+                            || nested.iter().any(|other| {
+                                TextRange::new(other.pair.start(), other.inner.start())
+                                    .contains(opener.start())
+                            }))
+                })
+        });
+        if !joinable {
+            return None;
+        }
+        let mut edits = fold_edits(self.source, inner);
+        edits.extend(narrowing_edits_within(self.source, candidate.expr, self.padding));
+        for other in nested {
+            edits.extend(other.inner_layer_removals(self.source).into_iter().flatten());
+            if other.sheds {
+                edits.extend(other.lone_paren_removals());
+            }
+        }
+        Some(apply_inline_edits(self.source, inner, &outermost(edits)).into_owned())
+    }
+
     /// The columns `candidate`'s joined interior takes, widened by the
     /// spaces its own flush sides keep and narrowed by the columns the
     /// padding table takes off it, the columns each nested candidate
@@ -75,17 +128,25 @@ impl Shedder<'_> {
     fn joined_width(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<usize> {
         let Some(bare) = candidate.bare.as_ref() else {
             let expr = candidate.expr;
-            return (self.one_row.closes() && matches!(expr, Expr::Call(_)))
-                .then(|| self.one_row.condensed(self.source, expr, expr.into()))
-                .flatten()
-                .map(|form| {
-                    settled_width(
-                        self.source,
-                        self.padding,
-                        candidate.inner,
-                        display_width(&form) + candidate.flush.spaces(),
-                    ) - shed_columns(candidate.inner, candidates)
-                });
+            if !self.one_row.closes() || !matches!(expr, Expr::Call(_)) {
+                return None;
+            }
+            let settled = |form: &str| {
+                settled_width(
+                    self.source,
+                    self.padding,
+                    candidate.inner,
+                    display_width(form) + candidate.flush.spaces(),
+                )
+            };
+            return match self.one_row.condensed(self.source, expr, expr.into()) {
+                Some(form) => Some(settled(&form) - shed_columns(candidate.inner, candidates)),
+                None if !self.one_row.reopens(self.source, expr) => self
+                    .folded_form(candidate, candidates)
+                    .filter(|form| !spans_rows(form))
+                    .map(|form| settled(&form)),
+                None => None,
+            };
         };
         let narrowed: usize = if candidate.sheds {
             narrowing_edits_within(self.source, candidate.expr, self.padding)
