@@ -8,7 +8,10 @@
 //! run one at a time in the caller's order, each constructed against
 //! the pair's own selection, and every single-rule run over a buffer is
 //! made once per file and shared by each subset whose rule carries the
-//! same settings. A pair the registry declares independent also runs
+//! same settings. Where the later rule's dependency column names the
+//! earlier one, the earlier reruns behind each edit of the later, as a
+//! run's first trip reruns it, so a pair one trip settles passes and a
+//! rerun no column declares still fails. A pair the registry declares independent also runs
 //! as one pipeline splicing both rules into a single buffer, and fails
 //! on any file where that run differs from the chained one, whereas a
 //! pointed sweep reports which undeclared pairs agree on every file
@@ -33,7 +36,7 @@ use itertools::Itertools;
 use prose::{
     config::Config,
     pipeline::{Pipeline, PipelineError, Sharing},
-    rules::{RuleId, independent, preserves_tree, render_slugs, runs_behind},
+    rules::{RuleId, independent, preserves_tree, render_slugs, reruns_of, runs_behind},
     source::Source,
 };
 use prose_harness::{
@@ -377,6 +380,30 @@ impl<'p> Memo<'p> {
         ran
     }
 
+    /// The buffer one trip leaves `forward` as, the chain of `pair`'s
+    /// rules over `text`: where [`Pair::reruns`] holds, the earlier rule
+    /// reruns behind each edit of the later and the later behind each
+    /// edit of the earlier, over at most the [`Pipeline::RERUNS`] passes
+    /// a run's first trip allows, the first rejection ending the trip.
+    fn rerun(&mut self, pair: &Pair, text: Buffer, forward: Buffer) -> Result<Buffer, Rc<str>> {
+        if !pair.reruns {
+            return Ok(forward);
+        }
+        let [first, second] = pair.seats;
+        let (mut read, mut left) = (self.after(first, text)?, forward);
+        for _ in 0..Pipeline::RERUNS {
+            if left == read {
+                break;
+            }
+            read = self.after(first, left)?;
+            if read == left {
+                break;
+            }
+            left = self.after(second, read)?;
+        }
+        Ok(left)
+    }
+
     /// Whether rewriting `before` to `after` changes the tree, compared
     /// once per pair of buffers.
     fn reshapes(&mut self, before: Buffer, after: Buffer) -> bool {
@@ -438,6 +465,10 @@ struct Pair {
     folded: Pipeline,
     /// The fingerprint of `folded`.
     print: String,
+    /// Whether a trip reruns the earlier rule once the later one lands
+    /// edits, which [`reruns_of`] reads off the later rule's dependency
+    /// column.
+    reruns: bool,
     rules: [RuleId; 2],
     /// The seats in [`Probes::singles`] of the two rules as this pair
     /// constructs them.
@@ -561,6 +592,7 @@ impl Probes {
                     fold,
                     print: folded.fingerprint(),
                     folded,
+                    reruns: reruns_of(&pair).is_some_and(|reruns| reruns[1].contains(&0)),
                     rules: pair,
                     seats: [seat(earlier, first), seat(later, second)],
                     spliced: (!declared && !fixtures)
@@ -763,8 +795,12 @@ fn probe(probes: &Probes, path: &Path, source: &Source, shared: Shared) -> (Find
         if verifying() {
             verify_pair(&mut memo, path, text, probe, &chained);
         }
-        let forward = match chained {
-            Ok(forward) => forward,
+        let tripped = chained.and_then(|forward| {
+            memo.rerun(probe, text, forward)
+                .map(|settled| (forward, settled))
+        });
+        let (forward, settled) = match tripped {
+            Ok(tripped) => tripped,
             Err(error) => {
                 file(
                     &mut findings.unsettled,
@@ -794,7 +830,7 @@ fn probe(probes: &Probes, path: &Path, source: &Source, shared: Shared) -> (Find
                 );
             }
         }
-        let left = memo.editing(&seats, forward);
+        let left = memo.editing(&seats, settled);
         if !left.is_empty() {
             file(
                 &mut findings.unsettled,
@@ -1247,6 +1283,7 @@ fn memo_agrees_reads_each_fold_apart_over_one_text(probes: Probes) {
         fold,
         folded: subset(&config, &[rule(slug)]),
         print: String::new(),
+        reruns: false,
         rules: [rule(slug), rule(slug)],
         seats: [0, 0],
         spliced: None,
@@ -1303,6 +1340,26 @@ fn probe_target_passes_over_a_file_a_later_budgets_reader_refuses(mut probes: Pr
         findings.skipped,
         BTreeSet::from([fixture.display().to_string()])
     );
+}
+
+#[rstest]
+fn probe_target_settles_a_pair_only_where_the_earlier_rule_reruns_behind_the_later(
+    #[values(40, 48, 50)] width: usize,
+    #[values(true, false)] reruns: bool,
+) {
+    let pair = [rule("reflow-calls"), rule("reflow-collections")];
+    let mut probes = Probes::build(width, Some(PythonVersion::PY314), true);
+    probes.pairs.retain(|probed| probed.rules == pair);
+    probes.reported = BTreeSet::from(pair);
+    for probed in &mut probes.pairs {
+        probed.reruns &= reruns;
+    }
+    let fixture = Path::new(FIXTURES)
+        .join("reflow_calls/call_raised_by_a_collection_join_explodes_in_one_trip/input.py");
+
+    let (findings, _) = probe_target(&[&probes], &fixture, Common::default());
+
+    assert_eq!(findings.unsettled.is_empty(), reruns);
 }
 
 #[test]

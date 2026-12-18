@@ -478,7 +478,7 @@ pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
 /// once its rule lands edits: its own, each whose dependency column
 /// [reaches](runs_behind) it, and each its own column names. `None`
 /// where an id sits outside the registry, which has no column to read.
-pub(crate) fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
+pub fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
     let seats = ids
         .iter()
         .map(|id| slug_index(id.as_str()))
