@@ -63,17 +63,21 @@ impl Shedder<'_> {
 
     /// The text replacing `candidate`'s pair with the construct it holds,
     /// that construct's opening bracket landing on the pair's row and its
-    /// rows hung from the statement's indent, rendered through the pairs
+    /// rows hung from the statement's `indent`, rendered through the pairs
     /// inside it this pass sheds. `None` unless the pair holds the whole
     /// value of a `return` or an assignment and that value is a construct
     /// [`Self::lands_across_rows`] reports, and `None` where the rows
     /// cannot hang from that indent or the opened row runs past the
     /// budget.
-    fn opened_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
+    fn opened_form(
+        &self,
+        candidate: &Candidate,
+        candidates: &[Candidate],
+        indent: usize,
+    ) -> Option<String> {
         if !candidate.value {
             return None;
         }
-        let indent = self.statement_indent(candidate.pair);
         let column = self.shifted_column(candidate.pair.start());
         if !self.opens_inside_the_budget(candidate, candidates, indent, column) {
             return None;
@@ -265,10 +269,10 @@ impl Shedder<'_> {
     /// the opening moves it to, and as one replacement of the pair where
     /// those edits do not land that text.
     pub(super) fn push_opened_edits(&mut self, candidate: &Candidate, candidates: &[Candidate]) {
-        let Some(text) = self.opened_form(candidate, candidates) else {
+        let indent = self.statement_indent(candidate.pair);
+        let Some(text) = self.opened_form(candidate, candidates, indent) else {
             return;
         };
-        let indent = self.statement_indent(candidate.pair);
         let edits = opened_edits(self.source, candidate, candidates, indent)
             .filter(|edits| apply_inline_edits(self.source, candidate.pair, edits) == text)
             .unwrap_or_else(|| vec![Edit::range_replacement(text, candidate.pair)]);
