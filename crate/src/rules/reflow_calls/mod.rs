@@ -656,6 +656,24 @@ mod tests {
     }
 
     #[rstest]
+    #[case::align_colons_on(true)]
+    #[case::align_colons_off(false)]
+    fn a_dict_value_call_measures_past_the_colon_pad_only_while_align_colons_runs(
+        #[case] aligns: bool,
+    ) {
+        let src = "d = {\n    \"key_one_abcdefghi\": f(1),  # a\n    \"key_two_abcdefghi\": f(2),  # b\n}\n";
+        let mut config = Config {
+            code_line_length: NonZeroUsize::new(30),
+            ..Config::default()
+        };
+        config.rules.align_colons.enabled = aligns;
+
+        let text = applied(&config, &parse(src));
+
+        assert_eq!(text.contains("f(\n"), aligns, "{text}");
+    }
+
+    #[rstest]
     #[case::reflow_collections_expands_the_literal(
         "x = [helper(a=1, b=2, c=3, d=4), b]\n",
         true,

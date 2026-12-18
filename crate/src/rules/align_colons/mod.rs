@@ -59,7 +59,8 @@ impl AlignColons {
         }
     }
 
-    /// The emitter once it has walked every `:` context in `source`.
+    /// Returns the emitter once it has walked every `:` context in
+    /// `source`.
     fn walked<'a>(&'a self, source: &'a Source) -> Emitter<'a> {
         let mut emitter = Emitter {
             dicts: Vec::new(),
@@ -73,9 +74,9 @@ impl AlignColons {
         emitter
     }
 
-    /// The edits this rule writes inside the dict literals of `source`,
-    /// ascending by start, the padding a rule measuring a dict entry's
-    /// row reads beside the padding `strip-stranded-padding` drops.
+    /// Returns the edits this rule writes inside the dict literals of
+    /// `source`, ascending by start. A rule measuring a dict entry's row
+    /// reads them beside the padding `strip-stranded-padding` drops.
     pub(crate) fn dict_padding(&self, source: &Source) -> Vec<Edit> {
         let Emitter { dicts, walker, .. } = self.walked(source);
         let dicts = merged_spans(dicts);
