@@ -21,7 +21,8 @@ use crate::primitives::{
 impl Expansion<'_> {
     /// True when the inline signature `text` sits inside the budget at
     /// the width the later rules settle it to, less the padding
-    /// `strip-stranded-padding` drops inside each parameter. Where the
+    /// `strip-stranded-padding` drops inside each parameter and with the
+    /// edits `align-colons` writes inside a dict there applied. Where the
     /// row still overflows, the first literal along the row whose
     /// one-row form overflows from its column decides. One inside a
     /// parameter leaves that parameter spanning rows, so the one-line
