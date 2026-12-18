@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 112
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/call_receiver_folds_across_its_shed_layers/input.py
+---
+reflow-parentheses@103..112
+reflow-parentheses@112..113
+reflow-parentheses@120..127
+reflow-parentheses@76..87
+reflow-parentheses@87..88
+reflow-parentheses@88..97

@@ -77,8 +77,8 @@ impl Shedder<'_> {
     /// inside it taking its [`Candidate::collapsed_removals`], the edits
     /// [`Self::shed`] makes inside an open fold. `None` where a break
     /// inside the interior sits within a bracket other than an empty
-    /// argument list or a pair carrying a candidate, whose joining a
-    /// later rule decides.
+    /// argument list `reflow-calls` closes or a pair carrying a
+    /// candidate, whose joining a later rule decides.
     fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
         let inner = candidate.inner;
         let nested: Vec<&Candidate> =
@@ -87,7 +87,7 @@ impl Shedder<'_> {
                 .collect();
         let arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
             expr.as_call_expr()
-                .filter(|call| call.arguments.is_empty())
+                .filter(|call| self.one_row.closes() && call.arguments.is_empty())
                 .map(|call| call.arguments.start())
         });
         let mut open = Vec::new();
@@ -129,7 +129,7 @@ impl Shedder<'_> {
     fn joined_width(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<usize> {
         let Some(bare) = candidate.bare.as_ref() else {
             let expr = candidate.expr;
-            if !self.one_row.closes() || !matches!(expr, Expr::Call(_)) {
+            if !matches!(expr, Expr::Call(_)) {
                 return None;
             }
             let settled = |form: &str| {
@@ -140,7 +140,12 @@ impl Shedder<'_> {
                     display_width(form) + candidate.flush.spaces(),
                 )
             };
-            return match self.one_row.condensed(self.source, expr, expr.into()) {
+            let condensed = self
+                .one_row
+                .closes()
+                .then(|| self.one_row.condensed(self.source, expr, expr.into()))
+                .flatten();
+            return match condensed {
                 Some(form) => Some(settled(&form) - shed_columns(candidate.inner, candidates)),
                 None if !self.one_row.reopens(self.source, expr) => self
                     .folded_form(candidate, candidates)
