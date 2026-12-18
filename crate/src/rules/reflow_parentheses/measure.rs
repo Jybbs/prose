@@ -93,18 +93,16 @@ impl Shedder<'_> {
         let mut open = Vec::new();
         let joinable = tokens_within(self.source, inner).all(|token| {
             if is_opener(token.kind()) {
-                open.push(token);
+                open.push(token.start());
             } else if is_closer(token.kind()) {
                 open.pop();
             }
             token.kind() != TokenKind::NonLogicalNewline
-                || open.last().is_some_and(|opener| {
-                    opener.kind() == TokenKind::Lpar
-                        && (arguments.contains(&opener.start())
-                            || nested.iter().any(|other| {
-                                TextRange::new(other.pair.start(), other.inner.start())
-                                    .contains(opener.start())
-                            }))
+                || open.last().is_some_and(|&opener| {
+                    arguments.contains(&opener)
+                        || nested.iter().any(|other| {
+                            TextRange::new(other.pair.start(), other.inner.start()).contains(opener)
+                        })
                 })
         });
         if !joinable {
