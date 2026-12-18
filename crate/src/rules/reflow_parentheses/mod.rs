@@ -583,25 +583,21 @@ impl Shedder<'_> {
             let pair = candidate.pair;
             self.breaks.get_mut().clear();
             self.folds.retain(|fold| fold.contains_range(pair));
-            let collapsing = !self.folds.is_empty();
-            if !collapsing
-                && self.overflows(candidate, candidates)
-                && self.push_break_edits(candidate, candidates)
-            {
+            if !self.folds.is_empty() {
+                for removal in candidate.collapsed_removals(self.source) {
+                    insert_edit(&mut self.edits, removal);
+                }
                 continue;
             }
-            if collapsing && let Some(layers) = candidate.inner_layer_removals(self.source) {
-                for layer in layers {
-                    insert_edit(&mut self.edits, layer);
-                }
+            if self.overflows(candidate, candidates) && self.push_break_edits(candidate, candidates)
+            {
+                continue;
             }
             if !candidate.sheds {
                 continue;
             }
-            let mut folding = !collapsing && self.source.contains_line_break(pair);
-            let removals = if collapsing {
-                candidate.lone_paren_removals()
-            } else if folding && !self.fits(candidate, candidates) {
+            let mut folding = self.source.contains_line_break(pair);
+            let removals = if folding && !self.fits(candidate, candidates) {
                 let Some(removals) = self.shed_in_place_edits(candidate) else {
                     self.push_opened_edits(candidate, candidates);
                     continue;
@@ -614,7 +610,7 @@ impl Shedder<'_> {
             } else {
                 candidate.paren_removals()
             };
-            if !collapsing && !folding {
+            if !folding {
                 push_reseat_edits(self.source, &removals, &mut self.edits);
             }
             for removal in removals {

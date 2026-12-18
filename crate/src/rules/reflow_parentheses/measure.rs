@@ -114,17 +114,11 @@ impl Shedder<'_> {
             candidate.expr,
             self.padding,
         ));
-        for other in nested {
-            edits.extend(
-                other
-                    .inner_layer_removals(self.source)
-                    .into_iter()
-                    .flatten(),
-            );
-            if other.sheds {
-                edits.extend(other.lone_paren_removals());
-            }
-        }
+        edits.extend(
+            nested
+                .into_iter()
+                .flat_map(|other| other.collapsed_removals(self.source)),
+        );
         Some(apply_inline_edits(self.source, inner, &outermost(edits)).into_owned())
     }
 

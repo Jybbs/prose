@@ -51,27 +51,11 @@ pub(super) struct Candidate<'src> {
 }
 
 impl Candidate<'_> {
-    /// True for a pair the break adds around a bare expression rather
-    /// than one the source wrote.
-    pub(super) fn adds(&self) -> bool {
-        self.pair == self.inner
-    }
-
-    /// The two edits removing just the outer characters of a pair
-    /// inside an open fold, whose inner layers are handled separately.
-    pub(super) fn lone_paren_removals(&self) -> [Edit; 2] {
-        let paren = TextSize::of('(');
-        self.flush.flanking(
-            TextRange::at(self.pair.start(), paren),
-            TextRange::at(self.pair.end() - paren, paren),
-        )
-    }
-
     /// The two edits taking out every layer the pair wraps inside its
     /// outermost one: the span from the next layer's `(` to the interior
     /// and from the interior through the next layer's `)`, or `None`
     /// where the pair wraps no further layer.
-    pub(super) fn inner_layer_removals(&self, source: &Source) -> Option<[Edit; 2]> {
+    fn inner_layer_removals(&self, source: &Source) -> Option<[Edit; 2]> {
         if self.adds() {
             return None;
         }
@@ -91,6 +75,33 @@ impl Candidate<'_> {
             Edit::range_deletion(TextRange::new(open.start(), self.inner.start())),
             Edit::range_deletion(TextRange::new(self.inner.end(), close.end())),
         ])
+    }
+
+    /// The two edits removing just the outer characters of a pair
+    /// inside an open fold, whose inner layers are handled separately.
+    fn lone_paren_removals(&self) -> [Edit; 2] {
+        let paren = TextSize::of('(');
+        self.flush.flanking(
+            TextRange::at(self.pair.start(), paren),
+            TextRange::at(self.pair.end() - paren, paren),
+        )
+    }
+
+    /// True for a pair the break adds around a bare expression rather
+    /// than one the source wrote.
+    pub(super) fn adds(&self) -> bool {
+        self.pair == self.inner
+    }
+
+    /// The edits the pair takes inside an open fold: its
+    /// [`Self::inner_layer_removals`], and its
+    /// [`Self::lone_paren_removals`] where the rule sheds it.
+    pub(super) fn collapsed_removals(&self, source: &Source) -> impl Iterator<Item = Edit> {
+        let lone = self.sheds.then(|| self.lone_paren_removals());
+        self.inner_layer_removals(source)
+            .into_iter()
+            .chain(lone)
+            .flatten()
     }
 
     /// The two edits taking the pair's own parentheses out, each
