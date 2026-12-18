@@ -570,14 +570,15 @@ impl Shedder<'_> {
     /// Emits the edits for every candidate, folding a wrapped pair whose
     /// joined line fits the budget. Inside an open fold, every pair
     /// drops its inner layers and only a pair the rule sheds loses its
-    /// outer layer. A pair whose joined line overflows breaks across
-    /// rows where it holds an operator chain or a conditional expression.
-    /// Otherwise a pair the source wrote sheds in place where an enclosing
-    /// bracket holds its breaks, re-seating the rows its parens moved.
-    /// Where none does, a pair holding the whole value of a `return` or an
-    /// assignment that is one bracketed construct landing across rows
-    /// opens that bracket on the statement's row, and any other pair holds, whereas
-    /// a pair the break adds earns nothing.
+    /// outer layer. A kept pair across rows drops its inner layers
+    /// outside a fold as well. A pair whose joined line overflows breaks
+    /// across rows where it holds an operator chain or a conditional
+    /// expression. Otherwise a pair the source wrote sheds in place where
+    /// an enclosing bracket holds its breaks, re-seating the rows its
+    /// parens moved. Where none does, a pair holding the whole value of a
+    /// `return` or an assignment that is one bracketed construct landing
+    /// across rows opens that bracket on the statement's row, and any
+    /// other pair holds, whereas a pair the break adds earns nothing.
     fn shed(&mut self, candidates: &[Candidate]) {
         for candidate in candidates {
             let pair = candidate.pair;
@@ -593,10 +594,16 @@ impl Shedder<'_> {
             {
                 continue;
             }
+            let spans = self.source.contains_line_break(pair);
             if !candidate.sheds {
+                if spans && let Some(layers) = candidate.inner_layer_removals(self.source) {
+                    for layer in layers {
+                        insert_edit(&mut self.edits, layer);
+                    }
+                }
                 continue;
             }
-            let mut folding = self.source.contains_line_break(pair);
+            let mut folding = spans;
             let removals = if folding && !self.fits(candidate, candidates) {
                 let Some(removals) = self.shed_in_place_edits(candidate) else {
                     self.push_opened_edits(candidate, candidates);
@@ -1635,6 +1642,37 @@ mod tests {
     fn only_a_fold_loses_the_extra_layers_in_one_trip(#[case] src: &str, #[case] expected: &str) {
         assert_eq!(applied(src, true), expected);
         assert_eq!(applied(expected, true), expected);
+    }
+
+    #[rstest]
+    #[case::receiver("value = (\n  (a or a)\n)[k]\n", "value = (a or a)[k]\n")]
+    #[case::beside_an_operator("value = (\n  (a or a)\n)[k] + c\n", "value = (a or a)[k] + c\n")]
+    #[case::tripled("value = (\n  ((a or a))\n)[k]\n", "value = (a or a)[k]\n")]
+    #[case::one_row("value = ((a or a))[k]\n", "value = ((a or a))[k]\n")]
+    #[case::unjoined_attribute(
+        "value = (\n    (alpha or beta)\n).gamma\n",
+        "value = (\n    alpha or beta\n).gamma\n"
+    )]
+    #[case::past_the_budget(
+        "value = (\n    (alpha_value or beta_value)\n)[key_name]\n",
+        "value = (\n    alpha_value or beta_value\n)[key_name]\n"
+    )]
+    fn a_kept_pair_across_rows_loses_its_extra_layers_in_one_trip(
+        #[case] src: &str,
+        #[case] expected: &str,
+    ) {
+        let pipeline = Pipeline::with_defaults(&Config {
+            code_line_length: NonZeroUsize::new(30),
+            ..Config::default()
+        });
+        let once = pipeline
+            .format_once(parse(src))
+            .expect("the first trip formats");
+        assert_eq!(once.text(), expected);
+        let twice = pipeline
+            .format_once(parse(expected))
+            .expect("the second trip formats");
+        assert_eq!(twice.text(), expected);
     }
 
     #[test]

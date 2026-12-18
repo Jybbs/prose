@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Doubled Receiver Pair Across Rows Joins With One Layer"
+
+description = '''
+`(server.up or server.warm)` sits inside a second pair written across rows, ahead of a subscript, once alone and once beside a `+`. The subscript needs one pair around the `or` group, so **the outer pair stays and the extra layer inside it is removed**, and `reflow-collections` joins the rows into `(server.up or server.warm)[key]`, settling in one run.
+'''

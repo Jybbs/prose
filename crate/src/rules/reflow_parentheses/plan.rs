@@ -55,7 +55,7 @@ impl Candidate<'_> {
     /// outermost one: the span from the next layer's `(` to the interior
     /// and from the interior through the next layer's `)`, or `None`
     /// where the pair wraps no further layer.
-    fn inner_layer_removals(&self, source: &Source) -> Option<[Edit; 2]> {
+    pub(super) fn inner_layer_removals(&self, source: &Source) -> Option<[Edit; 2]> {
         if self.adds() {
             return None;
         }
