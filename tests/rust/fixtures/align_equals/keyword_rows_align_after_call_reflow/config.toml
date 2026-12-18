@@ -1,7 +1,7 @@
-code-line-length = 40
+code-line-length = 48
 
 [harness]
-rules = ["reflow-calls"]
+rules = ["reflow-calls", "reflow-collections"]
 trips = 3
 
 [rules]

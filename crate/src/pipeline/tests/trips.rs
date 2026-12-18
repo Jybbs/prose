@@ -171,8 +171,8 @@ fn reruns_spend_the_runs_budget_and_leave_a_full_confirming_trip() {
 
 #[test]
 fn the_confirming_trip_can_still_settle_the_run_at_the_limit() {
-    let pipeline = Pipeline::from_rules(vec![Box::new(prefix_rule("align-comments", "x", "y"))])
-        .trips(2);
+    let pipeline =
+        Pipeline::from_rules(vec![Box::new(prefix_rule("align-comments", "x", "y"))]).trips(2);
 
     let (formatted, _, trips) = pipeline.run(parse("x = 1\n")).expect("the run succeeds");
 

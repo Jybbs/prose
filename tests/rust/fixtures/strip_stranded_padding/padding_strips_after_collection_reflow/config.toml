@@ -1,3 +1,2 @@
 [harness]
 rules = ["reflow-collections"]
-trips = 3
