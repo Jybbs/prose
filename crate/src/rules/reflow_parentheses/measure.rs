@@ -74,11 +74,11 @@ impl Shedder<'_> {
 
     /// The text `candidate`'s fold leaves its interior as: its
     /// [`fold_edits`] and [`narrowing_edits_within`], with each pair
-    /// inside it losing its inner layers and each such pair this pass
-    /// sheds its own parens, the edits [`Self::shed`] makes inside an
-    /// open fold. `None` where a break inside the interior sits within a
-    /// bracket other than an empty argument list or a pair carrying a
-    /// candidate, whose joining a later rule decides.
+    /// inside it taking its [`Candidate::collapsed_removals`], the edits
+    /// [`Self::shed`] makes inside an open fold. `None` where a break
+    /// inside the interior sits within a bracket other than an empty
+    /// argument list or a pair carrying a candidate, whose joining a
+    /// later rule decides.
     fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
         let inner = candidate.inner;
         let nested: Vec<&Candidate> =
@@ -100,9 +100,7 @@ impl Shedder<'_> {
             token.kind() != TokenKind::NonLogicalNewline
                 || open.last().is_some_and(|&opener| {
                     arguments.contains(&opener)
-                        || nested.iter().any(|other| {
-                            TextRange::new(other.pair.start(), other.inner.start()).contains(opener)
-                        })
+                        || nested.iter().any(|other| other.opening().contains(opener))
                 })
         });
         if !joinable {
@@ -385,7 +383,7 @@ impl Shedder<'_> {
     /// outside any enclosing bracket takes once its boundary break loses
     /// the paren that licensed it.
     pub(super) fn shed_in_place_edits(&self, candidate: &Candidate) -> Option<[Edit; 2]> {
-        let Candidate { inner, pair, .. } = *candidate;
+        let pair = candidate.pair;
         let text = self.source.text();
         let after = &text[pair.start().to_usize() + 1..];
         let trailing = after.text_len() - after.trim_whitespace_start().text_len();
@@ -397,9 +395,7 @@ impl Shedder<'_> {
             let leading = before.text_len() - before.trim_whitespace_end().text_len();
             open = TextRange::new(open.start() - leading, open.end());
         }
-        let removals = candidate
-            .flush
-            .flanking(open, TextRange::new(inner.end(), pair.end()));
+        let removals = candidate.flush.flanking(open, candidate.closing());
         let mut landed = self.in_place.clone();
         for removal in &removals {
             insert_edit(&mut landed, removal.clone());

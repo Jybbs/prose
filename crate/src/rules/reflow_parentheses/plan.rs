@@ -93,6 +93,12 @@ impl Candidate<'_> {
         self.pair == self.inner
     }
 
+    /// The span from the end of the interior through the pair's `)`,
+    /// every layer the pair wraps included.
+    pub(super) fn closing(&self) -> TextRange {
+        TextRange::new(self.inner.end(), self.pair.end())
+    }
+
     /// The edits the pair takes inside an open fold: its
     /// [`Self::inner_layer_removals`], and its
     /// [`Self::lone_paren_removals`] where the rule sheds it.
@@ -104,14 +110,17 @@ impl Candidate<'_> {
             .flatten()
     }
 
+    /// The span from the pair's `(` to the start of the interior, every
+    /// layer the pair wraps included.
+    pub(super) fn opening(&self) -> TextRange {
+        TextRange::new(self.pair.start(), self.inner.start())
+    }
+
     /// The two edits taking the pair's own parentheses out, each
     /// leaving a space where the side runs into an identifier
     /// character.
     pub(super) fn paren_removals(&self) -> [Edit; 2] {
-        self.flush.flanking(
-            TextRange::new(self.pair.start(), self.inner.start()),
-            TextRange::new(self.inner.end(), self.pair.end()),
-        )
+        self.flush.flanking(self.opening(), self.closing())
     }
 }
 
