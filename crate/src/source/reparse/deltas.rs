@@ -87,6 +87,18 @@ impl<'map> Deltas<'map> {
         self.spans(SourceMarker::source)
     }
 
+    /// The last marker at or before `offset`, whose delta moves every
+    /// offset from `offset` up to the next marker's source alike, beside
+    /// that source, `None` past the last marker.
+    pub(super) fn run(&self, offset: TextSize) -> (Option<&'map SourceMarker>, Option<TextSize>) {
+        let count = self.leading(&self.past, |marker| marker.source() <= offset);
+        let markers = self.markers;
+        (
+            markers[..count].last(),
+            markers.get(count).map(SourceMarker::source),
+        )
+    }
+
     /// `offset` moved by the delta of the last marker at or before it,
     /// left where it is when no marker precedes it.
     pub(super) fn shift(&self, offset: TextSize) -> TextSize {
