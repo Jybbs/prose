@@ -26,19 +26,22 @@ pub(super) struct Joiner<'a, 'w> {
 }
 
 impl<'ast> AstVisitor<'ast> for Joiner<'_, '_> {
-    /// Closes the outermost fractured construct at or beneath `expr`
-    /// once every one beneath it closes, then walks on into a call's
-    /// callee, which lies outside the argument list the join covers.
+    /// Records the join for each outermost fractured construct at or
+    /// beneath `expr` where every construct beneath it closes, clearing
+    /// `reachable` where one does not. A closed call's callee is visited
+    /// next, since it lies outside the argument list the join covers.
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if !self.reachable {
             return;
         }
-        let Some(range) = fractured(self.writer, expr) else {
+        let Some(range) = self.writer.fractured(expr) else {
             walk_expr(self, expr);
             return;
         };
-        let form = closes_all(self.writer, expr)
-            .then(|| closed(self.writer, expr, range))
+        let form = self
+            .writer
+            .closes_all(expr)
+            .then(|| self.writer.closed(expr, range))
             .flatten();
         let Some(form) = form else {
             self.reachable = false;
@@ -51,8 +54,8 @@ impl<'ast> AstVisitor<'ast> for Joiner<'_, '_> {
     }
 }
 
-/// Reads [`closes_all`] over each expression directly beneath the one
-/// it walks, `all` clearing at the first that does not close.
+/// Reads [`Writer::closes_all`] over each expression directly beneath
+/// the one it walks, `all` clearing at the first that does not close.
 struct Closing<'a, 'w> {
     all: bool,
     writer: &'w Writer<'a>,
@@ -61,48 +64,53 @@ struct Closing<'a, 'w> {
 impl<'ast> AstVisitor<'ast> for Closing<'_, '_> {
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if self.all {
-            self.all = closes_all(self.writer, expr);
+            self.all = self.writer.closes_all(expr);
         }
     }
 }
 
-/// The one-row text closing `range`, `None` where none exists. An
-/// argument list already carrying the flush column shape the explode
-/// path emits holds that shape, the same reading `is_fractured` gives a
-/// list a join could close.
-fn closed(writer: &Writer, expr: &Expr, range: TextRange) -> Option<String> {
-    let Expr::Call(call) = expr else {
-        return writer
-            .formed(expr, range, Column::Holds)
-            .map(Cow::into_owned);
-    };
-    is_fractured(writer.source, range)
-        .then(|| writer.arguments_form(&call.arguments))
-        .flatten()
-}
-
-/// True where every fractured construct at or beneath `expr` closes,
-/// read once per node and kept on `writer`.
-fn closes_all(writer: &Writer, expr: &Expr) -> bool {
-    let key = std::ptr::from_ref(expr);
-    if let Some(&all) = writer.closes.borrow().get(&key) {
-        return all;
+impl Writer<'_> {
+    /// The one-row text closing `range`, `None` where none exists. An
+    /// argument list already carrying the flush column shape the explode
+    /// path emits holds that shape, the same reading `is_fractured` gives
+    /// a list a join could close.
+    fn closed(&self, expr: &Expr, range: TextRange) -> Option<String> {
+        let Expr::Call(call) = expr else {
+            return self.formed(expr, range, Column::Holds).map(Cow::into_owned);
+        };
+        is_fractured(self.source, range)
+            .then(|| self.arguments_form(&call.arguments))
+            .flatten()
     }
-    let mut beneath = Closing { all: true, writer };
-    walk_expr(&mut beneath, expr);
-    let all = beneath.all
-        && fractured(writer, expr).is_none_or(|range| closed(writer, expr, range).is_some());
-    writer.closes.borrow_mut().insert(key, all);
-    all
-}
 
-/// The range a fractured bracketed construct at `expr` closes over,
-/// `None` where `expr` carries no such construct or holds no break.
-fn fractured(writer: &Writer, expr: &Expr) -> Option<TextRange> {
-    let range = match expr {
-        Expr::Call(call) => call.arguments.range(),
-        _ if is_collapsible(expr) => expr.range(),
-        _ => return None,
-    };
-    writer.source.contains_line_break(range).then_some(range)
+    /// True where every fractured construct at or beneath `expr` closes,
+    /// read once per node and kept in [`Writer::closes`].
+    fn closes_all(&self, expr: &Expr) -> bool {
+        let key = std::ptr::from_ref(expr);
+        if let Some(&all) = self.closes.borrow().get(&key) {
+            return all;
+        }
+        let mut beneath = Closing {
+            all: true,
+            writer: self,
+        };
+        walk_expr(&mut beneath, expr);
+        let all = beneath.all
+            && self
+                .fractured(expr)
+                .is_none_or(|range| self.closed(expr, range).is_some());
+        self.closes.borrow_mut().insert(key, all);
+        all
+    }
+
+    /// The range a fractured bracketed construct at `expr` closes over,
+    /// `None` where `expr` carries no such construct or holds no break.
+    fn fractured(&self, expr: &Expr) -> Option<TextRange> {
+        let range = match expr {
+            Expr::Call(call) => call.arguments.range(),
+            _ if is_collapsible(expr) => expr.range(),
+            _ => return None,
+        };
+        self.source.contains_line_break(range).then_some(range)
+    }
 }

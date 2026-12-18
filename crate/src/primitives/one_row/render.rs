@@ -30,9 +30,9 @@ type LeafForms<'a> = FxHashMap<(*const Expr, TextRange), Option<Cow<'a, str>>>;
 
 /// Serializes an expression tree onto one row, each method writing into
 /// the caller's buffer and returning `None` where its subtree reaches no
-/// one-row form. A writer lives for one layout and keeps what it reads
-/// along the way, `leaves` each leaf's form by node and range so a leaf
-/// beneath several closing calls is written once, `closes` whether every
+/// one-row form. A writer serves one layout and caches three readings.
+/// `leaves` holds each leaf's form by node and range, so a leaf beneath
+/// several closing calls is written once. `closes` holds whether every
 /// fractured construct at or beneath a node closes, and `clean` the last
 /// range a walk found free of reopened constructs and interpolated
 /// strings.
@@ -40,7 +40,7 @@ pub(super) struct Writer<'a> {
     clean: Cell<Option<TextRange>>,
     pub(super) closes: RefCell<FxHashMap<*const Expr, bool>>,
     leaves: RefCell<LeafForms<'a>>,
-    pub(super) settings: Settings<'a>,
+    settings: Settings<'a>,
     pub(super) source: &'a Source,
 }
 
@@ -90,13 +90,14 @@ impl<'a> Writer<'a> {
         (!spans_rows(&out)).then_some(Cow::Owned(out))
     }
 
-    /// [`Self::leaf_form`] read afresh. A leaf written on one row stays
+    /// [`Self::leaf_form`] without its cache. A leaf written on one row stays
     /// as written. An operator tree over atoms soft-wrapped across rows
-    /// folds its break through its [`narrowing_edits_within`] outside a
-    /// forecast rewrite, and every other leaf reaches one row by closing
-    /// each outermost bracketed construct beneath it, whether that is a
-    /// call's argument list or a literal the author fractured. A break no
-    /// close reaches leaves `None`.
+    /// folds its break through [`narrowing_edits_within`], skipping any
+    /// span a forecast rewrite replaces. Every other leaf reaches one row
+    /// by closing each outermost bracketed construct beneath it, whether
+    /// that is a call's argument list or a literal the author fractured,
+    /// and a construct closes only where every one beneath it closes. A
+    /// break no close reaches leaves `None`.
     fn render_leaf(&self, expr: &Expr, range: TextRange) -> Option<Cow<'a, str>> {
         let slice = self.source.slice(range);
         if !spans_rows(slice) {
@@ -107,8 +108,9 @@ impl<'a> Writer<'a> {
         if let Some(folded) = folded_line_form(self.source, expr, &narrowed) {
             return Some(Cow::Owned(folded.into_owned()));
         }
-        // Reading the leaf whole first marks its range clean where it is,
-        // so every form the joins below write answers without a walk.
+        // Reading the leaf whole first marks its range clean unless it
+        // holds an interpolated string, so each form the joins below write
+        // skips the reopen walk.
         self.reopens(expr);
         let mut joiner = Joiner {
             edits: Vec::new(),
@@ -294,7 +296,8 @@ impl<'a> Writer<'a> {
     }
 
     /// The one-row `(...)` form of `arguments`, `None` where no one-row
-    /// form exists, as [`Settings::arguments_form`] reads it.
+    /// form exists. [`Settings::arguments_form`] returns it through a
+    /// fresh writer.
     pub(super) fn arguments_form(&self, arguments: &Arguments) -> Option<String> {
         if self.source.intersects_comment(arguments.inner_range()) {
             return None;
@@ -396,5 +399,19 @@ mod tests {
             .expression;
         assert!(!writer.reopens(list));
         assert!(writer.reopens(call));
+        assert_eq!(writer.clean.get(), None);
+    }
+
+    #[test]
+    fn reopens_marks_a_clean_range_the_reads_beneath_it_answer_from() {
+        let source = parse("[a, [b, c]]");
+        let writer = Writer::new(Settings::from(&Config::default()), &source);
+        let list = first_expr(&source);
+        let inner = &list.as_list_expr().expect("a list").elts[1];
+
+        assert!(!writer.reopens(list));
+        assert_eq!(writer.clean.get(), Some(list.range()));
+        assert!(!writer.reopens(inner));
+        assert_eq!(writer.clean.get(), Some(list.range()));
     }
 }

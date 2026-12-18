@@ -111,8 +111,19 @@ impl<'a> Settings<'a> {
         settled.min(condensed)
     }
 
+    /// True where a later rule reopens `expr` whatever its shape. That
+    /// happens where `expr` holds a dict past `max_dict_entries`, or a
+    /// call past `max_args` that `reflow-calls` can name, outside any
+    /// replacement field.
+    fn reopens(&self, source: &Source, expr: &Expr) -> bool {
+        any_over_expr_within(expr, Interpolations::Skip, |e| {
+            self.reopens_itself(source, e)
+        })
+    }
+
     /// True where a later rule reopens `expr` itself, the test
-    /// [`Self::reopens`] puts to each expression beneath the one it reads.
+    /// [`Self::reopens`] applies to the expression it reads and each one
+    /// beneath it.
     fn reopens_itself(&self, source: &Source, expr: &Expr) -> bool {
         expr.as_call_expr()
             .is_some_and(|call| self.rejoin.explodes(source, call))
@@ -374,16 +385,6 @@ impl<'a> Settings<'a> {
         }
     }
 
-    /// True where a later rule reopens `expr` whatever its shape. That
-    /// happens where `expr` holds a dict past `max_dict_entries`, or a
-    /// call past `max_args` that `reflow-calls` can name, outside any
-    /// replacement field.
-    pub(crate) fn reopens(&self, source: &Source, expr: &Expr) -> bool {
-        any_over_expr_within(expr, Interpolations::Skip, |e| {
-            self.reopens_itself(source, e)
-        })
-    }
-
     /// `expr`'s one-row form measured from `column` across `tail`
     /// trailing columns, its own flush column joining rather than
     /// holding. This is the reading a construct takes whose break falls
@@ -517,6 +518,13 @@ mod tests {
     #[case::own_count_left_to_the_caller("helper(a, b, c, d)\n", Some("(a, b, c, d)"))]
     #[case::nested_list_past_the_cap("helper(inner(a, b, c, d))\n", None)]
     #[case::held_column_argument("helper([\n    a,\n    b,\n])\n", None)]
+    #[case::empty_arguments("helper()\n", Some("()"))]
+    #[case::fracture_beneath_an_operator_closes(
+        "helper(x + inner(a,\n   b))\n",
+        Some("(x + inner(a, b))")
+    )]
+    #[case::fracture_past_the_cap_beneath_an_operator("helper(1 + inner(a, b,\n   c, d))\n", None)]
+    #[case::sibling_after_a_fracture_past_the_cap("helper(f(a, b,\n  c, d), g(x,\n  y))\n", None)]
     fn arguments_form_answers_the_list_the_call_lands_on(
         #[case] src: &str,
         #[case] expected: Option<&str>,
