@@ -9,8 +9,7 @@
 //! own before the `:` column is measured, and resolves as it would under
 //! `max-shift = 0` when `align-docstring-entries` is off.
 
-use std::cmp::Reverse;
-
+use itertools::Itertools;
 use ruff_diagnostics::Edit;
 use ruff_text_size::{Ranged, TextRange};
 
@@ -20,7 +19,7 @@ use crate::{
         aligner,
         colon_targets::{ColonEmitter, EntryColumns},
         padding::Stranding,
-        range::covers,
+        range::{covers, merged_spans},
         reserve,
     },
     rules::{Rule, RuleId},
@@ -78,15 +77,15 @@ impl AlignColons {
     /// ascending by start, the padding a rule measuring a dict entry's
     /// row reads beside the padding `strip-stranded-padding` drops.
     pub(crate) fn dict_padding(&self, source: &Source) -> Vec<Edit> {
-        let Emitter {
-            mut dicts, walker, ..
-        } = self.walked(source);
-        dicts.sort_unstable_by_key(|dict| (dict.start(), Reverse(dict.end())));
-        dicts.dedup_by(|inner, outer| outer.contains_range(*inner));
-        let mut edits = walker.into_groups().concat();
-        edits.retain(|edit| covers(edit.range(), &dicts));
-        edits.sort_by_key(Ranged::start);
-        edits
+        let Emitter { dicts, walker, .. } = self.walked(source);
+        let dicts = merged_spans(dicts);
+        walker
+            .into_groups()
+            .into_iter()
+            .flatten()
+            .filter(|edit| covers(edit.range(), &dicts))
+            .sorted_by_key(Ranged::start)
+            .collect()
     }
 }
 

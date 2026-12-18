@@ -450,7 +450,7 @@ mod tests {
     use rstest::rstest;
     use ruff_notebook::CellOffsets;
     use ruff_python_ast::PythonVersion;
-    use ruff_text_size::{TextLen, TextSize};
+    use ruff_text_size::TextSize;
 
     use super::*;
     use crate::{
@@ -585,10 +585,7 @@ mod tests {
         let text = "x: int = 1\nlonger: str = 2\nd = {\n    \"a\": {\n        \"b\": 1,\n        \"ccc\": 2,\n    },\n    \"dddd\": 3,\n}\n";
         let source = parse(text);
         let colons = AlignColons::from_config(&Config::default());
-        let dict = TextRange::new(
-            TextSize::try_from(text.find('{').expect("dict opens")).expect("fits"),
-            text.text_len(),
-        );
+        let dict = range(31, 101);
 
         let padding = source.dict_colon_padding(&colons);
 
