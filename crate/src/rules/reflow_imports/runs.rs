@@ -20,6 +20,7 @@ use crate::{
             prune_import_statements, stands_alone,
         },
         orderer::member_blocks,
+        slots::slot_positions,
     },
     rules::{
         RuleId,
@@ -151,17 +152,13 @@ impl MergeRuns {
                     .into_iter()
                     .map(|band| (band.slots, (band.head, band.sorted_head)))
                     .unzip();
-                let mut seats = vec![0; order.len()];
-                for (seat, slot) in order.into_iter().enumerate() {
-                    seats[slot] = seat;
-                }
                 Self {
                     banded: true,
                     blocks: OnceCell::from(blocks),
                     carries,
                     heads,
                     runs,
-                    seats,
+                    seats: slot_positions(&order),
                 }
             }
             None => Self {
@@ -190,7 +187,7 @@ impl MergeRuns {
         })
     }
 
-    /// True when the banding seats `slot` between the slots of `pair`,
+    /// True when the banding seats `slot` between `above` and `below`,
     /// which then stay apart, and false for runs read as written.
     pub(super) fn parts(&self, slot: usize, [above, below]: [usize; 2]) -> bool {
         self.seats
