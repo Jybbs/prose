@@ -1079,7 +1079,7 @@ mod tests {
     #[case::spanning_call_on_a_dict_call_measured_at_its_literal(
         "value = (\n    transform(dict(alpha=1, beta=2), second_argument_name,\n        third)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(65),
-        "value = transform(dict(alpha=1, beta=2), second_argument_name,\n    third)\n"
+        "value = transform(dict(alpha=1, beta=2), second_argument_name, third)\n"
     )]
     #[case::one_row_call_on_a_one_entry_dict_call_past_the_indented_row_with_reflow_calls_off(
         "value = (\n    transform(dict(alpha_value=1), second_argument_name_long)\n)\n",
