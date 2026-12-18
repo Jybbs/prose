@@ -70,6 +70,28 @@ impl<'a> BodyLayout<'a> {
     }
 }
 
+/// The new-order slots of one body whose import neighbor collapses onto
+/// one line, as [`seat_body`] seats them.
+pub(super) struct ImportRunSlots(Vec<usize>);
+
+impl ImportRunSlots {
+    /// True when a same-group import pair collapses, which forces a
+    /// rewrite even where the order stands.
+    fn forced(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Returns the one-newline divider an import-run collapse inserts
+    /// after new-order slot `i`, written in the ending `source` carries.
+    /// `None` where the neighbors do not collapse onto one line.
+    fn import_gap(&self, source: &Source, i: usize) -> Option<&'static str> {
+        self.0
+            .binary_search(&i)
+            .is_ok()
+            .then_some(source.newline_str())
+    }
+}
+
 /// Context threaded through the body-rewrite recursion, every field
 /// invariant but `keeps_order`, `keyword_fields_from`, and
 /// `orders_members`, which `rewrite_stmt` refreshes at each class
@@ -88,28 +110,6 @@ pub(super) struct RewriteCtx<'a> {
     pub(super) orders_members: bool,
     pub(super) sort_definitions: bool,
     pub(super) source: &'a Source,
-}
-
-/// The new-order slots of one body whose import neighbor collapses onto
-/// one line, as [`seat_body`] seats them.
-struct ImportRunSlots(Vec<usize>);
-
-impl ImportRunSlots {
-    /// True when a same-group import pair collapses, which forces a
-    /// rewrite even where the order stands.
-    fn forced(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    /// Returns the one-newline divider an import-run collapse inserts
-    /// after new-order slot `i`, written in the ending `source` carries.
-    /// `None` where the neighbors do not collapse onto one line.
-    fn import_gap(&self, source: &Source, i: usize) -> Option<&'static str> {
-        self.0
-            .binary_search(&i)
-            .is_ok()
-            .then_some(source.newline_str())
-    }
 }
 
 /// Computes the reorder of `body`: renders each member, then permutes the
@@ -158,6 +158,29 @@ pub(super) fn class_seatings<'a>(ctx: RewriteCtx<'a>, stmt: &'a Stmt, seatings: 
     }
 }
 
+/// Seats `body` as the sort does, returning its member blocks, the body
+/// index each slot holds in the sorted order, and the slots whose import
+/// neighbor collapses onto one line, per [`seat_body`]. A member a
+/// suppression pins keeps its slot.
+pub(super) fn seated_body<'a>(
+    ctx: RewriteCtx<'a>,
+    body: &'a [Stmt],
+    outer: TextRange,
+    scope: BodyScope,
+) -> (Vec<TextRange>, Vec<usize>, ImportRunSlots) {
+    let source = ctx.source;
+    let blocks = member_blocks(source, body, outer);
+    let pinned_starts: Vec<TextSize> = body
+        .iter()
+        .zip(&blocks)
+        .filter(|&(_, &block)| pins(source, block))
+        .map(|(member, _)| member.start())
+        .collect();
+    let mut order: Vec<usize> = (0..body.len()).collect();
+    let import_run_slots = seat_body(ctx, body, &blocks, &mut order, scope, &pinned_starts);
+    (blocks, order, import_run_slots)
+}
+
 /// Records in `seatings` the rows of `body` wherever the sort seats them
 /// other than as written, keyed by the start of its first statement, each
 /// slot in the order the sort seats it beside whether it opens on the line
@@ -174,15 +197,7 @@ fn body_seatings<'a>(
         return;
     };
     let source = ctx.source;
-    let blocks = member_blocks(source, body, outer);
-    let pinned_starts: Vec<TextSize> = body
-        .iter()
-        .zip(&blocks)
-        .filter(|&(_, &block)| pins(source, block))
-        .map(|(member, _)| member.start())
-        .collect();
-    let mut order: Vec<usize> = (0..body.len()).collect();
-    let import_run_slots = seat_body(ctx, body, &blocks, &mut order, scope, &pinned_starts);
+    let (blocks, order, import_run_slots) = seated_body(ctx, body, outer, scope);
     if let Some(rows) = seated_rows(
         source,
         body,

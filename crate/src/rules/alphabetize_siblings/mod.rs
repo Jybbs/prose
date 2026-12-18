@@ -25,7 +25,7 @@ use self::{
     enums::Enumerations,
     leaves::collect_leaf_edits,
     reorders::{joined_key, joined_text},
-    rewrite::{RewriteCtx, body_layout, class_seatings},
+    rewrite::{RewriteCtx, body_layout, class_seatings, seated_body},
 };
 
 use crate::{
@@ -108,6 +108,18 @@ impl AlphabetizeSiblings {
             sort_definitions: self.sort_definitions,
             source,
         }
+    }
+
+    /// The body index each slot of `source`'s module body holds once the
+    /// sort seats it, with every annotation read at `annotations`.
+    pub(crate) fn module_order(&self, source: &Source, annotations: Annotations) -> Vec<usize> {
+        let body = &source.ast().body;
+        let enumerations = Enumerations::of(body);
+        let ctx = RewriteCtx {
+            annotations,
+            ..self.ctx(source, &enumerations, &[])
+        };
+        seated_body(ctx, body, source.module_range(), BodyScope::Module).1
     }
 
     /// Collects the rows of every class body, and of every compound arm
@@ -287,6 +299,33 @@ mod tests {
             reorders.holds_as_laid_out(&source, first_value(&source).into()),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::definitions_sort_past_the_statements_between(
+        "def g():\n    pass\n\n\nlogger = make()\n\n\ndef f():\n    pass\n",
+        Annotations::Lazy,
+        vec![2, 1, 0]
+    )]
+    #[case::sorted_body_holds("def f():\n    pass\n\n\ndef g():\n    pass\n", Annotations::Lazy, vec![0, 1])]
+    #[case::eager_annotation_holds_its_reader_below_the_definition(
+        "def zed():\n    pass\n\n\ndef alpha(value: zed):\n    pass\n",
+        Annotations::Eager,
+        vec![0, 1]
+    )]
+    #[case::lazy_annotation_frees_its_reader(
+        "def zed():\n    pass\n\n\ndef alpha(value: zed):\n    pass\n",
+        Annotations::Lazy,
+        vec![1, 0]
+    )]
+    fn module_order_seats_the_body_at_the_timing_given(
+        #[case] src: &str,
+        #[case] annotations: Annotations,
+        #[case] expected: Vec<usize>,
+    ) {
+        let rule = AlphabetizeSiblings::from_config(&Config::default());
+
+        assert_eq!(rule.module_order(&parse(src), annotations), expected);
     }
 
     #[rstest]

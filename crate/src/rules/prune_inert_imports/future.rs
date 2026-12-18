@@ -25,7 +25,7 @@ use crate::{
         tiering::Annotations,
         walk::for_each_annotation,
     },
-    rules::band_constants::BandConstants,
+    rules::{alphabetize_siblings::AlphabetizeSiblings, band_constants::BandConstants},
     source::Source,
 };
 
@@ -35,7 +35,8 @@ use crate::{
 /// to seat a body the directive stays in.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DirectiveGate {
-    sorts_definitions: bool,
+    /// The rule sorting the module's definitions, `None` where none sort.
+    sort: Option<AlphabetizeSiblings>,
     /// The target whose builtins a name resolves to.
     target: Option<PythonVersion>,
 }
@@ -43,8 +44,9 @@ pub(crate) struct DirectiveGate {
 impl DirectiveGate {
     pub(super) fn from_config(config: &Config) -> Self {
         Self {
-            sorts_definitions: config.alphabetize_siblings_enabled()
-                && config.rules.alphabetize_siblings.sort_definitions,
+            sort: (config.alphabetize_siblings_enabled()
+                && config.rules.alphabetize_siblings.sort_definitions)
+                .then(|| AlphabetizeSiblings::from_config(config)),
             target: config.target_version,
         }
     }
@@ -106,10 +108,11 @@ impl DirectiveGate {
 /// What settles whether a name is bound ahead of the annotation reading
 /// it: the binding table, the gate's definition sort and target, the seat
 /// `band-constants` gives each module-body statement at the timing the
-/// gate reads, and the source order where that rule is off or declines
-/// the body. A binding the band seats ahead of its reader counts as bound
-/// whatever its offset, whereas a name a module-level definition binds
-/// reads as unbound while `alphabetize-siblings` sorts definitions.
+/// gate reads, or the source order where that rule is off or declines the
+/// body, with the module's definitions reseated in the order
+/// `alphabetize-siblings` sorts them. A binding seated ahead of its reader
+/// counts as bound whatever its offset, whereas a name a module-level
+/// definition binds reads as unbound while that rule sorts definitions.
 struct Resolution<'a> {
     analysis: &'a BindingAnalysis,
     body: &'a [Stmt],
@@ -124,7 +127,8 @@ impl<'a> Resolution<'a> {
     /// Builds the resolution for `source` under `gate`, seating each
     /// statement where `bands` places it with annotations read at
     /// `timing`, or as written where `bands` is `None` or declines the
-    /// body.
+    /// body, then each definition where the gate's sort seats it at
+    /// `timing`.
     fn of(
         source: &'a Source,
         gate: &'a DirectiveGate,
@@ -132,24 +136,26 @@ impl<'a> Resolution<'a> {
         timing: Annotations,
     ) -> Self {
         let body = &source.ast().body;
+        let mut order = bands
+            .and_then(|band| band.forecast(source, body, source.module_range(), timing))
+            .map_or_else(|| (0..body.len()).collect(), |bands| bands.order);
+        if let Some(sort) = &gate.sort {
+            sort_definitions(&mut order, body, &sort.module_order(source, timing));
+        }
         Self {
             analysis: source.binding_analysis(),
             body,
             end: source.module_range().end(),
             gate,
-            seats: bands
-                .and_then(|band| band.forecast(source, body, source.module_range(), timing))
-                .map_or_else(
-                    || (0..body.len()).collect(),
-                    |bands| slot_positions(&bands.order),
-                ),
+            seats: slot_positions(&order),
             source,
         }
     }
 
     /// True when `name`, read at `offset` in the statement at `reader`, is a
     /// builtin of the target the module never writes or has an unconditional
-    /// module-scope write preceding the read, as written or as seated. A `del`
+    /// module-scope write seated ahead of the reader, or ahead of the read
+    /// inside the reader itself. A `del`
     /// of the name or a function's `global` write of it leaves it unresolved,
     /// since the annotation evaluates against the namespace the directive's
     /// removal exposes it to, whatever either has done to it by then.
@@ -162,12 +168,13 @@ impl<'a> Resolution<'a> {
         {
             return true;
         }
-        !(self.gate.sorts_definitions && binds_a_definition(self.analysis, name))
+        !(self.gate.sort.is_some() && binds_a_definition(self.analysis, name))
             && self
                 .analysis
                 .first_unconditional_write(name)
                 .is_some_and(|write| {
-                    write < offset || self.seats[slot_of(self.body, write)] < self.seats[reader]
+                    let seat = self.seats[slot_of(self.body, write)];
+                    seat < self.seats[reader] || (seat == self.seats[reader] && write < offset)
                 })
     }
 
@@ -232,6 +239,22 @@ fn slot_of(body: &[Stmt], offset: TextSize) -> usize {
         .expect("an annotation or a module-scope write sits inside a statement")
 }
 
+/// Refills the slots `order` gives the module's classes and functions with
+/// those definitions in the order `sorted` seats them, since
+/// `alphabetize-siblings` moves a definition only into a slot another
+/// definition holds and runs once `band-constants` has seated the body.
+fn sort_definitions(order: &mut [usize], body: &[Stmt], sorted: &[usize]) {
+    let defines = |index: usize| body[index].is_class_def_stmt() || body[index].is_function_def_stmt();
+    let definitions = sorted.iter().copied().filter(|&index| defines(index));
+    for (slot, definition) in order
+        .iter_mut()
+        .filter(|slot| defines(**slot))
+        .zip(definitions)
+    {
+        *slot = definition;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -247,6 +270,12 @@ mod tests {
     /// leading band.
     const CONSTANT_BELOW_ITS_READER: &str =
         "def convert(value: Alias) -> Alias:\n    return value\n\n\nAlias = int\n";
+
+    /// Two functions reading the imports written around them, which
+    /// `band-constants` and `alphabetize-siblings` together seat below
+    /// the import each reads, whereas the band alone leaves `g` above
+    /// `Any`.
+    const SORT_SEATS_READERS_BELOW_IMPORTS: &str = "def g(value: Any) -> None:\n    print(value)\nfrom optparse import Values\n\nlogger = make()\nfrom typing import Any\ndef f(options: Values) -> None:\n    pass\n";
 
     #[rstest]
     #[case::no_annotation_anywhere("value = 1\n", None, false, false, true)]
@@ -488,6 +517,27 @@ mod tests {
         None,
         false,
         true,
+        false
+    )]
+    #[case::py315_resolves_imports_the_sort_seats_ahead_of_their_readers(
+        SORT_SEATS_READERS_BELOW_IMPORTS,
+        Some(PythonVersion::PY315),
+        true,
+        true,
+        true
+    )]
+    #[case::py315_holds_an_import_below_its_unsorted_reader(
+        SORT_SEATS_READERS_BELOW_IMPORTS,
+        Some(PythonVersion::PY315),
+        false,
+        true,
+        false
+    )]
+    #[case::py315_holds_an_import_the_sort_seats_below_its_reader(
+        "from typing import Any\n\n\ndef g(value: Any) -> None:\n    print(value)\n\n\nfrom optparse import Values\n\n\ndef f(options: Values) -> None:\n    pass\n",
+        Some(PythonVersion::PY315),
+        true,
+        false,
         false
     )]
     fn annotations_are_inert_reads_each_branch(
