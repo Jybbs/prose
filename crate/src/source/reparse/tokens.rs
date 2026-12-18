@@ -24,37 +24,98 @@ pub(super) struct Reparsed {
     pub(super) stmts: Vec<Stmt>,
 }
 
-/// The `Dedent` run the merge holds back until the code token it
-/// closes blocks ahead of, and the levels the window behind it moved
-/// its end, which that run closes in addition.
+/// The merged stream, the `Dedent` run held back for the next code
+/// token, and the levels the last window moved its end, which that run
+/// closes in addition.
 #[derive(Default)]
-struct Dedents {
-    held: Vec<Token>,
+struct Merged {
+    dedents: Vec<Token>,
     owed: isize,
+    tokens: Vec<Token>,
 }
 
-impl Dedents {
-    /// Appends the run at `at`, its count moved by the levels owed,
+impl Merged {
+    /// Appends `held`, ascending and outside every window, one run at a
+    /// time. A run is the tokens between two markers, which one delta
+    /// moves alike, and a token spanning a marker slides alone.
+    fn merge_held(&mut self, mut held: &[Token], deltas: &Deltas) {
+        while let Some((&first, tail)) = held.split_first() {
+            let (marker, limit) = deltas.run(first.start());
+            let count = limit.map_or(held.len(), |limit| {
+                held.partition_point(|token| token.start() < limit && token.end() <= limit)
+            });
+            if count == 0 {
+                self.push_held(first, deltas.slide_token(first.range()));
+                held = tail;
+                continue;
+            }
+            let (run, rest) = held.split_at(count);
+            for &token in run {
+                let slid = marker.map_or(token.range(), |marker| {
+                    token.range() - marker.source() + marker.dest()
+                });
+                self.push_held(token, slid);
+            }
+            held = rest;
+        }
+    }
+
+    /// Appends `window`'s fresh tokens, seating the held `Dedent` run
+    /// ahead of the first code token the window holds, where the lexer
+    /// emits it once the trivia above that token has passed, or at the
+    /// window's end where it holds none, and leaves the levels the
+    /// window's end moved owed to the run past it.
+    fn merge_window(&mut self, window: &Reparsed) {
+        let at = window
+            .fresh
+            .iter()
+            .find(|token| is_code(token.kind()))
+            .map_or(window.slid.end(), Ranged::start);
+        let split = window.fresh.partition_point(|token| token.start() < at);
+        self.tokens.extend_from_slice(&window.fresh[..split]);
+        self.seat(at);
+        self.tokens.extend_from_slice(&window.fresh[split..]);
+        self.owed = window.delta;
+    }
+
+    /// Appends `token` over `slid`, holding a `Dedent` back for the next
+    /// code token.
+    fn push_held(&mut self, token: Token, slid: TextRange) {
+        if token.kind() == TokenKind::Dedent {
+            self.dedents.push(token);
+            return;
+        }
+        if is_code(token.kind()) {
+            self.seat(slid.start());
+        }
+        self.tokens.push(if slid == token.range() {
+            token
+        } else {
+            retargeted(token, slid)
+        });
+    }
+
+    /// Appends the held run at `at`, its count moved by the levels owed,
     /// and clears both. A window's end never drops below its start and
     /// the next code token never sits deeper than that start, so the
     /// count never goes negative.
-    fn seat(&mut self, merged: &mut Vec<Token>, at: TextSize) {
-        if self.held.is_empty() && self.owed == 0 {
+    fn seat(&mut self, at: TextSize) {
+        if self.dedents.is_empty() && self.owed == 0 {
             return;
         }
-        let count = self.held.len().cast_signed() + self.owed;
+        let count = self.dedents.len().cast_signed() + self.owed;
         debug_assert!(
             count >= 0,
             "a window closes no fewer levels than its start opened"
         );
-        let template = self.held.first().copied();
-        merged.extend((0..count.max(0)).map(|_| {
+        let template = self.dedents.first().copied();
+        self.tokens.extend((0..count.max(0)).map(|_| {
             template.map_or_else(
                 || Token::new(TokenKind::Dedent, TextRange::empty(at), TokenFlags::empty()),
                 |dedent| retargeted(dedent, TextRange::empty(at)),
             )
         }));
-        self.held.clear();
+        self.dedents.clear();
         self.owed = 0;
     }
 }
@@ -76,87 +137,29 @@ pub(super) fn spliced(
     windows: &[Reparsed],
 ) -> Tokens {
     let fresh: usize = windows.iter().map(|window| window.fresh.len()).sum();
-    let mut merged = Vec::with_capacity(held.len() + fresh);
+    let mut merged = Merged {
+        tokens: Vec::with_capacity(held.len() + fresh),
+        ..Merged::default()
+    };
     let (still, mut moving) = windows.first().map_or((&held[..], &[][..]), |window| {
         held.split_at(window.held.start())
     });
-    merged.extend_from_slice(still);
-    let mut dedents = Dedents::default();
+    merged.tokens.extend_from_slice(still);
     for window in windows {
         let (ahead, rest) =
             moving.split_at(moving.partition_point(|token| token.start() < window.held.end()));
         let kept = ahead.partition_point(|token| !reparsed(window.held, token.range()));
-        merge_held(&mut merged, &ahead[..kept], deltas, &mut dedents);
-        merge_window(&mut merged, window, &mut dedents);
+        merged.merge_held(&ahead[..kept], deltas);
+        merged.merge_window(window);
         moving = rest;
     }
-    merge_held(&mut merged, moving, deltas, &mut dedents);
-    dedents.seat(&mut merged, len);
+    merged.merge_held(moving, deltas);
+    merged.seat(len);
     debug_assert!(
-        merged.is_sorted_by_key(Ranged::start),
+        merged.tokens.is_sorted_by_key(Ranged::start),
         "the merged token stream ascends, as its binary searches read it",
     );
-    Tokens::new(merged)
-}
-
-/// Appends `held`, ascending and outside every window, one run at a
-/// time, each run the tokens between two markers, which one delta moves
-/// alike, and a token spanning a marker slid alone.
-fn merge_held(merged: &mut Vec<Token>, mut held: &[Token], deltas: &Deltas, dedents: &mut Dedents) {
-    while let Some(&first) = held.first() {
-        let (marker, limit) = deltas.run(first.start());
-        let count = limit.map_or(held.len(), |limit| {
-            held.partition_point(|token| token.start() < limit && token.end() <= limit)
-        });
-        if count == 0 {
-            push_held(merged, first, deltas.slide_token(first.range()), dedents);
-            held = &held[1..];
-            continue;
-        }
-        let (run, rest) = held.split_at(count);
-        for &token in run {
-            let slid = marker.map_or(token.range(), |marker| {
-                token.range() - marker.source() + marker.dest()
-            });
-            push_held(merged, token, slid, dedents);
-        }
-        held = rest;
-    }
-}
-
-/// Appends `window`'s fresh tokens, seating the held `Dedent` run ahead
-/// of the first code token the window holds, where the lexer emits it
-/// once the trivia above that token has passed, or at the window's end
-/// where it holds none, and leaves the levels the window's end moved
-/// owed to the run past it.
-fn merge_window(merged: &mut Vec<Token>, window: &Reparsed, dedents: &mut Dedents) {
-    let at = window
-        .fresh
-        .iter()
-        .find(|token| is_code(token.kind()))
-        .map_or(window.slid.end(), Ranged::start);
-    let split = window.fresh.partition_point(|token| token.start() < at);
-    merged.extend_from_slice(&window.fresh[..split]);
-    dedents.seat(merged, at);
-    merged.extend_from_slice(&window.fresh[split..]);
-    dedents.owed = window.delta;
-}
-
-/// Appends `token` over `slid`, holding a `Dedent` back for the code
-/// token it closes blocks ahead of.
-fn push_held(merged: &mut Vec<Token>, token: Token, slid: TextRange, dedents: &mut Dedents) {
-    if token.kind() == TokenKind::Dedent {
-        dedents.held.push(token);
-        return;
-    }
-    if is_code(token.kind()) {
-        dedents.seat(merged, slid.start());
-    }
-    merged.push(if slid == token.range() {
-        token
-    } else {
-        retargeted(token, slid)
-    });
+    Tokens::new(merged.tokens)
 }
 
 /// True where a token over `range` is one `window`'s own reparse
@@ -177,8 +180,10 @@ mod tests {
 
     #[rstest]
     #[case::no_edit(vec![])]
+    #[case::an_insertion_at_the_start(vec![Edit::insertion("X".to_owned(), 0u32.into())])]
     #[case::an_insertion_at_a_token_end(vec![Edit::insertion("X".to_owned(), 8u32.into())])]
     #[case::an_edit_inside_a_token(vec![replacement("XYZ", 4, 6)])]
+    #[case::a_deletion_inside_a_token(vec![Edit::range_deletion(range(15, 17))])]
     #[case::edits_around_a_dedent(vec![
         Edit::range_deletion(range(18, 19)),
         Edit::insertion("Z".to_owned(), 23u32.into()),
@@ -193,22 +198,17 @@ mod tests {
         let (woven, map) = woven(text, edits);
         let len = TextSize::of(woven.as_str());
 
-        let (mut runs, mut dedents) = (Vec::new(), Dedents::default());
-        merge_held(&mut runs, parsed.tokens(), &Deltas::new(&map), &mut dedents);
-        dedents.seat(&mut runs, len);
         let deltas = Deltas::new(&map);
-        let (mut each, mut dedents) = (Vec::new(), Dedents::default());
+        let mut runs = Merged::default();
+        runs.merge_held(parsed.tokens(), &deltas);
+        runs.seat(len);
+        let mut each = Merged::default();
         for &token in parsed.tokens().iter() {
-            push_held(
-                &mut each,
-                token,
-                deltas.slide_token(token.range()),
-                &mut dedents,
-            );
+            each.push_held(token, deltas.slide_token(token.range()));
         }
-        dedents.seat(&mut each, len);
+        each.seat(len);
 
-        assert_eq!(runs, each);
+        assert_eq!(runs.tokens, each.tokens);
     }
 
     #[rstest]

@@ -1,8 +1,8 @@
 //! Rewrites a token over a new range, rebuilding the flags it carries.
 //!
 //! `Token` takes `TokenFlags` to construct and returns none, so a moved
-//! token reads its flags back from `string_flags`, and an identifier
-//! from comparing itself with its flagless copy.
+//! token reads its flags back from `string_flags`, and an identifier's
+//! from a comparison with its flagless copy.
 
 use ruff_python_ast::{
     StringFlags,
