@@ -554,16 +554,15 @@ impl Shedder<'_> {
     /// Emits the edits for every candidate, folding a wrapped pair whose
     /// joined line fits the budget. Inside an open fold, every pair
     /// drops its inner layers and only a pair the rule sheds loses its
-    /// outer layer, as does a kept pair across rows, so a layout rule
-    /// joining its rows leaves one layer. A pair whose joined line
-    /// overflows breaks across rows where it holds an operator chain or
-    /// a conditional expression. Otherwise a pair the source wrote sheds
-    /// in place where an enclosing bracket holds its breaks, re-seating
-    /// the rows its parens moved. Where none does, a pair holding the
-    /// whole value of a `return` or an assignment that is one bracketed
-    /// construct landing across rows opens that bracket on the
-    /// statement's row, and any other pair holds, whereas a pair the
-    /// break adds earns nothing.
+    /// outer layer. A kept pair across rows drops its inner layers
+    /// outside a fold as well. A pair whose joined line overflows breaks
+    /// across rows where it holds an operator chain or a conditional
+    /// expression. Otherwise a pair the source wrote sheds in place where
+    /// an enclosing bracket holds its breaks, re-seating the rows its
+    /// parens moved. Where none does, a pair holding the whole value of a
+    /// `return` or an assignment that is one bracketed construct landing
+    /// across rows opens that bracket on the statement's row, and any
+    /// other pair holds, whereas a pair the break adds earns nothing.
     fn shed(&mut self, candidates: &[Candidate]) {
         for candidate in candidates {
             let pair = candidate.pair;
@@ -576,8 +575,8 @@ impl Shedder<'_> {
             {
                 continue;
             }
-            let spans = !candidate.sheds && self.source.contains_line_break(pair);
-            if (collapsing || spans)
+            let spans = self.source.contains_line_break(pair);
+            if (collapsing || (!candidate.sheds && spans))
                 && let Some(layers) = candidate.inner_layer_removals(self.source)
             {
                 for layer in layers {
@@ -587,7 +586,7 @@ impl Shedder<'_> {
             if !candidate.sheds {
                 continue;
             }
-            let mut folding = !collapsing && self.source.contains_line_break(pair);
+            let mut folding = !collapsing && spans;
             let removals = if collapsing {
                 candidate.lone_paren_removals()
             } else if folding && !self.fits(candidate, candidates) {
