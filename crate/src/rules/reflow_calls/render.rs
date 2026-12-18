@@ -509,15 +509,17 @@ impl<'a> Exploder<'a> {
     }
 
     /// `range`'s display width less the padding `strip-stranded-padding`
-    /// drops inside it, each forecast rewrite it covers whole measured at
-    /// its f-string width.
+    /// drops inside it, plus the padding `align-colons` adds inside a
+    /// dict there, each forecast rewrite it covers whole measured at its
+    /// f-string width.
     pub(super) fn settled_slice_width(&self, range: TextRange) -> usize {
         settled_slice_width(self.source, self.padding, range)
     }
 
     /// `width`, the display width `range` was measured at, less the
-    /// padding `strip-stranded-padding` drops inside `range`, each
-    /// forecast rewrite it covers whole measured at its f-string width.
+    /// padding `strip-stranded-padding` drops inside `range`, plus the
+    /// padding `align-colons` adds inside a dict there, each forecast
+    /// rewrite it covers whole measured at its f-string width.
     pub(super) fn settled_width(&self, range: TextRange, width: usize) -> usize {
         settled_width(self.source, self.padding, range, width)
     }

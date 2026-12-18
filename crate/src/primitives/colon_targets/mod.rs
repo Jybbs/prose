@@ -26,13 +26,18 @@ use contexts::{dict_member_groups, match_case_members, parameter_groups};
 
 /// Receiver for the colon-context walker. `handle` is the catch-all
 /// for annotated assignments, dict entries, and parameters, with
-/// `match_arms` defaulting to it so a rule can override it.
-/// `docstring_entries` carries both of a run's columns and defaults to
-/// the `:` rows alone, leaving the type-group column to a rule that
-/// overrides it. `rule` names the consuming rule so the group builders
-/// can hold its skip-suppressed rows out of alignment. Call `walk` to
-/// drive the emitter across `source`.
+/// `dict_entries` and `match_arms` defaulting to it so a rule can
+/// override either. `dict_entries` also names the dict spanning the
+/// run. `docstring_entries` carries both of a run's columns and
+/// defaults to the `:` rows alone, leaving the type-group column to a
+/// rule that overrides it. `rule` names the consuming rule so the group
+/// builders can hold its skip-suppressed rows out of alignment. Call
+/// `walk` to drive the emitter across `source`.
 pub(crate) trait ColonEmitter {
+    fn dict_entries(&mut self, _dict: TextRange, members: &[aligner::Member]) {
+        self.handle(members);
+    }
+
     fn docstring_entries(&mut self, run: &EntryColumns) {
         self.handle(run.colons());
     }
@@ -110,7 +115,7 @@ impl<'a, E: ColonEmitter> AstVisitor<'a> for ContextVisitor<'a, E> {
                 d,
                 self.emitter.stranding(),
             ) {
-                self.emitter.handle(&group);
+                self.emitter.dict_entries(d.range(), &group);
             }
         }
         walk_expr(self, expr);
