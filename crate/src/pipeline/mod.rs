@@ -12,11 +12,14 @@
 //! rule that reads one, and a rule joins a batch only beside rules the
 //! registry declares it independent of. A run takes the rules in trips,
 //! each reading the text the trip ahead of it left, until one leaves the
-//! text as it read it or the eight a run allows have each edited. The
-//! settle check re-applies the enabled rules to a completed run's output
-//! and names every rule still editing it, a `format` run making it only
-//! where its last trip edited and re-applying only the rules that edited
-//! on some trip.
+//! text as it read it, one settles it, or the eight a run allows have
+//! each edited. A trip opening at the first rule settles it by reading
+//! again, before it ends, each rule an edit reaches through the
+//! dependency column, and ends the run once a pass leaves the text it
+//! read unchanged. The settle check re-applies the enabled rules to a
+//! completed run's output and names every rule still editing it, a
+//! `format` run making it only where its last trip edited and re-applying
+//! only the rules that edited on some trip.
 
 use std::{collections::BTreeSet, ops::Range, path::Path, slice};
 
@@ -27,7 +30,7 @@ use ruff_python_parser::ParseError;
 
 use crate::{
     diagnostics::{Diagnostic, fired_rules},
-    rules::{Rule, RuleId, shares_of},
+    rules::{Rule, RuleId, reruns_of, shares_of},
     source::{BUFFER_NAME, Refusal, Source, SourceError, Target},
 };
 
@@ -55,6 +58,10 @@ const TRIPS: usize = 8;
 
 /// Ordered sequence of enabled rules, run against each source file.
 pub struct Pipeline {
+    /// The seats a worklist trip reads again after each seat's rule
+    /// lands edits, `None` where a rule outside the registry leaves no
+    /// column to read them from.
+    reruns: Option<Vec<Vec<usize>>>,
     rules: Vec<Box<dyn Rule>>,
     /// The earlier seats each seat's rule shares a splice with under
     /// [`Sharing::Declared`].
@@ -71,8 +78,10 @@ impl Pipeline {
     }
 
     pub(crate) fn from_rules(rules: Vec<Box<dyn Rule>>) -> Self {
-        let shares = shares_of(&rules.iter().map(|rule| rule.id()).collect_vec());
+        let ids = rules.iter().map(|rule| rule.id()).collect_vec();
+        let (shares, reruns) = (shares_of(&ids), reruns_of(&ids));
         Self {
+            reruns,
             rules,
             shares,
             sharing: Sharing::default(),
@@ -158,6 +167,13 @@ impl Pipeline {
     /// groups from there instead of reading the buffer again, and every
     /// rule behind such a close reads the buffer.
     ///
+    /// With reruns left, each rule that lands edits marks the seats its
+    /// [`reruns`](Self::reruns) entry names. Each further pass reads only
+    /// those seats, in order, until no mark stands or `rerun_limit` of
+    /// those passes have run. A pass that leaves its own input unchanged
+    /// ends the run and returns where its diagnostics open. Restoring the
+    /// input of an earlier pass still counts as a change.
+    ///
     /// # Errors
     ///
     /// Returns the `PipelineError`
@@ -170,48 +186,85 @@ impl Pipeline {
         seats: Range<usize>,
         gate: Option<Target>,
         held: Option<&SeatGroups>,
-    ) -> Result<Source, PipelineError> {
+        rerun_limit: usize,
+    ) -> Result<(Source, Option<usize>), PipelineError> {
         let replays = self.sharing == Sharing::Declared;
         let mut batch = Batch::default();
         let mut opening = held;
-        for (seat, rule) in seats.clone().zip(&self.rules[seats]) {
-            let joins = match self.sharing {
-                Sharing::Always => true,
-                Sharing::Declared => batch.shares_with(&self.shares[seat]),
-                Sharing::Never => false,
-            };
-            if !joins {
-                if !batch.is_empty() {
-                    opening = None;
+        let marks = self.reruns.as_ref().filter(|_| rerun_limit > 0);
+        let mut dirty = vec![false; marks.map_or(0, Vec::len)];
+        let mut reruns = 0;
+        let mut next = seats.start;
+        loop {
+            let mut entry = None;
+            let pass_at = diagnostics.as_deref().map_or(0, Vec::len);
+            for seat in next..seats.end {
+                if reruns > 0 && !dirty[seat] {
+                    continue;
                 }
-                source = batch.close(source, gate, replays)?;
-            }
-            let landing = match opening.and_then(|groups| groups[seat].clone()) {
-                Some(groups) => Spliceable::from_groups(&**rule, groups).filter(Spliceable::lands),
-                None => Spliceable::landing(&**rule, &source),
-            };
-            let Some(mut spliceable) = landing else {
-                continue;
-            };
-            if batch.conflicts_with(&spliceable.edits) {
-                opening = None;
-                source = batch.close(source, gate, replays)?;
-                let Some(reread) = Spliceable::landing(&**rule, &source) else {
+                if marks.is_some() {
+                    dirty[seat] = false;
+                }
+                let rule = &self.rules[seat];
+                let joins = match self.sharing {
+                    Sharing::Always => true,
+                    Sharing::Declared => batch.shares_with(&self.shares[seat]),
+                    Sharing::Never => false,
+                };
+                if !joins {
+                    if !batch.is_empty() {
+                        opening = None;
+                    }
+                    source = batch.close(source, gate, replays)?;
+                }
+                let landing = match opening.and_then(|groups| groups[seat].clone()) {
+                    Some(groups) => {
+                        Spliceable::from_groups(&**rule, groups).filter(Spliceable::lands)
+                    }
+                    None => Spliceable::landing(&**rule, &source),
+                };
+                let Some(mut spliceable) = landing else {
                     continue;
                 };
-                spliceable = reread;
+                if batch.conflicts_with(&spliceable.edits) {
+                    opening = None;
+                    source = batch.close(source, gate, replays)?;
+                    let Some(reread) = Spliceable::landing(&**rule, &source) else {
+                        continue;
+                    };
+                    spliceable = reread;
+                }
+                debug_assert!(
+                    spliceable.rewrites(&source),
+                    "rule `{}` emitted edits that produced identical text",
+                    rule.id(),
+                );
+                if let Some(collected) = diagnostics.as_deref_mut() {
+                    collected.extend(format_diagnostics(&**rule, spliceable.groups));
+                }
+                entry.get_or_insert_with(|| source.source_file().clone());
+                batch.push(seat, &**rule, spliceable.edits);
+                if let Some(marks) = marks {
+                    for &reader in &marks[seat] {
+                        dirty[reader] = true;
+                    }
+                }
             }
-            debug_assert!(
-                spliceable.rewrites(&source),
-                "rule `{}` emitted edits that produced identical text",
-                rule.id(),
-            );
-            if let Some(collected) = diagnostics.as_deref_mut() {
-                collected.extend(format_diagnostics(&**rule, spliceable.groups));
+            source = batch.close(source, gate, replays)?;
+            if entry.is_none_or(|before| source.text() == before.source_text()) {
+                return Ok((source, Some(pass_at)));
             }
-            batch.push(seat, &**rule, spliceable.edits);
+            let Some(first) = dirty
+                .iter()
+                .position(|&marked| marked)
+                .filter(|_| reruns < rerun_limit)
+            else {
+                return Ok((source, None));
+            };
+            opening = None;
+            reruns += 1;
+            next = first;
         }
-        batch.close(source, gate, replays)
     }
 
     /// Folds each rule's edits into `source` in registration order
@@ -232,7 +285,8 @@ impl Pipeline {
     /// fails to parse, the fold runs again from its entry source with the
     /// check after every batch, so the error and the rule it names are
     /// the ones the per-batch check reports. A notebook keeps the check
-    /// after every batch.
+    /// after every batch. Returns the folded source and the start of
+    /// the settling pass's diagnostics, if a pass settled it.
     ///
     /// # Errors
     ///
@@ -245,35 +299,43 @@ impl Pipeline {
         mut diagnostics: Option<&mut Vec<Diagnostic>>,
         seats: Range<usize>,
         held: Option<&SeatGroups>,
-    ) -> Result<Source, PipelineError> {
+        rerun_limit: usize,
+    ) -> Result<(Source, Option<usize>), PipelineError> {
         let gate = self.gate(&source);
         let Some(target) = gate.filter(|_| !source.is_notebook()) else {
-            return self.fold_batches(source, diagnostics, seats, gate, held);
+            return self.fold_batches(source, diagnostics, seats, gate, held, rerun_limit);
         };
         let entry = source.entry_buffer();
         let kept = diagnostics.as_deref().map_or(0, Vec::len);
-        if let Ok(folded) = self.fold_batches(
+        if let Ok((folded, settled)) = self.fold_batches(
             source,
             diagnostics.as_deref_mut(),
             seats.clone(),
             None,
             held,
+            rerun_limit,
         ) && folded.semantic_error(target).is_none()
         {
-            return Ok(folded);
+            return Ok((folded, settled));
         }
         if let Some(collected) = diagnostics.as_deref_mut() {
             collected.truncate(kept);
         }
-        self.fold_batches(rebuilt(entry), diagnostics, seats, Some(target), held)
+        self.fold_batches(
+            rebuilt(entry),
+            diagnostics,
+            seats,
+            Some(target),
+            held,
+            rerun_limit,
+        )
     }
 
     /// Folds the rules over `source` in trips, the first opening at seat
     /// `first` and each later one at the top, until a trip leaves the text
-    /// as it read it. Returns the source, true where every trip this
-    /// pipeline allows edited, and where the last trip's diagnostics
-    /// open in `diagnostics`, the text standing as the last trip left
-    /// it.
+    /// as it read it or settles it. Returns the source, true where every
+    /// trip this pipeline allows edited, and where the final pass's
+    /// diagnostics open in `diagnostics`.
     ///
     /// # Errors
     ///
@@ -288,18 +350,27 @@ impl Pipeline {
     ) -> Result<(Source, bool, usize), PipelineError> {
         let (mut opened, mut held) = (first, held);
         let mut last_trip_at = 0;
-        for _ in 0..self.trips {
+        let mut remaining = self.trips;
+        while remaining > 0 {
             last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
-            let entry = source.source_file().clone();
-            source = self.fold_rules(
+            // Keep one full trip to confirm any marks the reruns leave.
+            let rerun_limit = if opened == 0 && self.reruns.is_some() {
+                remaining.saturating_sub(2)
+            } else {
+                0
+            };
+            let settled;
+            (source, settled) = self.fold_rules(
                 source,
                 diagnostics.as_deref_mut(),
                 opened..self.rules.len(),
                 held.take(),
+                rerun_limit,
             )?;
-            if source.text() == entry.source_text() {
-                return Ok((source, false, last_trip_at));
+            if let Some(pass_at) = settled {
+                return Ok((source, false, pass_at));
             }
+            remaining -= 1 + rerun_limit;
             opened = 0;
         }
         Ok((source, true, last_trip_at))
@@ -428,7 +499,8 @@ impl Pipeline {
         source: Source,
         seats: Range<usize>,
     ) -> Result<Source, PipelineError> {
-        self.fold_rules(source, None, seats, None)
+        self.fold_rules(source, None, seats, None, 0)
+            .map(|(folded, _)| folded)
     }
 
     /// Returns every registered rule's id in a stable order.
@@ -629,12 +701,13 @@ pub enum Sharing {
 /// What a run's trips through the enabled rules came to.
 #[derive(Debug, Default)]
 pub struct Trips {
-    /// True where every trip the run allows edited, so a further one may
-    /// still edit the source it left.
+    /// True where the run spent every trip it allows, each rerun pass
+    /// counting as one, and its last pass still edited, so a further one
+    /// may still edit the source it left.
     pub capped: bool,
     /// The rules that edited on any trip.
     pub fired: BTreeSet<RuleId>,
-    /// Where the last trip's diagnostics open in the list
+    /// Where the last pass's diagnostics open in the list
     /// [`Pipeline::run`] returns, 0 from every other path.
     pub last_trip_at: usize,
 }
