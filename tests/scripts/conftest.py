@@ -236,7 +236,11 @@ def delta(
     )
     stand_in(
         "mise",
-        f'[ "$*" = "run rust:bake" ] && exec {quote(str(TASKS / "rust/bake"))}\n'
+        'case "$*" in\n'
+        '  "-C $RUNNER_TEMP/parent install") ;;\n'
+        f'  "run rust:bake") exec {quote(str(TASKS / "rust/bake"))} ;;\n'
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
+        "esac\n"
     )
     stand_in(
         "python",
