@@ -76,8 +76,8 @@ impl Shedder<'_> {
     /// [`fold_edits`] and [`narrowing_edits_within`], with each pair
     /// inside it taking its [`Candidate::collapsed_removals`], the edits
     /// [`Self::shed`] makes inside an open fold. `None` where a break
-    /// inside the interior sits within a bracket other than an empty
-    /// argument list `reflow-calls` closes or a pair carrying a
+    /// inside the interior sits within a bracket other than an empty or
+    /// fractured argument list `reflow-calls` closes or a pair carrying a
     /// candidate, whose joining a later rule decides.
     fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
         let inner = candidate.inner;
@@ -85,11 +85,17 @@ impl Shedder<'_> {
             starting_within(candidates, inner, |other| other.pair.start())
                 .filter(|other| inner.contains_range(other.pair))
                 .collect();
-        let arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
+        let mut arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
             expr.as_call_expr()
                 .filter(|call| self.one_row.closes() && call.arguments.is_empty())
                 .map(|call| call.arguments.start())
         });
+        arguments.extend(
+            self.one_row
+                .joins(self.source, candidate.expr)
+                .ranges()
+                .map(|range| range.start()),
+        );
         let mut open = Vec::new();
         let joinable = tokens_within(self.source, inner).all(|token| {
             if is_opener(token.kind()) {
@@ -223,21 +229,63 @@ impl Shedder<'_> {
     /// The columns `pair`'s own row carries past its closing paren once
     /// the padding table settles it, narrowed by the parentheses
     /// this pass sheds along that stretch. The measure closes at the
-    /// opening paren of the first later pair on the row that breaks.
+    /// opening paren of the first later pair on the row that breaks, and
+    /// otherwise runs on through a fractured argument list the row ends
+    /// inside, read as `reflow-calls` joins it, or through the outermost
+    /// construct opening on the row that `reflow-collections` rejoins, read
+    /// as its one-row form, to the end of the row its closing paren sits on.
     fn tail_width(&self, pair: TextRange, candidates: &[Candidate]) -> usize {
         let mut tail = self.source.row_tail(pair.end());
+        let mut width = None;
         if let Some(later) = starting_within(candidates, tail, |other| other.pair.start())
             .find(|later| self.breaks(later, candidates))
         {
             tail = TextRange::new(tail.start(), later.pair.start() + TextSize::of('('));
+        } else if let Some(outer) = candidates
+            .iter()
+            .find(|outer| outer.inner.contains_range(pair))
+        {
+            let joins = self.one_row.joins(self.source, outer.expr);
+            if let Some(range) = joins.ranges().find(|range| range.contains(tail.end())) {
+                tail = tail.cover(self.source.row_tail(range.end()));
+                width = Some(display_width(joins.settled(self.source, tail).trim_end()));
+            } else if let Some((range, form)) = self.rejoined_within(outer.expr, tail) {
+                let head = TextRange::new(tail.start(), range.start());
+                let rest = self.source.row_tail(range.end());
+                let row = [self.source.slice(head), &form, self.source.slice(rest)].concat();
+                tail = tail.cover(rest);
+                width = Some(display_width(row.trim_end()));
+            }
         }
         settled_width(
             self.source,
             self.padding,
             tail,
-            self.source.tail_width(tail),
+            width.unwrap_or_else(|| self.source.tail_width(tail)),
         )
         .saturating_sub(shed_columns(tail, candidates))
+    }
+
+    /// The span and one-row form of the outermost construct inside `expr`
+    /// that opens within `tail` and spans past its end, where
+    /// `reflow-collections` rejoins it onto its row. `None` where that
+    /// rule is off or rejoins none.
+    fn rejoined_within(&self, expr: &Expr, tail: TextRange) -> Option<(TextRange, String)> {
+        if !self.one_row.joins_literals() {
+            return None;
+        }
+        filter_map_within_expr(expr, Interpolations::Skip, |inner| {
+            let range = inner.range();
+            if !tail.contains(range.start()) || range.end() <= tail.end() {
+                return None;
+            }
+            let column = self.column_at(range.start());
+            self.one_row
+                .rejoined(self.source, inner, inner.into(), column, 0)
+                .map(|form| (range, form.into_owned()))
+        })
+        .into_iter()
+        .min_by_key(|(range, _)| range.start())
     }
 
     /// True when joining `candidate` leaves its line inside the budget
