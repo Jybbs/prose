@@ -56,15 +56,18 @@ impl Shedder<'_> {
     /// The column the text through `range` reaches once the edits
     /// emitted so far apply and the padding table settles the row it
     /// closes on, `range` opening at the row or the logical line the
-    /// measure reads from. Text those edits leave on the row the source
-    /// writes it on starts from the column `align-equals` shifts that row
-    /// to.
+    /// measure reads from. Text those edits leave on a row starts from
+    /// the column `align-equals` shifts that row to, read at the
+    /// [`Self::landing`] of `range`'s end.
     fn column_through(&self, range: TextRange) -> usize {
         let placed = apply_inline_edits(self.source, range, &self.edits);
         let column = settled_head_column(self.source, self.padding, &placed, range.end(), 0);
-        self.reservations
-            .table()
-            .column_under(self.source, &self.edits, range.end(), column)
+        self.reservations.table().column_under(
+            self.source,
+            &self.edits,
+            self.landing(range.end()),
+            column,
+        )
     }
 
     /// The text `candidate`'s fold leaves its interior as: its
@@ -193,6 +196,24 @@ impl Shedder<'_> {
             shift = placed(call.end()).saturating_sub(indent + 1);
         }
         column.saturating_sub(shift)
+    }
+
+    /// The offset on the source row that `offset` lands on once the edits
+    /// emitted so far apply: the start of each edit joining the break
+    /// ahead of its row, followed back row by row, else `offset` itself.
+    fn landing(&self, offset: TextSize) -> TextSize {
+        let mut at = offset;
+        loop {
+            let row = self.source.text().line_start(at);
+            let Some(join) = self.edits.iter().find(|edit| {
+                edit.start() < row
+                    && row <= edit.end()
+                    && !edit.content().is_some_and(|text| text.contains('\n'))
+            }) else {
+                return at;
+            };
+            at = join.start();
+        }
     }
 
     /// The columns `pair`'s own row carries past its closing paren once
