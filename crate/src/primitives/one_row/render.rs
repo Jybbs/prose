@@ -1,9 +1,16 @@
 //! Serializes an expression tree onto one row.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+};
 
-use ruff_python_ast::{AnyNodeRef, Comprehension, Expr, ExprDict, visitor::Visitor as AstVisitor};
-use ruff_text_size::TextRange;
+use ruff_python_ast::{
+    AnyNodeRef, ArgOrKeyword, Arguments, Comprehension, Expr, ExprDict,
+    visitor::Visitor as AstVisitor,
+};
+use ruff_text_size::{Ranged, TextRange};
+use rustc_hash::FxHashMap;
 
 use super::{Column, Settings, walk::Joiner};
 use crate::{
@@ -12,35 +19,43 @@ use crate::{
         edit::apply_inline_edits,
         fracture::outermost,
         inline::{folded_line_form, spans_rows},
+        walk::{Interpolations, any_over_expr_within},
     },
     source::Source,
 };
 
-/// Writes each of `items` through `write` into `out`, `", "` between
-/// them, stopping at the first item reaching no one-row form.
-pub(super) fn write_joined<T>(
-    out: &mut String,
-    items: impl IntoIterator<Item = T>,
-    mut write: impl FnMut(&mut String, T) -> Option<()>,
-) -> Option<()> {
-    for (i, item) in items.into_iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        write(out, item)?;
-    }
-    Some(())
-}
+/// Each leaf's one-row form a [`Writer`] has read, keyed by the leaf's
+/// node and the range written over it.
+type LeafForms<'a> = FxHashMap<(*const Expr, TextRange), Option<Cow<'a, str>>>;
 
 /// Serializes an expression tree onto one row, each method writing into
 /// the caller's buffer and returning `None` where its subtree reaches no
-/// one-row form.
+/// one-row form. A writer lives for one layout and keeps what it reads
+/// along the way, `leaves` each leaf's form by node and range so a leaf
+/// beneath several closing calls is written once, `closes` whether every
+/// fractured construct at or beneath a node closes, and `clean` the last
+/// range a walk found free of reopened constructs and interpolated
+/// strings.
 pub(super) struct Writer<'a> {
+    clean: Cell<Option<TextRange>>,
+    pub(super) closes: RefCell<FxHashMap<*const Expr, bool>>,
+    leaves: RefCell<LeafForms<'a>>,
     pub(super) settings: Settings<'a>,
     pub(super) source: &'a Source,
 }
 
 impl<'a> Writer<'a> {
+    /// A writer under `settings` over `source`, holding nothing read yet.
+    pub(super) fn new(settings: Settings<'a>, source: &'a Source) -> Self {
+        Self {
+            clean: Cell::default(),
+            closes: RefCell::default(),
+            leaves: RefCell::default(),
+            settings,
+            source,
+        }
+    }
+
     /// True where no one-row form is written for `expr` over `range`,
     /// covering its own flush column under `Column::Holds`, a comment
     /// falling inside the range, and a later rule reopening it.
@@ -51,18 +66,38 @@ impl<'a> Writer<'a> {
                 .comment_ranges()
                 .comments_in_range(range)
                 .is_empty()
-            || self.settings.reopens(self.source, expr)
+            || self.reopens(expr)
     }
 
     /// The one-row form of a leaf, meaning an expression the dispatch in
-    /// [`Self::write`] does not itself rebuild. A leaf written on one row
-    /// stays as written. An operator tree over atoms soft-wrapped across
-    /// rows folds its break through its [`narrowing_edits_within`]
-    /// outside a forecast rewrite, and every other
-    /// leaf reaches one row by closing each bracketed construct beneath
-    /// it, whether that is a call's argument list or a literal the
-    /// author fractured. A break no close reaches leaves `None`.
+    /// [`Self::write`] does not itself rebuild, read once per node and
+    /// range and kept for the rest of the layout.
     fn leaf_form(&self, expr: &Expr, range: TextRange) -> Option<Cow<'a, str>> {
+        let key = (std::ptr::from_ref(expr), range);
+        if let Some(form) = self.leaves.borrow().get(&key) {
+            return form.clone();
+        }
+        let form = self.render_leaf(expr, range);
+        self.leaves.borrow_mut().insert(key, form.clone());
+        form
+    }
+
+    /// `expr` rewritten from its children onto one row, `None` where
+    /// the rewrite reaches no single row.
+    fn rebuilt(&self, expr: &Expr) -> Option<Cow<'a, str>> {
+        let mut out = String::new();
+        self.write(&mut out, expr, expr.into())?;
+        (!spans_rows(&out)).then_some(Cow::Owned(out))
+    }
+
+    /// [`Self::leaf_form`] read afresh. A leaf written on one row stays
+    /// as written. An operator tree over atoms soft-wrapped across rows
+    /// folds its break through its [`narrowing_edits_within`] outside a
+    /// forecast rewrite, and every other leaf reaches one row by closing
+    /// each outermost bracketed construct beneath it, whether that is a
+    /// call's argument list or a literal the author fractured. A break no
+    /// close reaches leaves `None`.
+    fn render_leaf(&self, expr: &Expr, range: TextRange) -> Option<Cow<'a, str>> {
         let slice = self.source.slice(range);
         if !spans_rows(slice) {
             return Some(Cow::Borrowed(slice));
@@ -72,6 +107,9 @@ impl<'a> Writer<'a> {
         if let Some(folded) = folded_line_form(self.source, expr, &narrowed) {
             return Some(Cow::Owned(folded.into_owned()));
         }
+        // Reading the leaf whole first marks its range clean where it is,
+        // so every form the joins below write answers without a walk.
+        self.reopens(expr);
         let mut joiner = Joiner {
             edits: Vec::new(),
             reachable: true,
@@ -85,12 +123,29 @@ impl<'a> Writer<'a> {
         (!spans_rows(&joined)).then_some(joined)
     }
 
-    /// `expr` rewritten from its children onto one row, `None` where
-    /// the rewrite reaches no single row.
-    fn rebuilt(&self, expr: &Expr) -> Option<Cow<'a, str>> {
-        let mut out = String::new();
-        self.write(&mut out, expr, expr.into())?;
-        (!spans_rows(&out)).then_some(Cow::Owned(out))
+    /// [`Settings::reopens`], answered `false` without a walk for an
+    /// expression inside [`Self::clean`]. A walk finding no reopened
+    /// construct marks its range clean only where it also met no
+    /// interpolated string, since the walk leaves each replacement field
+    /// unread.
+    fn reopens(&self, expr: &Expr) -> bool {
+        let range = expr.range();
+        if self
+            .clean
+            .get()
+            .is_some_and(|clean| clean.contains_range(range))
+        {
+            return false;
+        }
+        let mut interpolates = false;
+        let reopens = any_over_expr_within(expr, Interpolations::Skip, |e| {
+            interpolates |= e.is_f_string_expr() || e.is_t_string_expr();
+            self.settings.reopens_itself(self.source, e)
+        });
+        if !reopens && !interpolates {
+            self.clean.set(Some(range));
+        }
+        reopens
     }
 
     /// Appends `expr`'s one-row serialization to `out`, dispatching on
@@ -138,6 +193,14 @@ impl<'a> Writer<'a> {
                 Some(())
             }
         }
+    }
+
+    /// Appends one top-level call argument to `out`, its grouping parens
+    /// recovered only where its own text spans rows.
+    fn write_argument(&self, out: &mut String, expr: &Expr, parent: AnyNodeRef) -> Option<()> {
+        let range = self.source.spanning_paren_range(expr.into(), parent);
+        out.push_str(&self.formed(expr, range, Column::Holds)?);
+        Some(())
     }
 
     /// Appends a child `expr`'s one-row serialization to `out`, a held
@@ -230,6 +293,34 @@ impl<'a> Writer<'a> {
         Some(())
     }
 
+    /// The one-row `(...)` form of `arguments`, `None` where no one-row
+    /// form exists, as [`Settings::arguments_form`] reads it.
+    pub(super) fn arguments_form(&self, arguments: &Arguments) -> Option<String> {
+        if self.source.intersects_comment(arguments.inner_range()) {
+            return None;
+        }
+        let mut out = String::from("(");
+        write_joined(
+            &mut out,
+            arguments.iter_source_order(),
+            |out, arg| match arg {
+                ArgOrKeyword::Arg(expr) => self.write_argument(out, expr, arguments.into()),
+                ArgOrKeyword::Keyword(kw) => {
+                    match &kw.arg {
+                        Some(name) => {
+                            out.push_str(name);
+                            out.push('=');
+                        }
+                        None => out.push_str("**"),
+                    }
+                    self.write_argument(out, &kw.value, kw.into())
+                }
+            },
+        )?;
+        out.push(')');
+        Some(out)
+    }
+
     /// `expr` rebuilt from its children at the canonical spacing over
     /// `range`, whatever the source wrote inside it. `None` where a
     /// guard blocks the form or the rebuild reaches no single row.
@@ -263,17 +354,47 @@ impl<'a> Writer<'a> {
         }
         self.rebuilt(expr)
     }
+}
 
-    /// Appends one top-level call argument to `out`, its grouping parens
-    /// recovered only where its own text spans rows.
-    pub(super) fn write_argument(
-        &self,
-        out: &mut String,
-        expr: &Expr,
-        parent: AnyNodeRef,
-    ) -> Option<()> {
-        let range = self.source.spanning_paren_range(expr.into(), parent);
-        out.push_str(&self.formed(expr, range, Column::Holds)?);
-        Some(())
+/// Writes each of `items` through `write` into `out`, `", "` between
+/// them, stopping at the first item reaching no one-row form.
+fn write_joined<T>(
+    out: &mut String,
+    items: impl IntoIterator<Item = T>,
+    mut write: impl FnMut(&mut String, T) -> Option<()>,
+) -> Option<()> {
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write(out, item)?;
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::Config,
+        testing::{first_expr, parse},
+    };
+
+    #[test]
+    fn reopens_reads_a_replacement_field_beneath_an_expression_it_passed() {
+        let source = parse("[f\"{helper(a=1, b=2, c=3, d=4)}\"]");
+        let writer = Writer::new(Settings::from(&Config::default()), &source);
+        let list = first_expr(&source);
+        let call = &list.as_list_expr().expect("a list").elts[0]
+            .as_f_string_expr()
+            .expect("an f-string")
+            .value
+            .f_strings()
+            .flat_map(|fstring| fstring.elements.interpolations())
+            .next()
+            .expect("a replacement field")
+            .expression;
+        assert!(!writer.reopens(list));
+        assert!(writer.reopens(call));
     }
 }
