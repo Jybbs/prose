@@ -1,0 +1,10 @@
+---
+source: tests/integration.rs
+expression: output
+input_file: tests/fixtures/align_equals/keyword_rows_align_after_call_reflow/input.py
+---
+result = compute(
+    alpha = 1,
+    beta_value = 22,
+    gamma = 333
+)

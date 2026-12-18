@@ -1,0 +1,8 @@
+code-line-length = 40
+
+[harness]
+rules = ["reflow-calls"]
+trips = 3
+
+[rules]
+align-equals = { max-shift = 0 }

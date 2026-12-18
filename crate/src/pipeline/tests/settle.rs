@@ -12,11 +12,31 @@ fn run_opens_the_last_trips_diagnostics_after_every_earlier_trips() {
 }
 
 #[test]
-fn run_opens_a_last_trip_that_restores_its_text_after_the_earlier_trips() {
+fn run_ends_uncapped_once_a_trip_with_registered_rules_settles() {
+    let pipeline = Pipeline::with_defaults(&Config::default()).trips(3);
+    let text = "import sys, os\nx   = 1\nlonger = 2\n";
+
+    let (source, _, trips) = pipeline.run(parse(text)).expect("the run settles");
+
+    assert!(!trips.capped);
+    assert_ne!(source.text(), text);
+    let (again, _, trips) = pipeline.run(source.clone()).expect("the rerun settles");
+    assert!(!trips.capped);
+    assert_eq!(again.text(), source.text());
+}
+
+#[rstest]
+#[case::ordinary("a-to-x", "x-to-y", "y-to-x")]
+#[case::registered("reflow-calls", "reflow-collections", "prefer-fstring")]
+fn run_opens_a_last_trip_that_restores_its_text_after_the_earlier_trips(
+    #[case] first: &'static str,
+    #[case] second: &'static str,
+    #[case] third: &'static str,
+) {
     let pipeline = Pipeline::from_rules(vec![
-        Box::new(prefix_rule("a-to-x", "a", "x")),
-        Box::new(prefix_rule("x-to-y", "x", "y")),
-        Box::new(prefix_rule("y-to-x", "y", "x")),
+        Box::new(prefix_rule(first, "a", "x")),
+        Box::new(prefix_rule(second, "x", "y")),
+        Box::new(prefix_rule(third, "y", "x")),
     ]);
 
     let (source, diagnostics, trips) = pipeline.run(parse("a = 1\n")).expect("the run settles");
