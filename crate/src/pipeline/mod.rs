@@ -15,11 +15,11 @@
 //! text as it read it, one settles it, or the eight a run allows have
 //! each edited. A trip opening at the first rule settles it by reading
 //! again, before it ends, each rule an edit reaches through the
-//! dependency column, and ends the run where none stands to read. The
-//! settle check re-applies the enabled rules to a completed run's output
-//! and names every rule still editing it, a `format` run making it only
-//! where its last trip edited and re-applying only the rules that edited
-//! on some trip.
+//! dependency column, and ends the run once a pass leaves the text it
+//! read unchanged. The settle check re-applies the enabled rules to a
+//! completed run's output and names every rule still editing it, a
+//! `format` run making it only where its last trip edited and re-applying
+//! only the rules that edited on some trip.
 
 use std::{collections::BTreeSet, ops::Range, path::Path, slice};
 
