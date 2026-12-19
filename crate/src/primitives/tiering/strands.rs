@@ -21,6 +21,7 @@ use crate::primitives::{
 /// and a constant below it that the member anchors.
 pub(crate) struct Strands<'a, 'src> {
     anchors: Vec<(usize, usize)>,
+    before: Vec<usize>,
     bound_at: FxHashMap<&'src str, Vec<usize>>,
     pinnable: FxHashMap<usize, TextSize>,
     readers: Vec<(usize, &'a [&'src str])>,
@@ -28,21 +29,28 @@ pub(crate) struct Strands<'a, 'src> {
 
 impl<'a, 'src> Strands<'a, 'src> {
     /// The binders of the `member_name` members and of every other
-    /// statement in `range`, the offset each member pins by, and the
-    /// names each statement evaluates under `evaluation`.
+    /// statement in `order[range]`, the offset each member pins by, and
+    /// the names each statement evaluates under `evaluation`.
     pub(crate) fn of(
         body: &'src [Stmt],
+        order: &[usize],
         range: &Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         member_name: impl Fn(&'src Stmt) -> Option<&'src str>,
     ) -> Self {
-        let slots = || body[range.clone()].iter().zip(range.clone());
+        let slots = || {
+            order[range.clone()]
+                .iter()
+                .copied()
+                .map(|at| (&body[at], at))
+        };
         let bound_names = |stmt: &'src Stmt| match member_name(stmt) {
             Some(name) => Either::Left(iter::once(name)),
             None => Either::Right(module_bound_names(stmt).into_iter()),
         };
         Self {
             anchors: Vec::new(),
+            before: slot_positions(order),
             bound_at: group_map(
                 slots().flat_map(|(stmt, at)| bound_names(stmt).map(move |name| (name, at))),
             ),
@@ -74,7 +82,7 @@ impl<'a, 'src> Strands<'a, 'src> {
                 })
             })
             .chain(self.anchors.iter().copied())
-            .filter(|&(above, below)| !side_kept(above, below, &position))
+            .filter(|&(above, below)| !side_kept(above, below, &self.before, &position))
             .flat_map(|(above, below)| [self.pinnable.get(&above), self.pinnable.get(&below)])
             .flatten()
             .copied()
@@ -107,7 +115,8 @@ impl<'a, 'src> Strands<'a, 'src> {
                 self.pinnable
                     .keys()
                     .filter(|&&member| {
-                        member < constant && evaluation.refs_of(&body[member]).iter().any(observes)
+                        self.before[member] < self.before[constant]
+                            && evaluation.refs_of(&body[member]).iter().any(observes)
                     })
                     .map(|&member| (member, constant)),
             );
@@ -144,10 +153,10 @@ impl<'a, 'src> Strands<'a, 'src> {
     }
 }
 
-/// True when `binding` stays on the side of `reader` that the source
-/// seated it. `position` inverts a permutation, so a statement binding
-/// the name it reads compares equal on both sides and imposes nothing
-/// on itself.
-fn side_kept(binding: usize, reader: usize, position: &[usize]) -> bool {
-    binding.cmp(&reader) == position[binding].cmp(&position[reader])
+/// True when `binding` stays on the side of `reader` that the
+/// pre-permutation order `before` seated it. `before` and `position`
+/// invert permutations, so a statement binding the name it reads
+/// compares equal on both sides and imposes nothing on itself.
+fn side_kept(binding: usize, reader: usize, before: &[usize], position: &[usize]) -> bool {
+    before[binding].cmp(&before[reader]) == position[binding].cmp(&position[reader])
 }

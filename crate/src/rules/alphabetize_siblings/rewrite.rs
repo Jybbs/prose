@@ -18,7 +18,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use super::{
     AlphabetizeSiblings,
     enums::{Enumerations, class_orders_members},
-    section_runs::{SectionRuns, fenced_runs},
+    section_runs::{RunFlags, SectionRuns, fenced_runs},
 };
 use crate::{
     primitives::{
@@ -70,6 +70,28 @@ impl<'a> BodyLayout<'a> {
     }
 }
 
+/// The new-order slots of one body whose import neighbor collapses onto
+/// one line, as [`seat_body`] seats them.
+pub(super) struct ImportRunSlots(Vec<usize>);
+
+impl ImportRunSlots {
+    /// True when a same-group import pair collapses, which forces a
+    /// rewrite even where the order stands.
+    fn forced(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Returns the one-newline divider an import-run collapse inserts
+    /// after new-order slot `i`, written in the ending `source` carries.
+    /// `None` where the neighbors do not collapse onto one line.
+    fn import_gap(&self, source: &Source, i: usize) -> Option<&'static str> {
+        self.0
+            .binary_search(&i)
+            .is_ok()
+            .then_some(source.newline_str())
+    }
+}
+
 /// Context threaded through the body-rewrite recursion, every field
 /// invariant but `keeps_order`, `keyword_fields_from`, and
 /// `orders_members`, which `rewrite_stmt` refreshes at each class
@@ -88,28 +110,6 @@ pub(super) struct RewriteCtx<'a> {
     pub(super) orders_members: bool,
     pub(super) sort_definitions: bool,
     pub(super) source: &'a Source,
-}
-
-/// The new-order slots of one body whose import neighbor collapses onto
-/// one line, as [`seat_body`] seats them.
-struct ImportRunSlots(Vec<usize>);
-
-impl ImportRunSlots {
-    /// True when a same-group import pair collapses, which forces a
-    /// rewrite even where the order stands.
-    fn forced(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    /// Returns the one-newline divider an import-run collapse inserts
-    /// after new-order slot `i`, written in the ending `source` carries.
-    /// `None` where the neighbors do not collapse onto one line.
-    fn import_gap(&self, source: &Source, i: usize) -> Option<&'static str> {
-        self.0
-            .binary_search(&i)
-            .is_ok()
-            .then_some(source.newline_str())
-    }
 }
 
 /// Computes the reorder of `body`: renders each member, then permutes the
@@ -158,6 +158,78 @@ pub(super) fn class_seatings<'a>(ctx: RewriteCtx<'a>, stmt: &'a Stmt, seatings: 
     }
 }
 
+/// Options guiding [`seat_runs`].
+#[derive(Clone, Copy)]
+struct SeatOptions {
+    annotations: Annotations,
+    flags: RunFlags,
+    keyword_fields_from: TextSize,
+}
+
+/// Permutes `order`, seeded to the module body order `band-constants`
+/// leaves (or source order when unbanded), by the module-scope
+/// definition sort at `annotations`, grouping functions as methods when
+/// `group_methods`. A member a suppression pins keeps its slot.
+pub(crate) fn seat_module(
+    source: &Source,
+    order: &mut [usize],
+    annotations: Annotations,
+    group_methods: bool,
+) {
+    let body = &source.ast().body;
+    if any_sibling_shares_line(source, body) {
+        return;
+    }
+    let blocks = member_blocks(source, body, source.module_range());
+    let sections = Sections::of(source, &blocks);
+    let pinned_starts: Vec<TextSize> = body
+        .iter()
+        .zip(&blocks)
+        .filter(|&(_, &block)| pins(source, block))
+        .map(|(member, _)| member.start())
+        .collect();
+    seat_runs(
+        source,
+        body,
+        &sections,
+        order,
+        &pinned_starts,
+        SeatOptions {
+            annotations,
+            flags: RunFlags {
+                group_methods,
+                in_class: false,
+                orders_members: false,
+                sort_definitions: true,
+            },
+            keyword_fields_from: TextSize::default(),
+        },
+    );
+}
+
+/// Seats `body` as the sort does, returning its member blocks, the body
+/// index each slot holds in the sorted order, and the slots whose import
+/// neighbor collapses onto one line, per [`seat_body`]. A member a
+/// suppression pins keeps its slot.
+fn seated_body<'a>(
+    ctx: RewriteCtx<'a>,
+    body: &'a [Stmt],
+    outer: TextRange,
+    scope: BodyScope,
+) -> (Vec<TextRange>, Vec<usize>, ImportRunSlots) {
+    let source = ctx.source;
+    let blocks = member_blocks(source, body, outer);
+    let pinned_starts: Vec<TextSize> = body
+        .iter()
+        .zip(&blocks)
+        .filter(|&(_, &block)| pins(source, block))
+        .map(|(member, _)| member.start())
+        .collect();
+    let mut order: Vec<usize> = (0..body.len()).collect();
+    let import_run_slots = seat_body(ctx, body, &blocks, &mut order, scope, &pinned_starts);
+    (blocks, order, import_run_slots)
+}
+
 /// Records in `seatings` the rows of `body` wherever the sort seats them
 /// other than as written, keyed by the start of its first statement, each
 /// slot in the order the sort seats it beside whether it opens on the line
@@ -174,15 +246,7 @@ fn body_seatings<'a>(
         return;
     };
     let source = ctx.source;
-    let blocks = member_blocks(source, body, outer);
-    let pinned_starts: Vec<TextSize> = body
-        .iter()
-        .zip(&blocks)
-        .filter(|&(_, &block)| pins(source, block))
-        .map(|(member, _)| member.start())
-        .collect();
-    let mut order: Vec<usize> = (0..body.len()).collect();
-    let import_run_slots = seat_body(ctx, body, &blocks, &mut order, scope, &pinned_starts);
+    let (blocks, order, import_run_slots) = seated_body(ctx, body, outer, scope);
     if let Some(rows) = seated_rows(
         source,
         body,
@@ -369,6 +433,57 @@ fn seat_attribute_docstrings(order: &mut Vec<usize>, body: &[Stmt], sections: &S
         .collect();
 }
 
+/// Permutes `order` across each fenced section of `sections` to a fixed
+/// point under `options`, holding each member whose start
+/// `pinned_starts` carries.
+fn seat_runs<'a>(
+    source: &'a Source,
+    body: &'a [Stmt],
+    sections: &Sections,
+    order: &mut [usize],
+    pinned_starts: &[TextSize],
+    options: SeatOptions,
+) {
+    let SeatOptions {
+        annotations,
+        flags,
+        keyword_fields_from,
+    } = options;
+    let pinned = |stmt: &Stmt| pinned_starts.binary_search(&stmt.start()).is_ok();
+    let holds = |stmt: &Stmt| (!flags.in_class && is_decorated(stmt)) || pinned(stmt);
+    let refs = eval_time_refs_of(body, annotations);
+    let defined = definition_names(body);
+    let reachable = if consults_call_graph(body, &refs, &defined) {
+        call_reachable(source.binding_analysis(), body)
+    } else {
+        CallReach::default()
+    };
+    let evaluated = Evaluated::of(body, &reachable, refs);
+    let evaluation = evaluated.evaluation();
+    let fences = fenced_slots(body, order, &defined);
+    let prepared: Vec<SectionRuns<'_, 'a>> = sections
+        .ranges()
+        .iter()
+        .flat_map(|section| fenced_runs(section, &fences))
+        .map(|section| SectionRuns::of(body, order, section, evaluation, flags))
+        .collect();
+    // A permutation reverted for a reference that a later permutation
+    // relocates becomes legal once that one lands, so the section's
+    // permutations run to a fixed point. Each run tiers once ahead of
+    // the loop, only the arrangement changing per pass.
+    let mut settled: Vec<usize> = Vec::with_capacity(order.len());
+    for _ in 0..body.len().max(1) {
+        settled.clear();
+        settled.extend_from_slice(order);
+        for section in &prepared {
+            section.permute(order, body, holds, keyword_fields_from);
+        }
+        if *order == settled {
+            break;
+        }
+    }
+}
+
 /// Permutes `order`, seeded to source order over `body`'s member
 /// `blocks`, within each section by the family sorts and import grouping
 /// that `scope` enables, and returns the new-order slots whose import
@@ -398,56 +513,29 @@ fn seat_body<'a>(
         source,
         ..
     } = ctx;
-    let pinned = |stmt: &Stmt| pinned_starts.binary_search(&stmt.start()).is_ok();
     let in_class = scope == BodyScope::Class;
     let mut import_run_slots: Vec<usize> = Vec::new();
     if !any_sibling_shares_line(source, body) {
         let sections = Sections::of(source, blocks);
         let import_sections = Sections::pinning(source, blocks, AlphabetizeSiblings::SLUG);
         if !keeps_order && scope != BodyScope::Function {
-            let holds = |stmt: &Stmt| (!in_class && is_decorated(stmt)) || pinned(stmt);
-            let refs = eval_time_refs_of(body, annotations);
-            let defined = definition_names(body);
-            let reachable = if consults_call_graph(body, &refs, &defined) {
-                call_reachable(source.binding_analysis(), body)
-            } else {
-                CallReach::default()
-            };
-            let evaluated = Evaluated::of(body, &reachable, refs);
-            let evaluation = evaluated.evaluation();
-            let fences = fenced_slots(body, &defined);
-            let prepared: Vec<SectionRuns<'_, 'a>> = sections
-                .ranges()
-                .iter()
-                .flat_map(|section| fenced_runs(section, &fences))
-                .map(|section| {
-                    SectionRuns::of(
-                        body,
-                        section,
-                        evaluation,
-                        in_class,
+            seat_runs(
+                source,
+                body,
+                &sections,
+                order,
+                pinned_starts,
+                SeatOptions {
+                    annotations,
+                    flags: RunFlags {
                         group_methods,
+                        in_class,
                         orders_members,
                         sort_definitions,
-                    )
-                })
-                .collect();
-            // A permutation reverted for a reference that a later
-            // permutation relocates becomes legal once that one lands, so
-            // the section's permutations run to a fixed point. Each run
-            // tiers once ahead of the loop, only the arrangement changing
-            // per pass.
-            let mut settled: Vec<usize> = Vec::with_capacity(order.len());
-            for _ in 0..body.len().max(1) {
-                settled.clear();
-                settled.extend_from_slice(order);
-                for section in &prepared {
-                    section.permute(order, body, holds, keyword_fields_from);
-                }
-                if *order == settled {
-                    break;
-                }
-            }
+                    },
+                    keyword_fields_from,
+                },
+            );
             seat_attribute_docstrings(order, body, &import_sections);
         }
         if !keeps_order {

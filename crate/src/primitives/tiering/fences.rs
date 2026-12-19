@@ -9,13 +9,18 @@ use rustc_hash::FxHashSet;
 
 use super::{reach::invoked, refs::root_name};
 
-/// The slot of every statement in `body` that fences the run, being a
-/// class whose base list runs a hook this module cannot read. Nothing
-/// written above such a class may sort below it, whereas a definition
-/// written below stays free to sort.
-pub(crate) fn fenced_slots(body: &[Stmt], defined: &FxHashSet<&str>) -> Vec<usize> {
-    body.iter()
-        .positions(|stmt| runs_opaque_code(stmt, defined))
+/// The slot of every statement in `order` over `body` that fences the
+/// run, being a class whose base list runs a hook this module cannot
+/// read. Nothing seated above such a class may sort below it, whereas a
+/// definition seated below stays free to sort.
+pub(crate) fn fenced_slots(
+    body: &[Stmt],
+    order: &[usize],
+    defined: &FxHashSet<&str>,
+) -> Vec<usize> {
+    order
+        .iter()
+        .positions(|&index| runs_opaque_code(&body[index], defined))
         .collect()
 }
 
@@ -60,6 +65,20 @@ mod tests {
     ) {
         let source = parse(src);
         let body = &source.ast().body;
-        assert_eq!(fenced_slots(body, &definition_names(body)), expected);
+        let order: Vec<usize> = (0..body.len()).collect();
+        assert_eq!(
+            fenced_slots(body, &order, &definition_names(body)),
+            expected
+        );
+    }
+
+    #[test]
+    fn fenced_slots_reports_positions_in_the_given_order() {
+        let source = parse(
+            "from vendor import Generic\n\n\nclass W(Generic[str]):\n    pass\n\n\nBASE = 1\n",
+        );
+        let body = &source.ast().body;
+        let order = [0, 2, 1];
+        assert_eq!(fenced_slots(body, &order, &definition_names(body)), vec![2]);
     }
 }

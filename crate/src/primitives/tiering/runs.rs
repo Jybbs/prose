@@ -21,19 +21,25 @@ pub(crate) struct DefRun<'a, 'src, K> {
 }
 
 impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
-    /// Prepares the `member`-selected definitions within `range`, each
-    /// tiered past the dependencies its `band` shares or precedes, `None`
-    /// where the run cannot reorder because a name repeats or the
+    /// Prepares the `member`-selected definitions within `order[range]`,
+    /// each tiered past the dependencies its `band` shares or precedes,
+    /// `None` where the run cannot reorder because a name repeats or the
     /// reference graph carries a cycle.
     pub(crate) fn banded<B: Ord>(
         body: &'src [Stmt],
+        order: &[usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         member: impl Fn(&'src Stmt) -> Option<(&'src str, K)>,
         band: impl Fn(K) -> B,
     ) -> Option<Self> {
-        let keys = def_run_tier_keys(&body[range.clone()], evaluation, &member, band)?;
-        let strands = Strands::of(body, &range, evaluation, |stmt| {
+        let keys = def_run_tier_keys(
+            order[range.clone()].iter().map(|&at| &body[at]),
+            evaluation,
+            &member,
+            band,
+        )?;
+        let strands = Strands::of(body, order, &range, evaluation, |stmt| {
             member(stmt).map(|(name, _)| name)
         });
         Some(Self {
@@ -43,15 +49,16 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
         })
     }
 
-    /// Prepares the `member`-selected definitions within `range` as one
-    /// band, per [`DefRun::banded`].
+    /// Prepares the `member`-selected definitions within `order[range]`
+    /// as one band, per [`DefRun::banded`].
     pub(crate) fn of(
         body: &'src [Stmt],
+        order: &[usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         member: impl Fn(&'src Stmt) -> Option<(&'src str, K)>,
     ) -> Option<Self> {
-        Self::banded(body, range, evaluation, member, |_| ())
+        Self::banded(body, order, range, evaluation, member, |_| ())
     }
 
     /// Holds each member above every later constant it anchors, per
@@ -98,13 +105,13 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
 /// each one whose `band` sorts ahead of the member's own, since the band
 /// order already seats it above.
 pub(crate) fn def_run_tier_keys<'src, K: Copy, B: Ord>(
-    body: &'src [Stmt],
+    body: impl IntoIterator<Item = &'src Stmt>,
     evaluation: Evaluation<'_, 'src>,
     member: impl Fn(&'src Stmt) -> Option<(&'src str, K)>,
     band: impl Fn(K) -> B,
 ) -> Option<FxHashMap<TextSize, (usize, K)>> {
     let members: Vec<(&'src Stmt, &'src str, K)> = body
-        .iter()
+        .into_iter()
         .filter_map(|stmt| member(stmt).map(|(name, key)| (stmt, name, key)))
         .collect();
     // The run declines on a repeated name, which makes an intra-run
@@ -182,7 +189,13 @@ mod tests {
         let body = &source.ast().body;
         let mut order: Vec<usize> = (0..body.len()).collect();
         let evaluated = evaluated(&source, body);
-        if let Some(run) = DefRun::of(body, 0..body.len(), evaluated.evaluation(), class_member) {
+        if let Some(run) = DefRun::of(
+            body,
+            &order,
+            0..body.len(),
+            evaluated.evaluation(),
+            class_member,
+        ) {
             run.permute(&mut order, body, holds, |tier, key| (tier, key));
         }
         order
@@ -195,7 +208,13 @@ mod tests {
         let body = &source.ast().body;
         let mut order: Vec<usize> = (0..body.len()).collect();
         let evaluated = evaluated(&source, body);
-        if let Some(run) = DefRun::of(body, 0..body.len(), evaluated.evaluation(), func_member) {
+        if let Some(run) = DefRun::of(
+            body,
+            &order,
+            0..body.len(),
+            evaluated.evaluation(),
+            func_member,
+        ) {
             run.permute(&mut order, body, |_| false, |tier, key| (tier, key));
         }
         order

@@ -15,6 +15,15 @@ use super::{
 };
 use crate::primitives::tiering::{DefRun, Evaluation};
 
+/// The per-scope flags guiding [`SectionRuns::of`].
+#[derive(Clone, Copy)]
+pub(super) struct RunFlags {
+    pub(super) group_methods: bool,
+    pub(super) in_class: bool,
+    pub(super) orders_members: bool,
+    pub(super) sort_definitions: bool,
+}
+
 /// One section's permutation runs, each tiered once for the whole
 /// fixed-point loop. A class body keeps a run per family, the method sort
 /// carrying its own pinned-field gate, whereas module scope sorts its
@@ -27,35 +36,39 @@ pub(super) struct SectionRuns<'a, 'src> {
 }
 
 impl<'a, 'src> SectionRuns<'a, 'src> {
-    /// Prepares whichever runs `scope` and the sort flags enable over
-    /// `section`, leaving every other one `None`.
+    /// Prepares whichever runs `flags` enables over `order[section]`,
+    /// leaving every other one `None`.
     pub(super) fn of(
         body: &'src [Stmt],
+        order: &[usize],
         section: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
-        in_class: bool,
-        group_methods: bool,
-        orders_members: bool,
-        sort_definitions: bool,
+        flags: RunFlags,
     ) -> Self {
+        let RunFlags {
+            group_methods,
+            in_class,
+            orders_members,
+            sort_definitions,
+        } = flags;
         if !in_class {
             return Self {
                 assigns: None,
                 classes: None,
                 functions: None,
                 modules: sort_definitions
-                    .then(|| module_def_run(body, section, evaluation, group_methods))
+                    .then(|| module_def_run(body, order, section, evaluation, group_methods))
                     .flatten(),
             };
         }
         let sorts_methods = sort_definitions && !class_pins_methods(&body[section.clone()]);
         Self {
             assigns: (!orders_members)
-                .then(|| ClassAssigns::of(body, section.clone(), evaluation))
+                .then(|| ClassAssigns::of(body, order, section.clone(), evaluation))
                 .flatten(),
             classes: sort_definitions
                 .then(|| {
-                    DefRun::of(body, section.clone(), evaluation, |s| {
+                    DefRun::of(body, order, section.clone(), evaluation, |s| {
                         s.as_class_def_stmt().map(|c| {
                             let name = c.name.as_str();
                             (name, name)
@@ -65,7 +78,7 @@ impl<'a, 'src> SectionRuns<'a, 'src> {
                 .flatten(),
             functions: sorts_methods
                 .then(|| {
-                    DefRun::of(body, section, evaluation, |s| {
+                    DefRun::of(body, order, section, evaluation, |s| {
                         s.as_function_def_stmt()
                             .map(|f| (f.name.as_str(), function_key(f, group_methods)))
                     })

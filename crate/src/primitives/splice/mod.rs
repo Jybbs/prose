@@ -1,13 +1,15 @@
 //! Reparse-and-compare oracles a rule runs before committing a rewrite
 //! it cannot otherwise validate. `splice_parses` reports whether the
 //! candidate parses at all and `splice_preserves_tree` whether it
-//! reparses to the same statement tree, with `reparse_window` narrowing
-//! the slice either one reads to the innermost statement covering the
-//! rewrite.
+//! reparses to the same statement tree. `reparse_window` narrows the
+//! slice a `splice_parses` caller passes to the innermost statement
+//! covering the rewrite, while `splice_preserves_tree` reparses that
+//! statement under an `if 1:` header at its own indent.
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{ModModule, Stmt, comparable::ComparableStmt};
 use ruff_python_parser::{Parsed, parse_module};
+use ruff_python_trivia::indentation_at_offset;
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
@@ -47,11 +49,25 @@ pub(crate) fn splice_parses<T, E>(
 /// Reports whether splicing `replacement` over `range` reparses to the
 /// same statement tree, the round-trip a rule runs before committing a
 /// rewrite that must not change semantics. The window is the innermost
-/// statement covering `range`, widening to the whole module where no
-/// single statement does.
+/// statement covering `range`, reparsed under an `if 1:` header that
+/// restores its indent. Where that statement opens its line at column
+/// zero or after other text, the window is the one [`covering_statement`] picks,
+/// widening to the whole module where no single statement covers it.
 pub(crate) fn splice_preserves_tree(source: &Source, range: TextRange, replacement: &str) -> bool {
-    tree_preserved(source, range, |window| {
-        splice_reparse(source, window, range, replacement, parse_module).ok()
+    let Some((stmt, indent)) = indented_statement(source, range) else {
+        return tree_preserved(source, range, |window| {
+            splice_reparse(source, window, range, replacement, parse_module).ok()
+        });
+    };
+    let original = ComparableStmt::from(stmt);
+    splice_reparse(source, stmt.range(), range, replacement, |text| {
+        parse_module(&format!("if 1:\n{indent}{text}"))
+    })
+    .is_ok_and(|reparsed| match reparsed.syntax().body.as_slice() {
+        [Stmt::If(header)] if header.elif_else_clauses.is_empty() => {
+            matches!(header.body.as_slice(), [only] if ComparableStmt::from(only) == original)
+        }
+        _ => false,
     })
 }
 
@@ -91,22 +107,10 @@ fn tree_preserved(
 /// spare, the statement a window whose own slice does not reparse
 /// widens to. `None` where the module body holds `range` directly.
 pub(crate) fn enclosing_window(source: &Source, range: TextRange) -> Option<TextRange> {
-    let mut body: &[Stmt] = &source.ast().body;
-    let mut enclosing = None;
-    while let Some(stmt) = item_covering(body, range) {
-        if stmt.range() == range {
-            break;
-        }
-        enclosing = Some(stmt.range());
-        let Some((nested, _)) = sub_bodies(stmt)
-            .into_iter()
-            .find(|(nested, _)| item_covering(nested, range).is_some())
-        else {
-            break;
-        };
-        body = nested;
-    }
-    enclosing
+    covering_chain(&source.ast().body, range)
+        .take_while(|stmt| stmt.range() != range)
+        .last()
+        .map(Ranged::range)
 }
 
 /// The innermost statement whose own range covers `range` and whose
@@ -114,18 +118,37 @@ pub(crate) fn enclosing_window(source: &Source, range: TextRange) -> Option<Text
 /// covering statement opens. `None` where no module-body statement
 /// covers it.
 fn covering_statement(body: &[Stmt], range: TextRange) -> Option<&Stmt> {
-    let mut covering = item_covering(body, range)?;
-    let mut window = covering;
-    while let Some(inner) = sub_bodies(covering)
-        .into_iter()
-        .find_map(|(nested, _)| item_covering(nested, range))
-    {
-        covering = inner;
-        if slices_cleanly(inner) {
-            window = inner;
-        }
-    }
-    Some(window)
+    let mut chain = covering_chain(body, range);
+    let outermost = chain.next()?;
+    Some(
+        chain
+            .filter(|stmt| slices_cleanly(stmt))
+            .last()
+            .unwrap_or(outermost),
+    )
+}
+
+/// Each statement covering `range`, from the module-body statement
+/// inward through the sub-bodies each one opens.
+fn covering_chain(body: &[Stmt], range: TextRange) -> impl Iterator<Item = &Stmt> {
+    std::iter::successors(item_covering(body, range), move |stmt| {
+        sub_bodies(stmt)
+            .into_iter()
+            .find_map(|(nested, _)| item_covering(nested, range))
+    })
+}
+
+/// The innermost statement covering `range`, paired with the spaces and
+/// tabs ahead of it on its own line. `None` where no module-body statement
+/// covers `range`, or where the statement opens its line at column zero
+/// or after other text.
+fn indented_statement(source: &Source, range: TextRange) -> Option<(&Stmt, &str)> {
+    let stmt = covering_chain(&source.ast().body, range).last()?;
+    indentation_at_offset(stmt.start(), source.text())
+        .filter(|indent| {
+            !indent.is_empty() && indent.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        })
+        .map(|indent| (stmt, indent))
 }
 
 /// True where a slice taken from `stmt`'s own start reparses on its
@@ -183,6 +206,14 @@ mod tests {
     /// pair inside its body, so the descent runs one level past the
     /// module body.
     const NESTED_PAREN: &str = "x = 1\ndef f():\n    return (1)\n";
+
+    /// A module whose grouping parenthesis pair sits in an `if` body
+    /// written on the header's own line, after text other than indent.
+    const SAME_LINE_BODY_PAREN: &str = "if x: y = (1)\n";
+
+    /// A module whose grouping parenthesis pair sits in a body indented
+    /// by one tab.
+    const TAB_INDENT_PAREN: &str = "def f():\n\treturn (1)\n";
 
     /// A module whose grouping parenthesis pair sits two suites deep,
     /// so the descent runs past the `def` and then past the `if`.
@@ -271,6 +302,78 @@ mod tests {
 
         assert_eq!(
             splice_preserves_tree(&source, paren_pair(NESTED_PAREN), replacement),
+            preserved,
+        );
+    }
+
+    #[rstest]
+    #[case::nested_unparsable(NESTED_PAREN, "(")]
+    #[case::nested_split(NESTED_PAREN, "1)\n    y = (2")]
+    #[case::module_unparsable("x = (1)\n", "(")]
+    fn splice_preserves_tree_rejects_a_splice_that_breaks_or_splits_the_statement(
+        #[case] text: &str,
+        #[case] replacement: &str,
+    ) {
+        let source = parse(text);
+
+        assert!(!splice_preserves_tree(
+            &source,
+            paren_pair(text),
+            replacement
+        ));
+    }
+
+    #[test]
+    fn enclosing_window_stops_short_of_the_statement_equal_to_the_range() {
+        let source = parse(NESTED_PAREN);
+        let body = &source.ast().body;
+        let ret = innermost_return(&source, 1);
+
+        assert_eq!(
+            enclosing_window(&source, paren_pair(NESTED_PAREN)),
+            Some(ret)
+        );
+        assert_eq!(enclosing_window(&source, ret), Some(body[1].range()));
+        assert_eq!(enclosing_window(&source, body[0].range()), None);
+    }
+
+    #[rstest]
+    #[case::second_clause(ELSE_CLAUSE_PAREN, Some("    "))]
+    #[case::decorated_definition(DECORATED_DEF_PAREN, Some("    "))]
+    #[case::tab_indent(TAB_INDENT_PAREN, Some("\t"))]
+    #[case::mixed_indent("def f():\n\t    return (1)\n", Some("\t    "))]
+    #[case::same_line_body(SAME_LINE_BODY_PAREN, None)]
+    #[case::semicolon_joined("def f():\n    x = 1; y = (1)\n", None)]
+    #[case::module_body("x = (1)\n", None)]
+    fn indented_statement_reads_the_indent_leading_the_innermost_statement(
+        #[case] text: &str,
+        #[case] indent: Option<&str>,
+    ) {
+        let source = parse(text);
+
+        assert_eq!(
+            indented_statement(&source, paren_pair(text)).map(|(_, indent)| indent),
+            indent,
+        );
+    }
+
+    #[rstest]
+    #[case::second_clause(ELSE_CLAUSE_PAREN, "x", true)]
+    #[case::second_clause_changed(ELSE_CLAUSE_PAREN, "y", false)]
+    #[case::decorated_definition(DECORATED_DEF_PAREN, "1", true)]
+    #[case::decorated_definition_changed(DECORATED_DEF_PAREN, "2", false)]
+    #[case::tab_indent(TAB_INDENT_PAREN, "1", true)]
+    #[case::same_line_body(SAME_LINE_BODY_PAREN, "1", true)]
+    #[case::same_line_body_changed(SAME_LINE_BODY_PAREN, "2", false)]
+    fn splice_preserves_tree_reparses_the_innermost_statement_at_its_indent(
+        #[case] text: &str,
+        #[case] replacement: &str,
+        #[case] preserved: bool,
+    ) {
+        let source = parse(text);
+
+        assert_eq!(
+            splice_preserves_tree(&source, paren_pair(text), replacement),
             preserved,
         );
     }
