@@ -1,7 +1,10 @@
 ---
 source: crate/../tests/rust/integration.rs
-assertion_line: 116
-expression: render(diagnostics)
+expression: snapshot
 input_file: tests/rust/fixtures/reflow_calls/call_raised_by_a_collection_join_explodes_in_one_trip/input.py
 ---
-reflow-collections@22..23
+value = [x for x in f()][fetch(
+    "text",
+    alpha,
+    k2=beta
+)]
