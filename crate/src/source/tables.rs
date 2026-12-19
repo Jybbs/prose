@@ -507,7 +507,7 @@ mod tests {
     })]
     fn each_table_line_overflow_shares_fills_from_every_rule_reading_it(#[case] read: fn(&Source)) {
         let source = parse(
-            "def f():\n    \"\"\"Summary.\n\n    Body.\n    \"\"\"\n    return items.filter(a).map(b)\n",
+            "def f():\n    \"\"\"Summary.\n\n    Body.\n    \"\"\"\n    return items.filter(first_predicate_argument).map(second_transform_argument).take(third)\n",
         );
 
         read(&source);
@@ -516,6 +516,24 @@ mod tests {
         assert!(source.docstring_rewraps.get().is_some());
         assert!(source.expanded_docstrings.get().is_some());
         assert!(source.framed_docstrings.get().is_some());
+    }
+
+    #[rstest]
+    #[case::under_docstring_budget(
+        "def f():\n    \"\"\"Summary.\n\n    Body.\n    \"\"\"\n    return items.filter(a).map(b)\n"
+    )]
+    #[case::code_between_docstring_and_code_budgets(
+        "def f():\n    \"\"\"Summary.\n\n    Body.\n    \"\"\"\n    return items.filter(first_predicate_argument).map(second_transform_arg)\n"
+    )]
+    fn line_overflow_leaves_shared_tables_unfilled_when_every_line_fits(#[case] src: &str) {
+        let source = parse(src);
+
+        LineOverflow::from_config(&Config::default()).lint(&source);
+
+        assert!(source.chain_breaks.get().is_none());
+        assert!(source.docstring_rewraps.get().is_none());
+        assert!(source.expanded_docstrings.get().is_none());
+        assert!(source.framed_docstrings.get().is_none());
     }
 
     #[test]
