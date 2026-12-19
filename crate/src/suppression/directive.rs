@@ -13,7 +13,7 @@ use crate::rules::RuleId;
 
 /// One comment's `skip` or `ignore` directive, the rules its chunks
 /// name beside the comment carrying them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Directive {
     pub(super) comment: TextRange,
     pub(crate) named: Named,
@@ -61,7 +61,7 @@ impl Ranged for Directive {
 
 /// The rules one comment's `skip` or `ignore` chunks name, beside every
 /// bracketed id among them that names no registered rule, as written.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Named {
     pub(crate) entry: RuleEntry,
     pub(crate) unknown: Vec<Box<str>>,
@@ -88,7 +88,7 @@ impl Named {
 /// The rule set one `# prose: ignore` or `# prose: skip[<id>]`
 /// directive records, indexed per line for `ignore` and per skip span
 /// for `skip`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuleEntry {
     /// Bare `# prose: ignore` or `# prose: skip`, naming every rule.
     All,

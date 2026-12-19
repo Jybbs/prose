@@ -41,10 +41,11 @@ pub(crate) use parse::{is_directive_comment, is_keep_marker, is_pragma_comment};
 /// against `spans` and `skip_spans`, O(n) against the listed skips,
 /// every skip for `skipped`, and `closes`, and O(log n) per line
 /// against `ignores`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SuppressionMap {
     closes: Vec<TextSize>,
     file_suppressed: bool,
+    has_directive_comments: bool,
     ignores: Vec<(OneIndexed, Directive)>,
     listed: Vec<usize>,
     skip_spans: Vec<TextRange>,
@@ -67,6 +68,7 @@ impl SuppressionMap {
     ) -> Self {
         let source_text = source.text();
         let mut closes: Vec<TextSize> = Vec::new();
+        let mut has_directive_comments = false;
         let mut ignores: Vec<(OneIndexed, Directive)> = Vec::new();
         let mut skips: Vec<(TextRange, Directive)> = Vec::new();
         let mut spans: Vec<TextRange> = Vec::new();
@@ -74,6 +76,9 @@ impl SuppressionMap {
         for range in comments {
             let comment = &source_text[range];
             let found = directives(comment);
+            if found.region.is_some() || found.skip.is_some() || found.ignore.is_some() {
+                has_directive_comments = true;
+            }
             if let Some(kind) = found.region
                 && CommentLinePosition::for_range(range, source_text).is_own_line()
             {
@@ -112,6 +117,7 @@ impl SuppressionMap {
         Self {
             closes,
             file_suppressed,
+            has_directive_comments,
             ignores,
             listed: Vec::new(),
             skip_spans: Vec::new(),
@@ -142,6 +148,13 @@ impl SuppressionMap {
     /// at or before the first non-blank, non-comment line of the file.
     pub(crate) fn file_is_suppressed(&self) -> bool {
         self.file_suppressed
+    }
+
+    /// Returns `true` when any comment in the source parsed as a
+    /// suppression directive (region, skip, or ignore), even an inline
+    /// region comment that opened no span.
+    pub(crate) fn has_directive_comments(&self) -> bool {
+        self.has_directive_comments
     }
 
     /// Returns `true` when the source carries at least one off region,
@@ -223,6 +236,13 @@ impl SuppressionMap {
                 span.ordering(range).is_eq() && skip.named.entry.matches(rule)
             })
     }
+}
+
+/// True where `comment` parses as any suppression directive, whether
+/// region, skip, or ignore.
+pub(crate) fn has_directive_comment(comment: &str) -> bool {
+    let found = directives(comment);
+    found.region.is_some() || found.skip.is_some() || found.ignore.is_some()
 }
 
 /// The offset an unmatched `# prose: off` opened at `start` closes at,

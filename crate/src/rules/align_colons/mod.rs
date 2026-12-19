@@ -67,9 +67,7 @@ impl AlignColons {
             rule: self,
             walker: aligner::AlignWalker::new(source, self.settings, Self::SLUG),
         };
-        emitter
-            .walker
-            .set_widenings(self.reservations.widenings(source));
+        emitter.walker.set_reservations(&self.reservations);
         emitter.walk(source);
         emitter
     }
