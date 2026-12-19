@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_calls/call_raised_by_a_collection_join_explodes_in_one_trip/input.py
+---
+reflow-collections@22..23

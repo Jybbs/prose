@@ -72,6 +72,10 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    /// The rerun passes the first trip of a run at the shipped trip
+    /// limit allows.
+    pub const RERUNS: usize = rerun_passes(TRIPS);
+
     /// Constructs a pipeline that performs no rewrites.
     pub fn empty() -> Self {
         Self::from_rules(Vec::new())
@@ -353,9 +357,8 @@ impl Pipeline {
         let mut remaining = self.trips;
         while remaining > 0 {
             last_trip_at = diagnostics.as_deref().map_or(0, Vec::len);
-            // Keep one full trip to confirm any marks the reruns leave.
             let rerun_limit = if opened == 0 && self.reruns.is_some() {
-                remaining.saturating_sub(2)
+                rerun_passes(remaining)
             } else {
                 0
             };
@@ -733,6 +736,13 @@ fn read_each<R: Sync, T: Send>(items: &[R], read: impl Fn(&R) -> T + Sync + Send
 #[cfg(not(feature = "native"))]
 fn read_each<R, T>(items: &[R], read: impl Fn(&R) -> T) -> Vec<T> {
     items.iter().map(read).collect()
+}
+
+/// The rerun passes a trip opening at the first rule allows with
+/// `trips` left, keeping one full trip to confirm any marks the reruns
+/// leave.
+const fn rerun_passes(trips: usize) -> usize {
+    trips.saturating_sub(2)
 }
 
 #[cfg(test)]
