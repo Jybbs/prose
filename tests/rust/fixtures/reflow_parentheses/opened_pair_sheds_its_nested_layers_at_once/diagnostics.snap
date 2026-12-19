@@ -1,0 +1,16 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 116
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/opened_pair_sheds_its_nested_layers_at_once/input.py
+---
+reflow-parentheses@129..139
+reflow-parentheses@155..167
+reflow-parentheses@173..183
+reflow-parentheses@210..211
+reflow-parentheses@238..239
+reflow-parentheses@245..246
+reflow-parentheses@257..258
+reflow-parentheses@273..274
+reflow-parentheses@98..99
+reflow-parentheses@99..113

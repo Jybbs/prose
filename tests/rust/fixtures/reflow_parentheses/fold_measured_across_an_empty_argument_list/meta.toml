@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Fold Is Measured Across a Broken Empty Argument List"
+
+description = '''
+`value = (` wraps a chained call whose receiver sits inside a doubled pair and whose trailing `.run(` breaks before an empty `)`. **The rule measures the fold's interior with that empty argument list joined**, as [[reflow-calls]] closes it, so every layer sheds on the first run and the row reads `value = "text".run(0, gamma_value_name, k2=alpha).run()`.
+'''

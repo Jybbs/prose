@@ -224,6 +224,7 @@ impl<'a> Layout<'a> {
                         && self.lands_under(
                             body,
                             blocks,
+                            runs,
                             [survivors[position - 1], survivors[position]],
                             [order[position - 1], slot],
                             sorts && !pinned(order[position - 1]) && !pinned(slot),
@@ -246,8 +247,9 @@ impl<'a> Layout<'a> {
     /// True when the row of `moved[1]`, opening on its own statement,
     /// lands directly under the row of `moved[0]` once the later rules
     /// lay the block out, the two seated at the run positions `held`
-    /// hold as written. Same-group rows seat tight where `sorts` holds
-    /// or where `band-constants` hoists a constant from between them,
+    /// hold as written. A statement `runs` seats between them keeps the
+    /// two apart. Same-group rows seat tight where `sorts` holds or
+    /// where `band-constants` hoists every statement from between them,
     /// unless a comment outside the hoisted blocks sits between them,
     /// whereas any other pair keeps the gap the source wrote, less the
     /// lines of the folded rows.
@@ -255,6 +257,7 @@ impl<'a> Layout<'a> {
         &self,
         body: &[Stmt],
         blocks: &[TextRange],
+        runs: &MergeRuns,
         held: [usize; 2],
         moved: [usize; 2],
         sorts: bool,
@@ -263,24 +266,22 @@ impl<'a> Layout<'a> {
         let rule = self.rule;
         let [above, below] = held;
         let [prev, this] = moved;
-        let between = above + 1..below;
-        let hoisted = between.clone().any(|slot| !is_import(&body[slot]));
+        let hoisted = (above + 1..below).filter(|&slot| !is_import(&body[slot]));
+        if hoisted.clone().any(|slot| runs.parts(slot, held)) {
+            return false;
+        }
+        let hoists = hoisted.clone().next().is_some();
         let tight = import_blank_lines(
             &body[prev],
             &body[this],
             &rule.first_party,
             rule.group_imports,
         ) == Some(0);
-        if tight && (sorts || hoisted) {
+        if tight && (sorts || hoists) {
             let gap = TextRange::new(blocks[above].end(), blocks[below].start());
-            return comments_held_by(
-                source,
-                gap,
-                blocks,
-                between.clone().filter(|slot| !is_import(&body[*slot])),
-            );
+            return comments_held_by(source, gap, blocks, hoisted);
         }
-        !hoisted
+        !hoists
             && (above + 1..=below)
                 .all(|slot| source.consecutive_lines(blocks[slot - 1].end(), blocks[slot].start()))
     }

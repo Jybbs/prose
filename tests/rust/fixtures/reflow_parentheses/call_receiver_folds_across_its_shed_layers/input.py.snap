@@ -1,0 +1,12 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 127
+expression: snapshot
+input_file: tests/rust/fixtures/reflow_parentheses/call_receiver_folds_across_its_shed_layers/input.py
+---
+def step(alpha, beta):
+    first = alpha
+    second_name = beta
+    value = "text".run(0).run(
+    )
+    return value
