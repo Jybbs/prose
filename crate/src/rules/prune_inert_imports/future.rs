@@ -244,7 +244,8 @@ fn slot_of(body: &[Stmt], offset: TextSize) -> usize {
 /// `alphabetize-siblings` moves a definition only into a slot another
 /// definition holds and runs once `band-constants` has seated the body.
 fn sort_definitions(order: &mut [usize], body: &[Stmt], sorted: &[usize]) {
-    let defines = |index: usize| body[index].is_class_def_stmt() || body[index].is_function_def_stmt();
+    let defines =
+        |index: usize| body[index].is_class_def_stmt() || body[index].is_function_def_stmt();
     let definitions = sorted.iter().copied().filter(|&index| defines(index));
     for (slot, definition) in order
         .iter_mut()
