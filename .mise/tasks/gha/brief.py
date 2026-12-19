@@ -2,7 +2,7 @@
 # MISE description="Render a workflow step summary and exit with its gate verdict"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["jinja2==3.1.6", "markupsafe==3.0.4", "pyyaml==6.0.3"]
+# dependencies = ["jinja2==3.1.6", "markupsafe==3.0.4"]
 # ///
 """
 Renders a Prose step summary and gates the workflow's exit code.
@@ -44,9 +44,9 @@ from jinja2  import Environment, FileSystemLoader
 from json    import loads as json_loads
 from os      import environ
 from pathlib import Path
+from re      import match
 from sys     import argv
 from tomllib import loads
-from yaml    import safe_load
 
 MARKS = {"failed": "❌", "passed": "✅"}
 
@@ -128,17 +128,17 @@ class Summary:
         """
         return self.needs[job]["result"]
 
-    def _row(self, job: str, jobs: dict) -> dict:
+    def _row(self, job: str, names: dict[str, str]) -> dict:
         """
         Builds the mark and the name one corpus row shows.
 
         Args:
-            job  : The job id whose row to build.
-            jobs : The workflow's job table.
+            job   : The job id whose row to build.
+            names : Each job's declared name keyed by job id.
         """
         return {
             "mark" : {"skipped": "➖", "success": "✅"}.get(self._result(job), "❌"),
-            "name" : jobs[job]["name"].split("${{")[0].strip() or job.capitalize()
+            "name" : names.get(job, "").split("${{")[0].strip() or job.capitalize()
         }
 
     def ci(self):
@@ -153,9 +153,8 @@ class Summary:
         job the workflow's gate depends on, read off the workflow itself,
         the delta reporting without gating.
         """
-        workflow = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
-        jobs     = safe_load(workflow)["jobs"]
-        needed   = jobs["gate"]["needs"]
+        workflow      = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
+        names, needed = corpus_jobs(workflow)
 
         self._gate(
             "corpus",
@@ -163,7 +162,7 @@ class Summary:
                 job for job in needed
                 if job != "delta" and self._result(job) != "skipped"
             ],
-            sweeps = [self._row(job, jobs) for job in needed]
+            sweeps = [self._row(job, names) for job in needed]
         )
 
     def deploy(self):
@@ -264,6 +263,74 @@ class Summary:
         Renders the Warm gate summary and exits with the cache-warm verdict.
         """
         self._gate("warm", "checks", "packages")
+
+
+def _unquote(value: str) -> str:
+    """
+    Strips a leading YAML anchor, surrounding quotes, or trailing comment
+    from one scalar value.
+    """
+    text = value.strip()
+    if text.startswith("&"):
+        _, _, text = text.partition(" ")
+        text       = text.lstrip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1]
+    return text.split(" #", 1)[0].strip()
+
+
+def corpus_jobs(workflow: str) -> tuple[dict[str, str], list[str]]:
+    """
+    Reads each job's `name` and the `gate` job's `needs` list from a
+    workflow's top-level `jobs:` mapping without an external YAML parser.
+    """
+    in_jobs                 = False
+    current                 = ""
+    reading_needs           = False
+    names  : dict[str, str] = {}
+    needed : list[str]      = []
+
+    for line in workflow.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            in_jobs       = match(r"^jobs\s*:\s*(?:#.*)?$", line) is not None
+            current       = ""
+            reading_needs = False
+            continue
+        if not in_jobs:
+            continue
+
+        if indent == 2 and (found := match(r"^  ([A-Za-z0-9_-]+)\s*:", line)):
+            current       = found.group(1)
+            reading_needs = False
+            continue
+
+        if reading_needs:
+            if indent > 4 and (item := match(r"^\s+-\s+(.+)$", line)):
+                needed.append(_unquote(item.group(1)))
+                continue
+            reading_needs = False
+
+        if indent != 4 or not current:
+            continue
+
+        if found := match(r"^    name\s*:\s*(.*)$", line):
+            names[current] = _unquote(found.group(1))
+        elif current == "gate" and (found := match(r"^    needs\s*:\s*(.*)$", line)):
+            raw = found.group(1).strip()
+            if not raw:
+                reading_needs = True
+            elif raw.startswith("[") and raw.endswith("]"):
+                needed = [
+                    _unquote(item) for item in raw[1:-1].split(",") if item.strip()
+                ]
+            else:
+                needed = [_unquote(raw)]
+
+    return names, needed
 
 
 if __name__ == "__main__":
