@@ -150,8 +150,11 @@ impl ConfigResolver {
 /// its enabled rules build, the serialized TOML that keys the cache and
 /// fills a bug report's configuration field, and the hasher already
 /// holding that TOML and rule selection, which every file under this
-/// config clones.
+/// config clones. A resolution keyed against the rewrite also holds the
+/// as-written prefix, which keys the entry a `check` of its settled
+/// output reads.
 pub(super) struct Resolved {
+    pub(super) as_written_prefix: Option<CacheKeyPrefix>,
     pub(super) config: Config,
     pub(super) config_toml: String,
     pub(super) key_prefix: CacheKeyPrefix,
@@ -160,22 +163,32 @@ pub(super) struct Resolved {
 
 impl Resolved {
     /// Serializes `config` and loads the key prefix its TOML and
-    /// `pipeline`'s selection draw under `anchor`.
+    /// `pipeline`'s selection draw under `anchor`, and the as-written
+    /// prefix beside it where `anchor` is `Rewritten`.
     fn new(config: Config, pipeline: Pipeline, anchor: Anchor) -> Self {
         let config_toml = config.to_toml();
+        let prefix = |anchor| CacheKeyPrefix::new(&config_toml, pipeline.rule_ids(), anchor);
         Self {
-            key_prefix: CacheKeyPrefix::new(&config_toml, pipeline.rule_ids(), anchor),
+            as_written_prefix: (anchor == Anchor::Rewritten).then(|| prefix(Anchor::AsWritten)),
+            key_prefix: prefix(anchor),
             config,
             config_toml,
             pipeline,
         }
     }
 
+    /// A default-config resolution over `pipeline` keyed under `anchor`,
+    /// the seam a runner test drives a rewriting pass's keys through.
+    #[cfg(test)]
+    pub(super) fn anchored(pipeline: Pipeline, anchor: Anchor) -> Self {
+        Self::new(Config::default(), pipeline, anchor)
+    }
+
     /// A default-config resolution over `pipeline`, the seam a runner
     /// test drives sentinel rules through.
     #[cfg(test)]
     pub(super) fn over(pipeline: Pipeline) -> Self {
-        Self::new(Config::default(), pipeline, Anchor::AsWritten)
+        Self::anchored(pipeline, Anchor::AsWritten)
     }
 }
 

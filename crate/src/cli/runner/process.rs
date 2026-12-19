@@ -7,7 +7,7 @@ use ruff_notebook::NotebookIndex;
 use ruff_python_ast::PySourceType;
 use ruff_source_file::{SourceFile, SourceFileBuilder};
 
-use super::{FileOutcome, Pass, RunSetup, notebook, resolve::Resolved};
+use super::{FileOutcome, Pass, RunSetup, has_format_change, notebook, resolve::Resolved};
 use crate::{
     cache::{
         Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, RenderedText, Rewrite,
@@ -23,7 +23,8 @@ use crate::{
 thread_local! {
     /// The diagnostics a run over the output of the module this worker's
     /// `run_and_assemble` just settled would report, which `process_rendered`
-    /// takes on the same thread to store the output's own entry.
+    /// takes on the same thread to store the output's own entry and, where
+    /// that trip landed no edit, its as-written entry.
     static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
 }
 
@@ -205,28 +206,42 @@ pub(super) fn process_rendered(
         // last trip still edits, names the rules editing the marked bytes.
         // A run that settled stores an unchanged entry for those bytes as
         // well, holding the diagnostics a run over them reports.
-        if let Rewrite::Changed(kind) = rewrite
-            && pass.write_back()
-            && !source_type.is_ipynb()
-        {
-            let own = resolved.key_prefix.key_for(
-                &path.to_string_lossy(),
-                kind.written().as_bytes(),
-                source_type,
-            );
-            c.record_own_output(&own);
-            if let Some(settled) = SETTLED.take() {
-                c.insert(
-                    &own,
-                    &CacheEntryRef {
-                        diagnostics: &settled,
-                        notebook: None,
-                        rewrite: &Rewrite::Unchanged,
-                        text: None,
-                        unstable: None,
-                    },
+        let settled = SETTLED.take();
+        let entry = settled.as_ref().map(|diagnostics| CacheEntryRef {
+            diagnostics,
+            notebook: None,
+            rewrite: &Rewrite::Unchanged,
+            text: None,
+            unstable: None,
+        });
+        let landed = match rewrite {
+            Rewrite::Changed(kind) if pass.write_back() && !source_type.is_ipynb() => {
+                let own = resolved.key_prefix.key_for(
+                    &path.to_string_lossy(),
+                    kind.written().as_bytes(),
+                    source_type,
                 );
+                c.record_own_output(&own);
+                if let Some(entry) = &entry {
+                    c.insert(&own, entry);
+                }
+                Some(kind.written())
             }
+            Rewrite::Unchanged => Some(file.source_text()),
+            _ => None,
+        };
+        // A last trip landing no edit reports against the bytes it read, so
+        // its list is the one a `check` of the landed bytes reports. A trip
+        // whose edits cancel out reports fixes against the text between its
+        // batches, which that `check` never sees.
+        if let (Some(landed), Some(entry), Some(prefix)) =
+            (landed, &entry, &resolved.as_written_prefix)
+            && !has_format_change(entry.diagnostics)
+        {
+            c.insert(
+                &prefix.key_for(&path.to_string_lossy(), landed.as_bytes(), source_type),
+                entry,
+            );
         }
     }
     Processed { block, outcome }
@@ -412,7 +427,7 @@ fn run_and_assemble(
                 && !trips.capped
                 && unstable.is_none()
                 && !formatted.is_notebook()
-                && matches!(rewrite, Rewrite::Changed(_))
+                && matches!(rewrite, Rewrite::Changed(_) | Rewrite::Unchanged)
                 && formatted.refusals(resolved.pipeline.target()).is_empty()
             {
                 SETTLED.set(Some(diagnostics[trips.last_trip_at..].to_vec()));
@@ -473,7 +488,7 @@ mod tests {
     use crate::{
         cache::{Cache, RewriteKind},
         config::Config,
-        pipeline::Pipeline,
+        pipeline::{Pipeline, Sharing},
         rules::RuleId,
         testing::{
             GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, prefix_rule,
@@ -509,16 +524,27 @@ mod tests {
         Pipeline::from_rules(vec![Box::new(never_settles("widener"))])
     }
 
-    /// Writes `seed`, runs `pipeline` over it as a `format` run twice, the
-    /// landed bytes between the runs, and returns each run's outcome. Each
-    /// run opens the cache afresh, as the CLI does, so the second reads the
-    /// ledger the first appended to.
+    /// Writes `seed`, runs `pass` over it twice, the landed bytes between
+    /// the runs, and returns each run's outcome.
     fn landed_twice(resolved: impl Fn() -> Resolved, seed: &str, pass: Pass) -> [FileOutcome; 2] {
+        landed(|_| resolved(), seed, [pass; 2])
+    }
+
+    /// Writes `seed`, runs the first of `passes` over it and then the
+    /// second over the bytes the first landed, each under the resolution
+    /// `resolved` builds for it, and returns each run's outcome. Each run
+    /// opens the cache afresh, as the CLI does, so the second reads the
+    /// ledger the first appended to.
+    fn landed(
+        resolved: impl Fn(Pass) -> Resolved,
+        seed: &str,
+        [first, then]: [Pass; 2],
+    ) -> [FileOutcome; 2] {
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("a.py");
         fs_err::write(&path, seed).expect("writes the seed");
-        let run = || {
-            let resolver = ConfigResolver::over(resolved());
+        let run = |pass| {
+            let resolver = ConfigResolver::over(resolved(pass));
             let setup = RunSetup {
                 cache: Some(Cache::in_store(tmp.path().join("cache"))),
                 cwd: resolver.seed(&Config::default()),
@@ -527,7 +553,7 @@ mod tests {
             };
             process_path(&path, PySourceType::Python, &setup, pass)
         };
-        let first = run();
+        let first = run(first);
         if let FileOutcome::Done {
             rewrite: Rewrite::Changed(kind),
             ..
@@ -535,7 +561,7 @@ mod tests {
         {
             fs_err::write(&path, kind.written()).expect("lands the rewrite");
         }
-        [first, run()]
+        [first, run(then)]
     }
 
     #[test]
@@ -560,6 +586,54 @@ mod tests {
             } if diagnostics.is_empty(),
             "the run over the landed bytes reads the entry the first stored",
         );
+    }
+
+    #[rstest]
+    #[case::rewritten("a = 1\n")]
+    #[case::unchanged("c = 1\n")]
+    fn a_check_after_a_settled_format_reads_its_entry(#[case] seed: &str) {
+        let [_, check] = landed(
+            |pass| Resolved::anchored(stepping(2), pass.anchor()),
+            seed,
+            [Pass::Rewrite, CHECK],
+        );
+
+        assert_matches!(
+            &check,
+            FileOutcome::Done {
+                cached: true,
+                diagnostics,
+                ..
+            } if diagnostics.is_empty(),
+        );
+    }
+
+    #[test]
+    fn a_check_after_a_format_whose_last_trip_cancels_out_reads_no_entry() {
+        // Registered slugs, since the cache stores each format fix's
+        // message by its rule's slug.
+        let cancelling = || {
+            Pipeline::from_rules(vec![
+                Box::new(prefix_rule("align-colons", "x", "y")),
+                Box::new(prefix_rule("align-equals", "y", "x")),
+            ])
+            .sharing(Sharing::Never)
+        };
+
+        let [format, check] = landed(
+            |pass| Resolved::anchored(cancelling(), pass.anchor()),
+            "x = 1\n",
+            [Pass::Rewrite, CHECK],
+        );
+
+        assert_matches!(
+            &format,
+            FileOutcome::Done {
+                rewrite: Rewrite::Unchanged,
+                ..
+            }
+        );
+        assert_matches!(&check, FileOutcome::Done { cached: false, .. });
     }
 
     /// Runs `pass` over the file at `path` against the cache under `store`,

@@ -126,6 +126,29 @@ fn cache_misses_when_selection_changes_between_runs(
     assert_reselect_misses(seed_filter, query_filter, &path);
 }
 
+/// Warms an isolated cache with a `format` of a fresh `name` holding
+/// `source`, then asserts a `check` of the landed bytes reads the entry
+/// the format stored and renders as a cold `check` does.
+#[rstest]
+#[case::rewritten("misaligned.py", UNALIGNED, 0)]
+#[case::settled("settled.py", "x = 1\n", 0)]
+#[case::linted("lint_only.py", LINT_ONLY, 2)]
+fn cache_serves_a_check_after_format_from_the_settled_entry(
+    #[case] name: &str,
+    #[case] source: &str,
+    #[case] code: i32,
+) {
+    let (_dir, path) = fixture(name, source);
+    let (mut warm, _cache) = warmed_by(&path, &["format"], code);
+
+    let hit = warm.args(["--verbose", "check"]).arg(&path).assert();
+    let cold = prose().args(["check", "--no-cache"]).arg(&path).assert();
+
+    assert_eq!(hit.get_output().stdout, cold.get_output().stdout);
+    assert_eq!(hit.get_output().status, cold.get_output().status);
+    assert_stderr_has(&hit, "1 hits, 0 misses");
+}
+
 /// Seeds an isolated cache with one `format --diff` over a fresh fixture
 /// holding `source`, then asserts the warm run reproduces the cold patch
 /// byte for byte and reports the hit.
@@ -171,7 +194,7 @@ fn cache_serves_a_warm_diff_of_surviving_lint() {
 }
 
 #[test]
-fn cache_stores_only_the_entry_a_write_back_leaves_reachable() {
+fn cache_stores_only_the_entries_a_write_back_leaves_reachable() {
     let (dir, _changed) = fixture("changed.py", UNALIGNED);
     fs_err::write(dir.path().join("settled.py"), "x = 1\n").expect("writes");
     let (mut cmd, cache_dir) = prose_isolated();
@@ -182,7 +205,7 @@ fn cache_stores_only_the_entry_a_write_back_leaves_reachable() {
         .assert()
         .success();
 
-    assert_stdout_has(&assert, "entries: 2");
+    assert_stdout_has(&assert, "entries: 4");
 }
 
 #[rstest]
