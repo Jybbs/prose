@@ -12,7 +12,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use super::{
     Shedder,
-    chain::{Operand, operands},
+    chain::{Operand, divides, operands},
     measure::fold_edits,
     plan::{Candidate, break_depths, breaks_held_inside, shedding_inside},
 };
@@ -35,7 +35,7 @@ use crate::{
     source::Source,
 };
 
-impl Shedder<'_> {
+impl Shedder<'_, '_, '_> {
     /// True where a bracket this pass leaves standing still holds `pair`
     /// open, a bracket being a pair the source wrote rather than one the
     /// break adds.
@@ -106,7 +106,7 @@ impl Shedder<'_> {
         let range = candidate.expr.range();
         if let Some(landed) = self.landed
             && self
-                .simplified
+                .simplified()
                 .iter()
                 .any(|group| range.contains_range(blocks_span(group)))
         {
@@ -139,11 +139,19 @@ impl Shedder<'_> {
     /// The [`fold_edits`] closing each fractured argument list inside
     /// `candidate` that `reflow-calls` joins, ascending by start.
     fn argument_folds(&self, candidate: &Candidate) -> Vec<Edit> {
-        self.one_row
+        self.one_row()
             .joins(self.source, candidate.expr)
             .ranges()
             .flat_map(|range| fold_edits(self.source, range))
             .collect()
+    }
+
+    /// True where a break can possibly own `candidate`'s shape, checked
+    /// before computing line widths or forcing forecast tables.
+    pub(super) fn may_break(&self, candidate: &Candidate, candidates: &[Candidate]) -> bool {
+        !candidate.links
+            && divides(candidate.expr.into())
+            && !self.held_inside_a_bracket(candidate.pair, candidates)
     }
 
     /// The edits closing the soft breaks inside each operand of `chain`
@@ -180,7 +188,7 @@ impl Shedder<'_> {
                 let lead = operand.lead_width();
                 let width = settled_width(
                     self.source,
-                    self.padding,
+                    self.padding(),
                     operand.range,
                     display_width(&row),
                 );
@@ -235,7 +243,8 @@ impl Shedder<'_> {
         let chain = operands(self.source, candidate.expr, &sheds_pair)?;
         let indent = self.statement_indent(pair);
         let item = item_indent(indent);
-        let narrowing = narrowing_edits_within(self.source, candidate.expr, self.padding);
+        let padding = self.padding();
+        let narrowing = narrowing_edits_within(self.source, candidate.expr, padding);
         let joined = apply_inline_edits(
             self.source,
             inner,
@@ -243,7 +252,7 @@ impl Shedder<'_> {
         );
         let text = match folded_line_form(self.source, candidate.expr, &joined).filter(|row| {
             !candidate.stacks
-                && item + settled_width(self.source, self.padding, inner, display_width(row))
+                && item + settled_width(self.source, padding, inner, display_width(row))
                     <= self.code_line_length
         }) {
             Some(row) => wrapped(self.source, &row, indent),
