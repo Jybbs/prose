@@ -51,15 +51,6 @@ pub(super) fn keeps_order(source: &Source, dict: &ExprDict) -> bool {
     has_keep_marker(source, dict) || !source.lookup_dicts().contains(&dict.range())
 }
 
-/// Rewrites a dict literal's items span. Returns `Some((span, text))`
-/// when reordering, partition, or any nested reorder folded from `edits`
-/// produces text different from the source slice. Returns `None` for
-/// empty dicts, single-item dicts, a dict [`keeps_order`] holds, and
-/// any already-canonical case. `edits` are the leaf edits collected
-/// from the dict's descendants, folded into each item block. A
-/// multi-line dict the sort reorders takes its blank lines from
-/// [`partition_divider_slots`], whereas one it leaves in order keeps the
-/// gaps its source writes.
 /// True where every contiguous keyed run of `items` already sits in
 /// non-decreasing [`dict_sort_key`] order.
 fn dict_runs_sorted(source: &Source, items: &[DictItem]) -> bool {
@@ -80,6 +71,15 @@ fn dict_runs_sorted(source: &Source, items: &[DictItem]) -> bool {
     true
 }
 
+/// Rewrites a dict literal's items span. Returns `Some((span, text))`
+/// when reordering, partition, or any nested reorder folded from `edits`
+/// produces text different from the source slice. Returns `None` for
+/// empty dicts, single-item dicts, a dict [`keeps_order`] holds, and
+/// any already-canonical case. `edits` are the leaf edits collected
+/// from the dict's descendants, folded into each item block. A
+/// multi-line dict the sort reorders takes its blank lines from
+/// [`partition_divider_slots`], whereas one it leaves in order keeps the
+/// gaps its source writes.
 pub(super) fn rewrite_dict_text(
     source: &Source,
     d: &ExprDict,
