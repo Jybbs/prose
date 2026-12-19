@@ -22,7 +22,7 @@ The default format prints each diagnostic as a rustc-style snippet, where a care
 
 A notebook diagnostic prints under a `cell N` header against that cell's own source, with the caret positioned within the cell.
 
-The snippets are rendered by [**`annotate-snippets`**](https://docs.rs/annotate-snippets/) and the color by [**`anstream`**](https://docs.rs/anstream/), so the global `--color` flag controls the ANSI sequences.
+The snippets take the layout and styles of [**`annotate-snippets`**](https://docs.rs/annotate-snippets/), and the color is written by [**`anstream`**](https://docs.rs/anstream/), so the global `--color` flag controls the ANSI sequences.
 
 ## `json`
 
