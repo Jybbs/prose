@@ -15,8 +15,9 @@
 //! text as it read it, one settles it, or the eight a run allows have
 //! each edited. A trip opening at the first rule settles it by reading
 //! again, before it ends, each rule an edit reaches through the
-//! dependency column, and ends the run once a pass leaves the text it
-//! read unchanged. The settle check re-applies the enabled rules to a
+//! registry's reopening and dependency declarations, and ends the run
+//! once no marks remain or a pass leaves the text it read unchanged. The
+//! settle check re-applies the enabled rules to a
 //! completed run's output and names every rule still editing it, a
 //! `format` run making it only where its last trip edited and re-applying
 //! only the rules that edited on some trip.
@@ -258,13 +259,15 @@ impl Pipeline {
             if entry.is_none_or(|before| source.text() == before.source_text()) {
                 return Ok((source, Some(pass_at)));
             }
-            let Some(first) = dirty
-                .iter()
-                .position(|&marked| marked)
-                .filter(|_| reruns < rerun_limit)
-            else {
-                return Ok((source, None));
+            let Some(first) = dirty.iter().position(|&marked| marked) else {
+                return Ok((
+                    source,
+                    marks.map(|_| diagnostics.as_deref().map_or(0, Vec::len)),
+                ));
             };
+            if reruns >= rerun_limit {
+                return Ok((source, None));
+            }
             opening = None;
             reruns += 1;
             next = first;

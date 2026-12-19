@@ -155,7 +155,7 @@ fn restoring_an_earlier_pass_input_still_takes_the_confirming_trip() {
 fn reruns_spend_the_runs_budget_and_leave_a_full_confirming_trip() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let pipeline = Pipeline::from_rules(vec![
-        Box::new(never_settles("align-comments")),
+        Box::new(never_settles("prefer-fstring")),
         capturing(&seen, "bare-imports", Vec::new()),
     ])
     .trips(3);
@@ -300,4 +300,50 @@ fn the_default_rules_print_what_one_trip_settles_as_it_prints_it(
         assert_eq!(settled.text(), expected.replace('\n', newline));
         assert!(!trips.capped);
     }
+}
+
+#[test]
+fn non_reopening_self_settling_rules_settle_in_pass_zero_preserving_last_trip_at() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let config = Config::default();
+    let pipeline = Pipeline::from_rules(vec![
+        capturing(&seen, "reflow-parentheses", Vec::new()),
+        Box::new(AlignEquals::from_config(&config)),
+    ]);
+
+    let (formatted, diagnostics, trips) = pipeline
+        .run(parse("a = 1\nlonger = 2\n"))
+        .expect("the run settles");
+
+    assert_eq!(formatted.text(), "a      = 1\nlonger = 2\n");
+    assert!(!trips.capped);
+    assert_eq!(captured(&seen).len(), 1, "no pass-1 rerun of upstream rule");
+    assert_eq!(trips.last_trip_at, diagnostics.len());
+}
+
+#[test]
+fn reopening_collection_join_still_reruns_reflow_calls_in_one_trip() {
+    let config = Config {
+        code_line_length: std::num::NonZeroUsize::new(40),
+        ..Config::default()
+    };
+    let pipeline = Pipeline::with_filters(
+        &config,
+        &[
+            RuleId::from("reflow-calls"),
+            RuleId::from("reflow-collections"),
+        ],
+        &[],
+    )
+    .trips(3);
+    let src = "value = [x for x in f(\n)][fetch(\n  \"text\", alpha, k2=beta\n    )]\n";
+
+    let (formatted, _, trips) = pipeline.run(parse(src)).expect("the run settles");
+
+    assert_eq!(
+        formatted.text(),
+        "value = [x for x in f()][fetch(\n    \"text\",\n    alpha,\n    k2=beta\n)]\n",
+    );
+    assert!(!trips.capped);
+    assert!(pipeline.unsettled(&formatted).is_empty());
 }

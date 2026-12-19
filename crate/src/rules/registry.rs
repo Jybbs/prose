@@ -151,10 +151,11 @@ pub(crate) trait Rule: fmt::Debug + Send + Sync {
 /// [`Pipeline::with_filters`] from a registry table. Each row leads
 /// with the rule's kebab-case slug, then its `[tool.prose.rules]`
 /// field name, config sub-table type, rule struct, the slugs it must
-/// run behind, and the slugs it shares a splice with. The slug is the
-/// single source consumed by `RuleId::from_str`, the
-/// `[tool.prose.rules.<slug>]` section name, the
-/// `# prose: ignore[<slug>]` directive, and `--select` / `--ignore`.
+/// run behind, the subset of those dependencies its edits can reopen,
+/// whether the rule settles its own output in one pass, and the slugs
+/// it shares a splice with. The slug is the single source consumed by
+/// `RuleId::from_str`, the `[tool.prose.rules.<slug>]` section name,
+/// the `# prose: ignore[<slug>]` directive, and `--select` / `--ignore`.
 /// Each rule's type declares its one-line imperative as `MESSAGE`,
 /// whether its edits leave every binding standing as
 /// `PRESERVES_BINDINGS`, and whether its output parses to the tree its
@@ -165,12 +166,17 @@ pub(crate) trait Rule: fmt::Debug + Send + Sync {
 /// Row order is pipeline order.
 ///
 /// The macro asserts at compile time that each slug is kebab-case and
-/// unique across rows and that every dependency and shared splice
-/// names a rule seated earlier, and emits a `pub(crate) const SLUG:
-/// RuleId` on each rule type, which `id()` returns as `Self::SLUG`.
+/// unique across rows, that every dependency and shared splice names a
+/// rule seated earlier, and that every reopening edge names an entry in
+/// the rule's own dependency column, and emits a `pub(crate) const
+/// SLUG: RuleId` on each rule type, which `id()` returns as
+/// `Self::SLUG`.
 macro_rules! register_rules {
     ($($slug:literal: $field:ident: $config:ty => $ty:ident
-        => [$($after:literal),*] => [$($shares:literal),*]),* $(,)?) => {
+        => [$($after:literal),*]
+        => [$($reopens:literal),*]
+        => $settles_alone:literal
+        => [$($shares:literal),*]),* $(,)?) => {
         pub(crate) const KNOWN_IDS: &[RuleId] = &[
             $(RuleId($slug)),*
         ];
@@ -189,6 +195,14 @@ macro_rules! register_rules {
         /// indexed alongside [`KNOWN_IDS`].
         const PRESERVES_TREE: &[bool] = &[$($ty::PRESERVES_TREE),*];
 
+        /// The earlier dependencies each rule's edits can reopen,
+        /// indexed alongside [`KNOWN_IDS`].
+        const REOPENS: &[&[&str]] = &[$(&[$($reopens),*]),*];
+
+        /// Whether each rule settles its own output in a single pass,
+        /// indexed alongside [`KNOWN_IDS`].
+        const SETTLES_ALONE: &[bool] = &[$($settles_alone),*];
+
         /// The slugs each rule shares a splice and a parse with,
         /// indexed alongside [`KNOWN_IDS`].
         const SHARES: &[&[&str]] = &[$(&[$($shares),*]),*];
@@ -197,6 +211,16 @@ macro_rules! register_rules {
         $($(const _: () = assert!(
             precedes($after, $slug),
             concat!("`", $after, "` must be registered before `", $slug, "`"),
+        );)*)*
+
+        // Asserts each declared reopening edge appears in the rule's
+        // own dependency column.
+        $($(const _: () = assert!(
+            reopens_cleanly($slug, $reopens),
+            concat!(
+                "`", $slug, "` cannot reopen `", $reopens,
+                "`, which must appear in its dependency column",
+            ),
         );)*)*
 
         // Asserts each shared splice names a rule seated earlier and
@@ -351,50 +375,50 @@ macro_rules! register_rules {
 }
 
 register_rules! {
-    "shed-backslash-continuations": shed_backslash_continuations: ToggleOnly                 => ShedBackslashContinuations => [] => [],
-    "normalize-literals":           normalize_literals:           NormalizeLiteralsConfig    => NormalizeLiterals          => [] => ["shed-backslash-continuations"],
-    "prune-inert-imports":          prune_inert_imports:          PruneInertImportsConfig    => PruneInertImports          => ["shed-backslash-continuations", "normalize-literals"] => [],
-    "strip-none-return":            strip_none_return:            ToggleOnly                 => StripNoneReturn            => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports"],
-    "modernize-annotations":        modernize_annotations:        ModernizeAnnotationsConfig => ModernizeAnnotations       => [] => ["strip-none-return"],
-    "strip-trailing-commas":        strip_trailing_commas:        ToggleOnly                 => StripTrailingCommas        => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations"],
-    "normalize-comparisons":        normalize_comparisons:        NormalizeComparisonsConfig => NormalizeComparisons       => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas"],
-    "reflow-parentheses":           reflow_parentheses:           ToggleOnly                 => ReflowParentheses          => ["shed-backslash-continuations", "normalize-literals", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons"] => ["prune-inert-imports", "strip-none-return"],
-    "shed-redundant-base":          shed_redundant_base:          ToggleOnly                 => ShedRedundantBase          => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses"],
-    "simplify-comprehensions":      simplify_comprehensions:      ToggleOnly                 => SimplifyComprehensions     => ["reflow-parentheses"] => ["strip-none-return", "shed-redundant-base"],
-    "frame-docstrings":             frame_docstrings:             ToggleOnly                 => FrameDocstrings            => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions"],
-    "expand-docstrings":            expand_docstrings:            ToggleOnly                 => ExpandDocstrings           => ["frame-docstrings"] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions"],
-    "group-imports":                group_imports:                ToggleOnly                 => GroupImports               => [] => ["shed-backslash-continuations", "normalize-literals", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings"],
-    "shed-super-args":              shed_super_args:              ToggleOnly                 => ShedSuperArgs              => [] => ["normalize-literals", "reflow-parentheses", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "stack-method-chains":          stack_method_chains:          StackMethodChainsConfig    => StackMethodChains          => ["reflow-parentheses"] => ["prune-inert-imports", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "reflow-calls":                 reflow_calls:                 ReflowCallsConfig          => ReflowCalls                => ["shed-backslash-continuations", "modernize-annotations", "reflow-parentheses", "simplify-comprehensions", "shed-super-args", "stack-method-chains"] => ["prune-inert-imports", "strip-none-return", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "reflow-signatures":            reflow_signatures:            ReflowSignaturesConfig     => ReflowSignatures           => ["strip-none-return", "modernize-annotations", "reflow-parentheses"] => ["prune-inert-imports", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "group-imports", "shed-super-args", "stack-method-chains", "reflow-calls"],
-    "reflow-collections":           reflow_collections:           ReflowCollectionsConfig    => ReflowCollections          => ["modernize-annotations", "simplify-comprehensions", "stack-method-chains", "reflow-calls", "reflow-signatures"] => ["prune-inert-imports", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "prefer-fstring":               prefer_fstring:               PreferFstringConfig        => PreferFstring              => ["normalize-literals", "reflow-collections"] => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "stack-adjacent-strings":       stack_adjacent_strings:       ToggleOnly                 => StackAdjacentStrings       => ["stack-method-chains", "reflow-collections", "reflow-calls", "reflow-signatures"] => ["frame-docstrings", "expand-docstrings"],
-    "reflow-spanning-parentheses":  reflow_spanning_parentheses:  ToggleOnly                 => ReflowSpanningParentheses  => ["reflow-parentheses", "stack-adjacent-strings"] => [],
-    "align-match-case":             align_match_case:             AlignmentConfig            => AlignMatchCase             => ["strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses"] => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
-    "reflow-imports":               reflow_imports:               ReflowImportsConfig        => ReflowImports              => ["shed-backslash-continuations", "prune-inert-imports", "modernize-annotations", "group-imports"] => ["strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "shed-super-args", "stack-method-chains", "reflow-calls", "reflow-signatures", "reflow-collections", "prefer-fstring"],
-    "band-constants":               band_constants:               BandConstantsConfig        => BandConstants              => ["simplify-comprehensions", "prefer-fstring", "reflow-imports"] => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "align-match-case"],
-    "alphabetize-siblings":         alphabetize_siblings:         AlphabetizeSiblingsConfig  => AlphabetizeSiblings        => ["normalize-literals", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "frame-docstrings", "expand-docstrings", "stack-method-chains", "reflow-collections", "reflow-calls", "reflow-signatures", "reflow-imports", "band-constants"] => ["shed-redundant-base", "align-match-case"],
-    "space-statements":             space_statements:             ToggleOnly                 => SpaceStatements            => ["prune-inert-imports", "modernize-annotations", "group-imports", "alphabetize-siblings", "band-constants"] => ["shed-redundant-base", "align-match-case"],
-    "align-imports":                align_imports:                AlignmentConfig            => AlignImports               => ["modernize-annotations", "reflow-imports", "alphabetize-siblings", "band-constants", "space-statements"] => ["shed-redundant-base", "align-match-case"],
-    "align-colons":                 align_colons:                 AlignColonsConfig          => AlignColons                => ["modernize-annotations", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "reflow-collections", "reflow-signatures", "stack-adjacent-strings", "alphabetize-siblings", "band-constants"] => ["shed-redundant-base", "space-statements", "align-imports"],
-    "wrap-docstrings":              wrap_docstrings:              ToggleOnly                 => WrapDocstrings             => ["frame-docstrings", "expand-docstrings", "align-colons"] => ["shed-redundant-base", "align-match-case", "space-statements", "align-imports"],
-    "align-equals":                 align_equals:                 AlignmentConfig            => AlignEquals                => ["modernize-annotations", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "reflow-collections", "prefer-fstring", "alphabetize-siblings", "band-constants", "align-colons"] => ["shed-redundant-base", "align-match-case", "space-statements", "align-imports", "wrap-docstrings"],
-    "align-comparisons":            align_comparisons:            AlignmentConfig            => AlignComparisons           => ["reflow-parentheses", "reflow-spanning-parentheses", "normalize-comparisons", "reflow-calls", "reflow-collections"] => ["prune-inert-imports", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports", "prefer-fstring", "reflow-imports", "band-constants", "alphabetize-siblings", "space-statements", "align-imports", "align-colons", "wrap-docstrings", "align-equals"],
-    "strip-stranded-padding":       strip_stranded_padding:       ToggleOnly                 => StripStrandedPadding       => ["reflow-parentheses", "reflow-spanning-parentheses", "align-match-case", "align-imports", "align-colons", "align-equals", "align-comparisons"] => ["shed-redundant-base", "wrap-docstrings"],
-    "normalize-comment-spacing":    normalize_comment_spacing:    ToggleOnly                 => NormalizeCommentSpacing    => [] => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "group-imports", "shed-super-args", "stack-method-chains", "reflow-calls", "reflow-signatures", "reflow-collections", "prefer-fstring", "align-match-case", "reflow-imports", "band-constants", "alphabetize-siblings", "space-statements", "align-imports", "align-colons", "wrap-docstrings", "align-equals", "align-comparisons", "strip-stranded-padding"],
-    "align-comments":               align_comments:               AlignmentConfig            => AlignComments              => ["strip-trailing-commas", "strip-stranded-padding", "normalize-comment-spacing"] => ["shed-redundant-base", "wrap-docstrings"],
-    "bare-imports":                 bare_imports:                 BareImportsConfig          => BareImports                => [] => [],
-    "miscased-constants":           miscased_constants:           MiscasedConstantsConfig    => MiscasedConstants          => [] => [],
-    "reassigned-constants":         reassigned_constants:         ReassignedConstantsConfig  => ReassignedConstants        => [] => [],
-    "step-narration":               step_narration:               ToggleOnly                 => StepNarration              => [] => [],
-    "inlinable-bindings":           inlinable_bindings:           InlinableBindingsConfig    => InlinableBindings          => [] => [],
-    "unsorted-positionals":         unsorted_positionals:         ToggleOnly                 => UnsortedPositionals        => [] => [],
-    "signature-annotations":        signature_annotations:        ToggleOnly                 => SignatureAnnotations       => [] => [],
-    "restated-types":               restated_types:               ToggleOnly                 => RestatedTypes              => ["frame-docstrings", "expand-docstrings", "wrap-docstrings"] => [],
-    "line-overflow":                line_overflow:                LineOverflowConfig         => LineOverflow               => ["strip-stranded-padding", "normalize-comment-spacing", "align-comments"] => [],
-    "inert-directives":             inert_directives:             ToggleOnly                 => InertDirectives            => [] => [],
+    "shed-backslash-continuations": shed_backslash_continuations: ToggleOnly                 => ShedBackslashContinuations => [] => [] => true => [],
+    "normalize-literals":           normalize_literals:           NormalizeLiteralsConfig    => NormalizeLiterals          => [] => [] => true => ["shed-backslash-continuations"],
+    "prune-inert-imports":          prune_inert_imports:          PruneInertImportsConfig    => PruneInertImports          => ["shed-backslash-continuations", "normalize-literals"] => [] => true => [],
+    "strip-none-return":            strip_none_return:            ToggleOnly                 => StripNoneReturn            => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports"],
+    "modernize-annotations":        modernize_annotations:        ModernizeAnnotationsConfig => ModernizeAnnotations       => [] => [] => true => ["strip-none-return"],
+    "strip-trailing-commas":        strip_trailing_commas:        ToggleOnly                 => StripTrailingCommas        => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations"],
+    "normalize-comparisons":        normalize_comparisons:        NormalizeComparisonsConfig => NormalizeComparisons       => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas"],
+    "reflow-parentheses":           reflow_parentheses:           ToggleOnly                 => ReflowParentheses          => ["shed-backslash-continuations", "normalize-literals", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons"] => [] => true => ["prune-inert-imports", "strip-none-return"],
+    "shed-redundant-base":          shed_redundant_base:          ToggleOnly                 => ShedRedundantBase          => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses"],
+    "simplify-comprehensions":      simplify_comprehensions:      ToggleOnly                 => SimplifyComprehensions     => ["reflow-parentheses"] => [] => false => ["strip-none-return", "shed-redundant-base"],
+    "frame-docstrings":             frame_docstrings:             ToggleOnly                 => FrameDocstrings            => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions"],
+    "expand-docstrings":            expand_docstrings:            ToggleOnly                 => ExpandDocstrings           => ["frame-docstrings"] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "modernize-annotations", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions"],
+    "group-imports":                group_imports:                ToggleOnly                 => GroupImports               => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings"],
+    "shed-super-args":              shed_super_args:              ToggleOnly                 => ShedSuperArgs              => [] => [] => true => ["normalize-literals", "reflow-parentheses", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "stack-method-chains":          stack_method_chains:          StackMethodChainsConfig    => StackMethodChains          => ["reflow-parentheses"] => [] => true => ["prune-inert-imports", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "reflow-calls":                 reflow_calls:                 ReflowCallsConfig          => ReflowCalls                => ["shed-backslash-continuations", "modernize-annotations", "reflow-parentheses", "simplify-comprehensions", "shed-super-args", "stack-method-chains"] => [] => true => ["prune-inert-imports", "strip-none-return", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "reflow-signatures":            reflow_signatures:            ReflowSignaturesConfig     => ReflowSignatures           => ["strip-none-return", "modernize-annotations", "reflow-parentheses"] => [] => true => ["prune-inert-imports", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "group-imports", "shed-super-args", "stack-method-chains", "reflow-calls"],
+    "reflow-collections":           reflow_collections:           ReflowCollectionsConfig    => ReflowCollections          => ["modernize-annotations", "simplify-comprehensions", "stack-method-chains", "reflow-calls", "reflow-signatures"] => ["stack-method-chains", "reflow-calls", "reflow-signatures"] => true => ["prune-inert-imports", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "prefer-fstring":               prefer_fstring:               PreferFstringConfig        => PreferFstring              => ["normalize-literals", "reflow-collections"] => ["normalize-literals", "reflow-collections"] => false => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "stack-adjacent-strings":       stack_adjacent_strings:       ToggleOnly                 => StackAdjacentStrings       => ["stack-method-chains", "reflow-collections", "reflow-calls", "reflow-signatures"] => ["stack-method-chains", "reflow-collections", "reflow-calls", "reflow-signatures"] => true => ["frame-docstrings", "expand-docstrings"],
+    "reflow-spanning-parentheses":  reflow_spanning_parentheses:  ToggleOnly                 => ReflowSpanningParentheses  => ["reflow-parentheses", "stack-adjacent-strings"] => ["reflow-parentheses", "stack-adjacent-strings"] => true => [],
+    "align-match-case":             align_match_case:             AlignmentConfig            => AlignMatchCase             => ["strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses"] => [] => true => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports"],
+    "reflow-imports":               reflow_imports:               ReflowImportsConfig        => ReflowImports              => ["shed-backslash-continuations", "prune-inert-imports", "modernize-annotations", "group-imports"] => [] => true => ["strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "shed-super-args", "stack-method-chains", "reflow-calls", "reflow-signatures", "reflow-collections", "prefer-fstring"],
+    "band-constants":               band_constants:               BandConstantsConfig        => BandConstants              => ["simplify-comprehensions", "prefer-fstring", "reflow-imports"] => [] => true => ["shed-redundant-base", "frame-docstrings", "expand-docstrings", "align-match-case"],
+    "alphabetize-siblings":         alphabetize_siblings:         AlphabetizeSiblingsConfig  => AlphabetizeSiblings        => ["normalize-literals", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "frame-docstrings", "expand-docstrings", "stack-method-chains", "reflow-collections", "reflow-calls", "reflow-signatures", "reflow-imports", "band-constants"] => [] => true => ["shed-redundant-base", "align-match-case"],
+    "space-statements":             space_statements:             ToggleOnly                 => SpaceStatements            => ["prune-inert-imports", "modernize-annotations", "group-imports", "alphabetize-siblings", "band-constants"] => [] => true => ["shed-redundant-base", "align-match-case"],
+    "align-imports":                align_imports:                AlignmentConfig            => AlignImports               => ["modernize-annotations", "reflow-imports", "alphabetize-siblings", "band-constants", "space-statements"] => [] => true => ["shed-redundant-base", "align-match-case"],
+    "align-colons":                 align_colons:                 AlignColonsConfig          => AlignColons                => ["modernize-annotations", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "reflow-collections", "reflow-signatures", "stack-adjacent-strings", "alphabetize-siblings", "band-constants"] => [] => true => ["shed-redundant-base", "space-statements", "align-imports"],
+    "wrap-docstrings":              wrap_docstrings:              ToggleOnly                 => WrapDocstrings             => ["frame-docstrings", "expand-docstrings", "align-colons"] => [] => true => ["shed-redundant-base", "align-match-case", "space-statements", "align-imports"],
+    "align-equals":                 align_equals:                 AlignmentConfig            => AlignEquals                => ["modernize-annotations", "strip-trailing-commas", "reflow-parentheses", "reflow-spanning-parentheses", "reflow-collections", "prefer-fstring", "alphabetize-siblings", "band-constants", "align-colons"] => [] => true => ["shed-redundant-base", "align-match-case", "space-statements", "align-imports", "wrap-docstrings"],
+    "align-comparisons":            align_comparisons:            AlignmentConfig            => AlignComparisons           => ["reflow-parentheses", "reflow-spanning-parentheses", "normalize-comparisons", "reflow-calls", "reflow-collections"] => [] => true => ["prune-inert-imports", "shed-redundant-base", "frame-docstrings", "expand-docstrings", "group-imports", "prefer-fstring", "reflow-imports", "band-constants", "alphabetize-siblings", "space-statements", "align-imports", "align-colons", "wrap-docstrings", "align-equals"],
+    "strip-stranded-padding":       strip_stranded_padding:       ToggleOnly                 => StripStrandedPadding       => ["reflow-parentheses", "reflow-spanning-parentheses", "align-match-case", "align-imports", "align-colons", "align-equals", "align-comparisons"] => [] => true => ["shed-redundant-base", "wrap-docstrings"],
+    "normalize-comment-spacing":    normalize_comment_spacing:    ToggleOnly                 => NormalizeCommentSpacing    => [] => [] => true => ["shed-backslash-continuations", "normalize-literals", "prune-inert-imports", "strip-none-return", "strip-trailing-commas", "normalize-comparisons", "reflow-parentheses", "shed-redundant-base", "simplify-comprehensions", "frame-docstrings", "expand-docstrings", "group-imports", "shed-super-args", "stack-method-chains", "reflow-calls", "reflow-signatures", "reflow-collections", "prefer-fstring", "align-match-case", "reflow-imports", "band-constants", "alphabetize-siblings", "space-statements", "align-imports", "align-colons", "wrap-docstrings", "align-equals", "align-comparisons", "strip-stranded-padding"],
+    "align-comments":               align_comments:               AlignmentConfig            => AlignComments              => ["strip-trailing-commas", "strip-stranded-padding", "normalize-comment-spacing"] => [] => true => ["shed-redundant-base", "wrap-docstrings"],
+    "bare-imports":                 bare_imports:                 BareImportsConfig          => BareImports                => [] => [] => true => [],
+    "miscased-constants":           miscased_constants:           MiscasedConstantsConfig    => MiscasedConstants          => [] => [] => true => [],
+    "reassigned-constants":         reassigned_constants:         ReassignedConstantsConfig  => ReassignedConstants        => [] => [] => true => [],
+    "step-narration":               step_narration:               ToggleOnly                 => StepNarration              => [] => [] => true => [],
+    "inlinable-bindings":           inlinable_bindings:           InlinableBindingsConfig    => InlinableBindings          => [] => [] => true => [],
+    "unsorted-positionals":         unsorted_positionals:         ToggleOnly                 => UnsortedPositionals        => [] => [] => true => [],
+    "signature-annotations":        signature_annotations:        ToggleOnly                 => SignatureAnnotations       => [] => [] => true => [],
+    "restated-types":               restated_types:               ToggleOnly                 => RestatedTypes              => ["frame-docstrings", "expand-docstrings", "wrap-docstrings"] => [] => true => [],
+    "line-overflow":                line_overflow:                LineOverflowConfig         => LineOverflow               => ["strip-stranded-padding", "normalize-comment-spacing", "align-comments"] => [] => true => [],
+    "inert-directives":             inert_directives:             ToggleOnly                 => InertDirectives            => [] => [] => true => [],
 }
 
 /// The slugs the rule named `slug` must run behind, empty for a rule
@@ -475,9 +499,10 @@ pub(crate) fn shares_of(ids: &[RuleId]) -> Vec<Vec<usize>> {
 }
 
 /// For each of `ids` in order, the positions in `ids` that read again
-/// once its rule lands edits: its own, each whose dependency column
-/// [reaches](runs_behind) it, and each its own column names. `None`
-/// where an id sits outside the registry, which has no column to read.
+/// once its rule lands edits: its own where the rule does not settle
+/// alone, each whose dependency column [reaches](runs_behind) it, and
+/// each its reopening column names. `None` where an id sits outside
+/// the registry, which has no column to read.
 pub fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
     let seats = ids
         .iter()
@@ -491,9 +516,9 @@ pub fn reruns_of(ids: &[RuleId]) -> Option<Vec<Vec<usize>>> {
                 ids.iter()
                     .enumerate()
                     .positions(|(reader, id)| {
-                        reader == writer
+                        (reader == writer && !SETTLES_ALONE[seat])
                             || REACHES[seats[reader]][seat]
-                            || PIPELINE_DEPENDENCIES[seat].contains(&id.as_str())
+                            || REOPENS[seat].contains(&id.as_str())
                     })
                     .collect()
             })
@@ -527,6 +552,23 @@ pub fn preserves_tree(slug: &str) -> bool {
 /// declared column.
 pub fn runs_behind(later: &str, earlier: &str) -> bool {
     slug_index(later).is_some_and(|seat| reaches(seat, earlier))
+}
+
+/// Whether `later` may declare a reopening edge on `earlier`: `later`
+/// is registered and `earlier` appears in `later`'s dependency column.
+pub(super) const fn reopens_cleanly(later: &str, earlier: &str) -> bool {
+    let Some(seat) = slug_index(later) else {
+        return false;
+    };
+    let column = PIPELINE_DEPENDENCIES[seat];
+    let mut i = 0;
+    while i < column.len() {
+        if slug_bytes_equal(column[i].as_bytes(), earlier.as_bytes()) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether `later` may declare a shared splice with `earlier`: both
@@ -678,16 +720,30 @@ mod tests {
         assert_eq!(preserves_tree(slug), expected);
     }
 
+    #[rstest]
+    #[case("reflow-collections", "reflow-calls", true)]
+    #[case("reflow-collections", "align-equals", false)]
+    #[case("align-equals", "reflow-collections", true)]
+    #[case("not-a-rule", "reflow-calls", false)]
+    fn reopens_cleanly_checks_the_dependency_column(
+        #[case] later: &str,
+        #[case] earlier: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(reopens_cleanly(later, earlier), expected);
+    }
+
     #[test]
-    fn reruns_of_follows_each_dependency_column_in_pipeline_order() {
+    fn reruns_of_follows_each_reopening_column_in_pipeline_order() {
         let ids = KNOWN_IDS.iter().rev().copied().collect_vec();
         let reruns = reruns_of(&ids).expect("every id is registered");
         for (writer, readers) in ids.iter().zip(reruns) {
+            let seat = slug_index(writer.as_str()).expect("writer is registered");
             let expected = ids
                 .iter()
                 .positions(|reader| {
-                    reader == writer
-                        || dependencies_of(writer.as_str()).contains(&reader.as_str())
+                    (reader == writer && !SETTLES_ALONE[seat])
+                        || REOPENS[seat].contains(&reader.as_str())
                         || dependencies_of(reader.as_str()).iter().any(|&parent| {
                             parent == writer.as_str() || runs_behind(parent, writer.as_str())
                         })
@@ -698,8 +754,8 @@ mod tests {
     }
 
     #[test]
-    fn reruns_of_reaches_a_reader_transitively_and_a_dependency_directly() {
-        let ids = [
+    fn reruns_of_reaches_a_reader_transitively_and_a_reopened_dependency_directly() {
+        let transitive = [
             RuleId::from("reflow-parentheses"),
             RuleId::from("align-comments"),
         ];
@@ -707,7 +763,17 @@ mod tests {
             !dependencies_of("align-comments").contains(&"reflow-parentheses"),
             "the direct column does not name it",
         );
-        assert_eq!(reruns_of(&ids), Some(vec![vec![0, 1], vec![1]]));
+        assert_eq!(reruns_of(&transitive), Some(vec![vec![1], vec![]]));
+
+        let reopened = [
+            RuleId::from("reflow-calls"),
+            RuleId::from("reflow-collections"),
+            RuleId::from("prefer-fstring"),
+        ];
+        assert_eq!(
+            reruns_of(&reopened),
+            Some(vec![vec![1, 2], vec![0, 2], vec![1, 2]])
+        );
     }
 
     #[test]
