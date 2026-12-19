@@ -25,18 +25,20 @@ use crate::{
         tiering::Annotations,
         walk::for_each_annotation,
     },
-    rules::{alphabetize_siblings::AlphabetizeSiblings, band_constants::BandConstants},
+    rules::{alphabetize_siblings::seat_module_definitions, band_constants::BandConstants},
     source::Source,
 };
 
 /// The test deciding whether `from __future__ import annotations` is
 /// inert under the definition sort and the target a pipeline runs, read
-/// by `prune-inert-imports` to drop the directive and by `band-constants`
-/// to seat a body the directive stays in.
-#[derive(Clone, Debug, PartialEq)]
+/// by `prune-inert-imports` to drop the directive and by
+/// `band-constants` and `alphabetize-siblings` to seat a body the
+/// directive stays in.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DirectiveGate {
-    /// The rule sorting the module's definitions, `None` where none sort.
-    sort: Option<AlphabetizeSiblings>,
+    /// How `alphabetize-siblings` groups module-level functions while
+    /// sorting definitions, `None` where definitions keep their order.
+    group_methods: Option<bool>,
     /// The target whose builtins a name resolves to.
     target: Option<PythonVersion>,
 }
@@ -44,10 +46,33 @@ pub(crate) struct DirectiveGate {
 impl DirectiveGate {
     pub(super) fn from_config(config: &Config) -> Self {
         Self {
-            sort: (config.alphabetize_siblings_enabled()
+            group_methods: (config.alphabetize_siblings_enabled()
                 && config.rules.alphabetize_siblings.sort_definitions)
-                .then(|| AlphabetizeSiblings::from_config(config)),
+                .then_some(config.rules.alphabetize_siblings.group_methods),
             target: config.target_version,
+        }
+    }
+
+    /// The timing of the annotations of `source`'s module under
+    /// `target`. A module whose future import `prune-inert-imports`
+    /// would drop once the order seated at the stringified timing
+    /// leaves it inert reads at the timing it takes without the import,
+    /// keeping the order that holds the import.
+    pub(crate) fn annotations(
+        directive: Option<Self>,
+        source: &Source,
+        bands: Option<&BandConstants>,
+        target: Option<PythonVersion>,
+    ) -> Annotations {
+        match Annotations::of(&source.ast().body, target) {
+            Annotations::Stringified
+                if directive.is_some_and(|gate| {
+                    Self::drops_from(source) && gate.clears(source, bands, Annotations::Stringified)
+                }) =>
+            {
+                Annotations::under(target)
+            }
+            timing => timing,
         }
     }
 
@@ -139,8 +164,8 @@ impl<'a> Resolution<'a> {
         let mut order = bands
             .and_then(|band| band.forecast(source, body, source.module_range(), timing))
             .map_or_else(|| (0..body.len()).collect(), |bands| bands.order);
-        if let Some(sort) = &gate.sort {
-            sort_definitions(&mut order, body, &sort.module_order(source, timing));
+        if let Some(group_methods) = gate.group_methods {
+            seat_module_definitions(source, &mut order, timing, group_methods);
         }
         Self {
             analysis: source.binding_analysis(),
@@ -168,7 +193,7 @@ impl<'a> Resolution<'a> {
         {
             return true;
         }
-        !(self.gate.sort.is_some() && binds_a_definition(self.analysis, name))
+        !(self.gate.group_methods.is_some() && binds_a_definition(self.analysis, name))
             && self
                 .analysis
                 .first_unconditional_write(name)
@@ -239,29 +264,12 @@ fn slot_of(body: &[Stmt], offset: TextSize) -> usize {
         .expect("an annotation or a module-scope write sits inside a statement")
 }
 
-/// Refills the slots `order` gives the module's classes and functions with
-/// those definitions in the order `sorted` seats them, since
-/// `alphabetize-siblings` moves a definition only into a slot another
-/// definition holds and runs once `band-constants` has seated the body.
-fn sort_definitions(order: &mut [usize], body: &[Stmt], sorted: &[usize]) {
-    let defines =
-        |index: usize| body[index].is_class_def_stmt() || body[index].is_function_def_stmt();
-    let definitions = sorted.iter().copied().filter(|&index| defines(index));
-    for (slot, definition) in order
-        .iter_mut()
-        .filter(|slot| defines(**slot))
-        .zip(definitions)
-    {
-        *slot = definition;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::{config::Config, testing::parse};
+    use crate::{config::Config, pipeline::Pipeline, rules::RuleId, testing::parse};
 
     const CLASS_ABOVE_ITS_READER: &str =
         "class Node:\n    pass\n\n\ndef visit(node: Node) -> Node:\n    return node\n";
@@ -541,6 +549,34 @@ mod tests {
         false,
         false
     )]
+    #[case::py315_holds_a_reader_a_trailing_constant_pins_above_its_import(
+        "import inspect\n\n\ndef a_first() -> None:\n    pass\nC = a_first\ndef g(value: Any) -> None:\n    print(value)\nlogger = inspect.signature(globals()[\"g\"])\nfrom typing import Any\ndef f(x=C) -> None:\n    pass\n",
+        Some(PythonVersion::PY315),
+        true,
+        true,
+        false
+    )]
+    #[case::py315_resolves_a_reader_a_hoisted_constant_frees(
+        "def g(value: Any) -> None:\n    print(value)\nBASE = 1\n\nlogger = make()\nfrom typing import Any\ndef f(x=BASE) -> None:\n    pass\n",
+        Some(PythonVersion::PY315),
+        true,
+        true,
+        true
+    )]
+    #[case::py313_holds_eager_readers_that_cannot_cross_their_imports(
+        SORT_SEATS_READERS_BELOW_IMPORTS,
+        Some(PythonVersion::PY313),
+        true,
+        true,
+        false
+    )]
+    #[case::unset_target_holds_eager_readers_that_cannot_cross_their_imports(
+        SORT_SEATS_READERS_BELOW_IMPORTS,
+        None,
+        true,
+        true,
+        false
+    )]
     fn annotations_are_inert_reads_each_branch(
         #[case] src: &str,
         #[case] target: Option<PythonVersion>,
@@ -554,5 +590,72 @@ mod tests {
         config.target_version = target;
         let rule = PruneInertImports::from_config(&config);
         assert_eq!(annotations_are_inert(&rule, &parse(src)), expected);
+    }
+
+    #[rstest]
+    #[case::py315_trailing_constant_pins_f_and_keeps_directive(
+        "from __future__ import annotations\nimport inspect\n\ndef a_first() -> None:\n    pass\nC = a_first\ndef g(value: Any) -> None:\n    print(value)\nlogger = inspect.signature(globals()[\"g\"])\nfrom typing import Any\ndef f(x=C) -> None:\n    pass\n",
+        Some(PythonVersion::PY315),
+        true
+    )]
+    #[case::py315_hoisted_constant_frees_f_and_drops_directive_in_one_trip(
+        "from __future__ import annotations\n\n\ndef g(value: Any) -> None:\n    print(value)\nBASE = 1\n\nlogger = make()\nfrom typing import Any\ndef f(x=BASE) -> None:\n    pass\n",
+        Some(PythonVersion::PY315),
+        false
+    )]
+    #[case::py313_sorted_readers_keep_directive_in_one_trip(
+        "from __future__ import annotations\n\n\ndef g(value: Any) -> None:\n    print(value)\nfrom optparse import Values\n\nlogger = make()\nfrom typing import Any\ndef f(options: Values) -> None:\n    pass\n",
+        Some(PythonVersion::PY313),
+        true
+    )]
+    #[case::unset_target_sorted_readers_keep_directive_in_one_trip(
+        "from __future__ import annotations\n\n\ndef g(value: Any) -> None:\n    print(value)\nfrom optparse import Values\n\nlogger = make()\nfrom typing import Any\ndef f(options: Values) -> None:\n    pass\n",
+        None,
+        true
+    )]
+    #[case::py315_based_class_keeps_directive_in_one_trip(
+        "from __future__ import annotations\n\n\nclass G(dict):\n    x: Any\n\n\nlogger = make()\nfrom typing import Any\n\n\nclass F:\n    pass\n",
+        Some(PythonVersion::PY315),
+        true
+    )]
+    #[case::py313_observer_anchored_constant_keeps_directive_in_one_trip(
+        "from __future__ import annotations\n\n\ndef b(t: Y):\n    pass\n\n\ndef z(x: Foo):\n    pass\n\n\nY = Foo.bar\nfrom m import Foo\n\n\ndef a():\n    pass\n",
+        Some(PythonVersion::PY313),
+        true
+    )]
+    fn pipeline_settles_directive_and_banding_in_one_trip(
+        #[case] src: &str,
+        #[case] target: Option<PythonVersion>,
+        #[case] keeps_directive: bool,
+    ) {
+        let config = Config {
+            target_version: target,
+            ..Config::default()
+        };
+        let rules = [
+            RuleId::from("prune-inert-imports"),
+            RuleId::from("band-constants"),
+            RuleId::from("alphabetize-siblings"),
+        ];
+        for pipeline in [
+            Pipeline::with_filters(&config, &rules, &[]).trips(1),
+            Pipeline::with_defaults(&config).trips(1),
+        ] {
+            let (first, _, _) = pipeline.run(parse(src)).expect("first trip runs");
+            assert_eq!(
+                first.text().contains("from __future__ import annotations"),
+                keeps_directive,
+                "unexpected directive presence in:\n{}",
+                first.text()
+            );
+            let report = pipeline.settle_report(&first);
+            assert!(
+                report.editing.is_empty() && report.unlanded.is_empty(),
+                "expected 1-trip settle, got editing={:?} unlanded={:?} on:\n{}",
+                report.editing,
+                report.unlanded,
+                first.text()
+            );
+        }
     }
 }
