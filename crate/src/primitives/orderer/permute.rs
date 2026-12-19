@@ -28,17 +28,29 @@ pub(crate) fn permute_in_place<'a, T, K>(
 where
     K: Ord,
 {
-    let (slots, mut keyed): (Vec<usize>, Vec<(K, usize)>) = range
-        .filter_map(|slot| {
-            let src = order[slot];
-            classify(&items[src]).map(|k| (slot, (k, src)))
-        })
-        .unzip();
-    if keyed.is_sorted_by_key(|x| &x.0) {
+    if range.len() < 2 {
         return false;
     }
+    let mut keyed: Vec<(K, usize, usize)> = Vec::new();
+    let mut sorted = true;
+    for slot in range {
+        let src = order[slot];
+        let Some(key) = classify(&items[src]) else {
+            continue;
+        };
+        if let Some((prev, _, _)) = keyed.last()
+            && &key < prev
+        {
+            sorted = false;
+        }
+        keyed.push((key, slot, src));
+    }
+    if sorted {
+        return false;
+    }
+    let slots: Vec<usize> = keyed.iter().map(|&(_, slot, _)| slot).collect();
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
-    for (slot, (_, src)) in slots.into_iter().zip(keyed) {
+    for (slot, (_, _, src)) in slots.into_iter().zip(keyed) {
         order[slot] = src;
     }
     true

@@ -9,7 +9,11 @@
 //! through `global` included, keep the order written, as every other
 //! literal does.
 
-use ruff_python_ast::{AnyNodeRef, CmpOp, Expr, Stmt, visitor::source_order::TraversalSignal};
+use ruff_python_ast::{
+    CmpOp, Expr, Stmt,
+    statement_visitor::{StatementVisitor, walk_stmt},
+    visitor::{Visitor as AstVisitor, walk_expr},
+};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -17,102 +21,118 @@ use crate::{
     primitives::{
         binding::{BindingAnalysis, single_name_assignment},
         dunder_all::DunderAll,
-        walk::{ParentedProbe, filter_map_over_stmts, walk_parented_exprs},
     },
     source::Source,
 };
 
-/// The subjects of every lookup a walk reaches, a name as its offset and
-/// a dict literal used in place as its range.
-struct Lookups<'a> {
-    bindings: &'a BindingAnalysis,
-    in_place: FxHashSet<TextRange>,
-    names: FxHashSet<TextSize>,
+/// Single-name dict assignments (carrying at least two entries) and
+/// `nonlocal` declarations gathered in one statement walk.
+#[derive(Default)]
+struct DictBindings<'a> {
+    bound: FxHashMap<TextSize, TextRange>,
+    bound_names: FxHashSet<&'a str>,
+    nonlocal: FxHashSet<&'a str>,
 }
 
-impl Lookups<'_> {
-    /// True where `parent`, under `ancestors`, looks a key up in
-    /// `subject` or reads the size or sorted keys of a name.
-    fn looks_up(&self, subject: &Expr, parent: AnyNodeRef, ancestors: &[AnyNodeRef]) -> bool {
-        match parent {
-            AnyNodeRef::Arguments(arguments) => {
-                subject.is_name_expr()
-                    && matches!(&*arguments.args, [only] if only.range() == subject.range())
-                    && ancestors
-                        .iter()
-                        .rev()
-                        .nth(1)
-                        .and_then(|call| call.as_expr_call()?.func.as_name_expr())
-                        .is_some_and(|func| {
-                            matches!(func.id.as_str(), "len" | "sorted")
-                                && !self.bindings.binds_name(&func.id)
-                                && !self.bindings.binds_name("*")
-                        })
-            }
-            AnyNodeRef::ExprAttribute(attribute) => attribute.attr.as_str() == "get",
-            AnyNodeRef::ExprCompare(compare) => {
-                compare
-                    .ops
-                    .iter()
-                    .zip(compare.comparators())
-                    .any(|(op, right)| {
-                        matches!(op, CmpOp::In | CmpOp::NotIn) && right.range() == subject.range()
-                    })
-            }
-            AnyNodeRef::ExprSubscript(subscript) => subscript.value.range() == subject.range(),
-            _ => false,
+impl<'a> StatementVisitor<'a> for DictBindings<'a> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        if let Some((target, value)) = single_name_assignment(stmt)
+            && let Some(dict) = value.and_then(Expr::as_dict_expr)
+            && dict.len() >= 2
+        {
+            self.bound.insert(target.start(), dict.range());
+            self.bound_names.insert(target.id.as_str());
+        } else if let Some(nonlocal) = stmt.as_nonlocal_stmt() {
+            self.nonlocal
+                .extend(nonlocal.names.iter().map(|name| name.as_str()));
         }
+        walk_stmt(self, stmt);
     }
 }
 
-impl<'a> ParentedProbe<'a> for Lookups<'_> {
-    fn probe(
-        &mut self,
-        expr: &'a Expr,
-        parent: AnyNodeRef<'a>,
-        ancestors: &[AnyNodeRef<'a>],
-    ) -> TraversalSignal {
-        match expr {
-            Expr::Dict(dict) if self.looks_up(expr, parent, ancestors) => {
+/// The subjects of every lookup a walk reaches, a name as its offset and
+/// a dict literal used in place as its range.
+struct Lookups<'a> {
+    bound_names: &'a FxHashSet<&'a str>,
+    in_place: FxHashSet<TextRange>,
+    len_unbound: bool,
+    names: FxHashSet<TextSize>,
+    sorted_unbound: bool,
+}
+
+impl Lookups<'_> {
+    /// Records `subject` when it is an in-place multi-entry dict
+    /// literal or a name bound to one.
+    fn record_subject(&mut self, subject: &Expr) {
+        match subject {
+            Expr::Dict(dict) if dict.len() >= 2 => {
                 self.in_place.insert(dict.range());
             }
-            Expr::Name(name) if self.looks_up(expr, parent, ancestors) => {
+            Expr::Name(name) if self.bound_names.contains(name.id.as_str()) => {
                 self.names.insert(name.start());
             }
             _ => {}
         }
-        TraversalSignal::Traverse
+    }
+}
+
+impl<'a> AstVisitor<'a> for Lookups<'_> {
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            Expr::Subscript(subscript) => self.record_subject(&subscript.value),
+            Expr::Attribute(attribute) if attribute.attr.as_str() == "get" => {
+                self.record_subject(&attribute.value);
+            }
+            Expr::Compare(compare) => {
+                for (op, right) in compare.ops.iter().zip(compare.comparators()) {
+                    if matches!(op, CmpOp::In | CmpOp::NotIn) {
+                        self.record_subject(right);
+                    }
+                }
+            }
+            Expr::Call(call)
+                if !self.bound_names.is_empty()
+                    && let [Expr::Name(name)] = &*call.arguments.args
+                    && self.bound_names.contains(name.id.as_str())
+                    && call.func.as_name_expr().is_some_and(|func| {
+                        (func.id.as_str() == "len" && self.len_unbound)
+                            || (func.id.as_str() == "sorted" && self.sorted_unbound)
+                    }) =>
+            {
+                self.names.insert(name.start());
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
     }
 }
 
 /// The ranges of the dict literals in `source` whose every use is a
 /// lookup, per the module doc.
 pub(crate) fn lookup_dicts(source: &Source) -> FxHashSet<TextRange> {
-    let bindings = source.binding_analysis();
-    let mut lookups = Lookups {
-        bindings,
-        in_place: FxHashSet::default(),
-        names: FxHashSet::default(),
-    };
-    walk_parented_exprs(source.ast(), &mut lookups);
     let body = &source.ast().body;
-    let bound: FxHashMap<TextSize, TextRange> = filter_map_over_stmts(body, |stmt| {
-        let (target, value) = single_name_assignment(stmt)?;
-        Some((target.start(), value?.as_dict_expr()?.range()))
-    })
-    .into_iter()
-    .collect();
-    let nonlocal: FxHashSet<&str> = filter_map_over_stmts(body, Stmt::as_nonlocal_stmt)
-        .into_iter()
-        .flat_map(|nonlocal| &nonlocal.names)
-        .map(|name| name.as_str())
-        .collect();
-    let exports = DunderAll::of(source);
+    let mut dict_bindings = DictBindings::default();
+    dict_bindings.visit_body(body);
+    let bindings: Option<&BindingAnalysis> =
+        (!dict_bindings.bound.is_empty()).then(|| source.binding_analysis());
+    let star_bound = bindings.is_some_and(|b| b.binds_name("*"));
+    let mut lookups = Lookups {
+        bound_names: &dict_bindings.bound_names,
+        in_place: FxHashSet::default(),
+        len_unbound: bindings.is_some_and(|b| !star_bound && !b.binds_name("len")),
+        names: FxHashSet::default(),
+        sorted_unbound: bindings.is_some_and(|b| !star_bound && !b.binds_name("sorted")),
+    };
+    lookups.visit_body(body);
     let mut sorted = lookups.in_place;
+    let Some(bindings) = bindings else {
+        return sorted;
+    };
+    let exports = DunderAll::of(source);
     sorted.extend(bindings.sole_writes().filter_map(|(write, binding)| {
-        let dict = *bound.get(&write)?;
+        let dict = *dict_bindings.bound.get(&write)?;
         let name = bindings.binding_name(binding);
-        let escapes = nonlocal.contains(name)
+        let escapes = dict_bindings.nonlocal.contains(name)
             || bindings.is_deleted(name)
             || (bindings.at_module_scope(binding) && exports.exports(name))
             || !bindings
@@ -130,6 +150,13 @@ mod tests {
 
     use super::*;
     use crate::testing::{at, parse};
+
+    #[test]
+    fn lookup_dicts_skips_empty_bound_dict_while_keeping_in_place_lookup() {
+        let source = parse("empty = {}\nx = {'b': 1, 'a': 2}[k]\n");
+        let dict = at(source.text(), "{'b': 1, 'a': 2}");
+        assert!(lookup_dicts(&source).contains(&dict));
+    }
 
     #[rstest]
     #[case::annotated("D: dict = {'b': 1, 'a': 2}\nx = D['a']\n")]

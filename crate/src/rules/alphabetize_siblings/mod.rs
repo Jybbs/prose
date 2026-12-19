@@ -13,6 +13,8 @@
 //! covers keeps its slot while the rewrites inside it land as edits of
 //! their own.
 
+use std::cell::OnceCell;
+
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{
     ExprCall, PythonVersion, Stmt, StmtAssign,
@@ -115,11 +117,12 @@ impl AlphabetizeSiblings {
     fn ctx<'a>(
         &'a self,
         source: &'a Source,
+        annotations: &'a OnceCell<Annotations>,
         enumerations: &'a Enumerations<'a>,
         leaf_edits: &'a [Edit],
     ) -> RewriteCtx<'a> {
         RewriteCtx {
-            annotations: self.annotations(source),
+            annotations,
             enumerations,
             first_party: &self.first_party,
             group_imports: self.group_imports,
@@ -128,6 +131,7 @@ impl AlphabetizeSiblings {
             keyword_fields_from: TextSize::default(),
             leaf_edits,
             orders_members: false,
+            rule: self,
             sort_definitions: self.sort_definitions,
             source,
         }
@@ -140,10 +144,14 @@ impl AlphabetizeSiblings {
     /// below the slot before it.
     pub(crate) fn seatings(&self, source: &Source) -> Seatings {
         let body = &source.ast().body;
-        let enumerations = Enumerations::of(body);
-        let ctx = self.ctx(source, &enumerations, &[]);
         let mut classes = Classes(Vec::new());
         classes.visit_body(body);
+        if classes.0.is_empty() {
+            return Seatings::default();
+        }
+        let annotations = OnceCell::new();
+        let enumerations = Enumerations::of(body);
+        let ctx = self.ctx(source, &annotations, &enumerations, &[]);
         let mut seatings = Seatings::default();
         for class in classes.0 {
             class_seatings(ctx, class, &mut seatings);
@@ -165,15 +173,19 @@ impl Rule for AlphabetizeSiblings {
             self.sort_dunder_lists,
         );
         if self.sort_docstring_entries {
-            leaf_edits.extend(collect_docstring_entry_edits(source));
-            leaf_edits.sort_unstable();
+            let doc_edits = collect_docstring_entry_edits(source);
+            if !doc_edits.is_empty() {
+                leaf_edits.extend(doc_edits);
+                leaf_edits.sort_unstable();
+            }
         }
         let suppression = source.suppression_map();
         if suppression.has_format_suppression() {
             leaf_edits.retain(|edit| !suppression.suppresses(edit, Self::SLUG));
         }
+        let annotations = OnceCell::new();
         let enumerations = Enumerations::of(body);
-        let ctx = self.ctx(source, &enumerations, &leaf_edits);
+        let ctx = self.ctx(source, &annotations, &enumerations, &leaf_edits);
         let layout = body_layout(ctx, body, source.module_range(), BodyScope::Module);
         let groups = layout.cell_edits(source);
         if layout.held.is_empty() {
@@ -432,5 +444,49 @@ mod tests {
             seatings.get(&at(source.text(), first).start()).cloned(),
             expected
         );
+    }
+
+    #[test]
+    fn seatings_returns_empty_for_classless_module() {
+        let source = parse(
+            "from __future__ import annotations\n\ndef b():\n    pass\n\ndef a():\n    pass\n",
+        );
+        let seatings = AlphabetizeSiblings::from_config(&Config::default()).seatings(&source);
+        assert!(seatings.is_empty());
+    }
+
+    #[rstest]
+    #[case::function_compound_with_import(
+        "def f(x):\n    if x:\n        import z\n        import a\n",
+        "def f(x):\n    if x:\n        import a\n        import z\n"
+    )]
+    #[case::function_compound_untouched(
+        "def f(x):\n    if x:\n        b = 1\n        a = 2\n",
+        "def f(x):\n    if x:\n        b = 1\n        a = 2\n"
+    )]
+    #[case::module_compound_untouched(
+        "if __name__ == '__main__':\n    b = 1\n    a = 2\n",
+        "if __name__ == '__main__':\n    b = 1\n    a = 2\n"
+    )]
+    #[case::single_stmt_class_with_leaf_edit(
+        "class K:\n    tags = {\"z\", \"a\"}\n",
+        "class K:\n    tags = {\"a\", \"z\"}\n"
+    )]
+    #[case::sorted_set_with_nested_leaf_edit(
+        "tags = {foo(b=2, a=1), z}\n",
+        "tags = {foo(a=1, b=2), z}\n"
+    )]
+    #[case::sorted_lookup_dict_with_nested_leaf_edit(
+        "D = {\"a\": foo(b=2, a=1), \"b\": 2}\nx = D[\"a\"]\n",
+        "D = {\"a\": foo(a=1, b=2), \"b\": 2}\nx = D[\"a\"]\n"
+    )]
+    fn apply_preserves_edits_across_fast_path_boundaries(
+        #[case] src: &str,
+        #[case] expected: &str,
+    ) {
+        let source = parse(src);
+        let rule = AlphabetizeSiblings::from_config(&Config::default());
+        let edits = rule.apply(&source).into_iter().flatten().collect();
+        assert_eq!(applied_text(&source, edits), expected);
     }
 }

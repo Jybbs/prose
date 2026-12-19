@@ -7,7 +7,7 @@
 //! A field bound by position in a generated constructor holds its slot
 //! while the constants around it still sort.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use ruff_python_ast::Stmt;
 use ruff_text_size::{Ranged, TextSize};
@@ -21,12 +21,15 @@ use crate::primitives::{
 };
 
 /// One class body's assignment run prepared for permutation, holding the
-/// tier keys of both families beside the binder graph a repair reads,
-/// both fixed for the run.
+/// tier keys of both families beside the lazy binder graph a repair
+/// reads once a permutation actually moves a slot, both fixed for the
+/// run.
 pub(super) struct ClassAssigns<'a, 'src> {
+    evaluation: Evaluation<'a, 'src>,
+    initial: &'a [usize],
     keys: FxHashMap<TextSize, (usize, &'src str)>,
     range: Range<usize>,
-    strands: Strands<'a, 'src>,
+    strands: OnceCell<Strands<'a, 'src>>,
 }
 
 impl<'a, 'src> ClassAssigns<'a, 'src> {
@@ -35,7 +38,7 @@ impl<'a, 'src> ClassAssigns<'a, 'src> {
     /// the reference graph cycles.
     pub(super) fn of(
         body: &'src [Stmt],
-        order: &[usize],
+        order: &'a [usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
     ) -> Option<Self> {
@@ -48,13 +51,12 @@ impl<'a, 'src> ClassAssigns<'a, 'src> {
         if keys.len() < 2 {
             return None;
         }
-        let strands = Strands::of(body, order, &range, evaluation, |stmt| {
-            class_assign_member(stmt).map(|(name, _)| name)
-        });
         Some(Self {
+            evaluation,
+            initial: order,
             keys,
             range,
-            strands,
+            strands: OnceCell::new(),
         })
     }
 
@@ -70,8 +72,16 @@ impl<'a, 'src> ClassAssigns<'a, 'src> {
         holds: impl Fn(&'src Stmt) -> bool + Copy,
         keyword_fields_from: TextSize,
     ) {
-        self.strands
-            .permute_or_repair(order, self.range.len(), |order, pinned| {
+        Strands::permute_or_repair_lazy(
+            &self.strands,
+            || {
+                Strands::of(body, self.initial, &self.range, self.evaluation, |stmt| {
+                    class_assign_member(stmt).map(|(name, _)| name)
+                })
+            },
+            order,
+            self.range.clone(),
+            |order, pinned| {
                 let fields_moved = permute_in_place(order, body, self.range.clone(), |stmt| {
                     if stmt.start() < keyword_fields_from
                         || holds(stmt)
@@ -91,7 +101,8 @@ impl<'a, 'src> ClassAssigns<'a, 'src> {
                         .map(|_| self.keys[&stmt.start()])
                 });
                 fields_moved || constants_moved
-            });
+            },
+        );
     }
 }
 
@@ -122,9 +133,10 @@ mod tests {
         let source = parse(src);
         let class = first_class(&source);
         let body = &class.body;
-        let mut order: Vec<usize> = (0..body.len()).collect();
+        let initial: Vec<usize> = (0..body.len()).collect();
+        let mut order = initial.clone();
         let evaluated = evaluated(&source, body);
-        if let Some(run) = ClassAssigns::of(body, &order, 0..body.len(), evaluated.evaluation()) {
+        if let Some(run) = ClassAssigns::of(body, &initial, 0..body.len(), evaluated.evaluation()) {
             run.permute(&mut order, body, |_| false, keyword_field_start(class));
         }
         order

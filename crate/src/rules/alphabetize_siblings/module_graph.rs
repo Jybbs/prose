@@ -28,7 +28,7 @@ pub(super) type ModuleDefs<'a, 'src> = DefRun<'a, 'src, (Band, u8, &'src str)>;
 /// it.
 pub(super) fn module_def_run<'a, 'src>(
     body: &'src [Stmt],
-    order: &[usize],
+    order: &'a [usize],
     range: Range<usize>,
     evaluation: Evaluation<'a, 'src>,
     group_methods: bool,
@@ -41,7 +41,7 @@ pub(super) fn module_def_run<'a, 'src>(
         |stmt| banded_member(stmt, group_methods),
         |(band, _, _)| band,
     )
-    .map(|run| run.anchor_observers(body, evaluation))
+    .map(DefRun::anchor_observers)
 }
 
 /// Permutes a prepared module-definition run, rewriting `order` in place
@@ -91,9 +91,11 @@ mod tests {
     fn module_order(src: &str) -> Vec<usize> {
         let source = parse(src);
         let body = &source.ast().body;
-        let mut order: Vec<usize> = (0..body.len()).collect();
+        let initial: Vec<usize> = (0..body.len()).collect();
+        let mut order = initial.clone();
         let evaluated = evaluated(&source, body);
-        if let Some(run) = module_def_run(body, &order, 0..body.len(), evaluated.evaluation(), true)
+        if let Some(run) =
+            module_def_run(body, &initial, 0..body.len(), evaluated.evaluation(), true)
         {
             permute_module_run(&run, &mut order, body, |_| false);
         }
@@ -266,7 +268,8 @@ mod tests {
         let mut order: Vec<usize> = (0..body.len()).collect();
         let evaluated = evaluated(&source, body);
         for pass in 0..3 {
-            let run = module_def_run(body, &order, 0..body.len(), evaluated.evaluation(), true)
+            let initial = order.clone();
+            let run = module_def_run(body, &initial, 0..body.len(), evaluated.evaluation(), true)
                 .expect("the run tiers");
             permute_module_run(&run, &mut order, body, |_| false);
             assert_eq!(order, vec![0, 1, 2], "pass {pass} strands zzz_dispatch");

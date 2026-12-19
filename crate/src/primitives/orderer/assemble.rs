@@ -115,20 +115,18 @@ pub(crate) fn assemble_blocks<'src>(
     out
 }
 
-/// Reorders sibling members by `classify`, the separators kept in the
-/// verbatim gaps between bare member spans, `render_block` rewriting each
-/// member's slice. Returns the rewritten text and the span it covers. A
-/// multi-line group whose members carry trailing comments uses
-/// `reorder_separated` instead.
-pub(crate) fn reorder_text<'src, 'a, T, S, F>(
+/// Assembles `items` in the precomputed `order`, the separators kept
+/// in the verbatim gaps between bare member spans, `render_block`
+/// rewriting each member's slice. Returns a borrow when `order` is
+/// identity and every rendered block borrows the source.
+pub(crate) fn assemble_ordered_text<'src, T, F>(
     source: &'src Source,
-    items: &'a [T],
-    classify: impl FnMut(&'a T) -> Option<S>,
+    items: &[T],
+    order: Vec<usize>,
     mut render_block: F,
 ) -> (Cow<'src, str>, TextRange)
 where
     T: Ranged,
-    S: Ord,
     F: FnMut(usize, TextRange) -> Cow<'src, str>,
 {
     if items.is_empty() {
@@ -142,13 +140,36 @@ where
             (block, render_block(i, block))
         })
         .unzip();
-    let mut assembly = Assembly {
+    Assembly {
         blocks,
-        order: (0..items.len()).collect(),
+        order,
         rendered,
-    };
-    permute_full(&mut assembly.order, items, classify);
-    assembly.or_borrow(source, false, |_| None)
+    }
+    .or_borrow(source, false, |_| None)
+}
+
+/// Reorders sibling members by `classify`, the separators kept in the
+/// verbatim gaps between bare member spans, `render_block` rewriting each
+/// member's slice. Returns the rewritten text and the span it covers. A
+/// multi-line group whose members carry trailing comments uses
+/// `assemble_ordered_separated` instead.
+pub(crate) fn reorder_text<'src, 'a, T, S, F>(
+    source: &'src Source,
+    items: &'a [T],
+    classify: impl FnMut(&'a T) -> Option<S>,
+    render_block: F,
+) -> (Cow<'src, str>, TextRange)
+where
+    T: Ranged,
+    S: Ord,
+    F: FnMut(usize, TextRange) -> Cow<'src, str>,
+{
+    if items.is_empty() {
+        return (Cow::Borrowed(""), TextRange::default());
+    }
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    permute_full(&mut order, items, classify);
+    assemble_ordered_text(source, items, order, render_block)
 }
 
 /// Pairs each slot `order` seats `body`'s member `blocks` at with whether
@@ -199,9 +220,23 @@ fn piecewise_edits<'src>(
     gap: &mut impl FnMut(usize) -> Option<&'src str>,
 ) -> Vec<Edit> {
     let mut edits = Vec::new();
-    walk_assembly(source, blocks, rendered, order, run, gap, |span, text| {
-        edits.extend(narrowed_replacement(source, span, text));
-    });
+    for i in run.clone() {
+        let block = blocks[i];
+        let src_slot = order[i];
+        let text = &rendered[src_slot];
+        let orig = source.slice(block);
+        if src_slot != i || !std::ptr::eq(text.as_ptr(), orig.as_ptr()) || text.len() != orig.len()
+        {
+            edits.extend(narrowed_replacement(source, block, text.as_ref()));
+        }
+        let Some(next) = (i + 1 < run.end).then(|| blocks[i + 1]) else {
+            continue;
+        };
+        if let Some(replacement) = gap(i) {
+            let span = TextRange::new(block.end(), next.start());
+            edits.extend(narrowed_replacement(source, span, replacement));
+        }
+    }
     edits
 }
 
@@ -386,5 +421,26 @@ mod tests {
         );
 
         assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn cell_edits_emits_for_borrowed_subslice_at_identity_slot() {
+        let source = parse("# header\n_DAY = 1\n_MONTH = 2\n");
+        let blocks = member_blocks(&source, &source.ast().body, source.module_range());
+        let day_stmt = source.ast().body[0].range();
+        let assembly = Assembly {
+            order: vec![0, 1],
+            rendered: vec![
+                Cow::Borrowed(source.slice(day_stmt)),
+                Cow::Borrowed(source.slice(blocks[1])),
+            ],
+            blocks,
+        };
+        let groups = assembly.cell_edits(&source, true, |_| None);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            crate::testing::applied_text(&source, groups.into_iter().flatten().collect()),
+            "_DAY = 1\n_MONTH = 2\n",
+        );
     }
 }

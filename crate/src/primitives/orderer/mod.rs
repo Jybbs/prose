@@ -21,7 +21,9 @@ mod blocks;
 mod permute;
 mod separated;
 
-pub(crate) use assemble::{Assembly, assemble_blocks, reorder_text, seated_rows};
+pub(crate) use assemble::{
+    Assembly, assemble_blocks, assemble_ordered_text, reorder_text, seated_rows,
+};
 
 /// The rows of each body a reorder rule seats other than as written,
 /// keyed by the start of the body's first statement, each slot in its
@@ -32,7 +34,7 @@ pub(crate) use blocks::{
     block_ranges, body_end, member_blocks, opens_its_line, rendered_member_blocks,
 };
 pub(crate) use permute::{is_identity, permute_full, permute_in_place, permute_runs};
-pub(crate) use separated::{assemble_separated, reorder_separated};
+pub(crate) use separated::{assemble_ordered_separated, assemble_separated};
 
 use blocks::{last_member_has_comma, leading_attached_start, tail_end};
 

@@ -6,15 +6,14 @@ use std::borrow::Cow;
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{Parameters, Stmt, StmtClassDef};
-use ruff_text_size::{Ranged, TextSize};
-use rustc_hash::FxHashMap;
+use ruff_text_size::Ranged;
 
 use crate::{
     primitives::{
         binding::single_name_assignment,
         comments::class_keeps_order,
         constructor::positional_fields,
-        docstring::{documented_definitions, entry_carrying_sections, rewrite_docstrings},
+        docstring::{entry_carrying_sections, walk_docstrings},
         edit::narrowed_replacement,
         orderer::{permute_full, reorder_text},
         params::classify_param,
@@ -40,27 +39,33 @@ struct Mirror<'a> {
 /// their slots per [`class_mirror`], whereas the sections of every other
 /// module and class docstring alphabetize throughout.
 pub(super) fn collect_docstring_entry_edits(source: &Source) -> Vec<Edit> {
-    let mirrors: FxHashMap<TextSize, Mirror<'_>> = documented_definitions(source)
-        .into_iter()
-        .filter_map(|(definition, lit)| {
-            let mirror = match definition {
-                Stmt::ClassDef(class) => class_mirror(source, class)?,
-                Stmt::FunctionDef(function) => Mirror {
-                    holds_rest: false,
-                    names: signature_order(&function.parameters),
-                },
-                _ => return None,
-            };
-            Some((lit.start(), mirror))
-        })
-        .collect();
-    rewrite_docstrings(source, |source, lit, edits| {
-        let mirror = mirrors.get(&lit.start());
-        for section in entry_carrying_sections(source, lit) {
+    let mut edits = Vec::new();
+    walk_docstrings(source, |owner, lit| {
+        if !source.contains_line_break(lit.range())
+            || !source.slice(lit.range()).as_bytes().contains(&b':')
+        {
+            return;
+        }
+        let sections = entry_carrying_sections(source, lit);
+        if sections.iter().all(|section| section.entries.len() < 2) {
+            return;
+        }
+        let mirror = owner.and_then(|definition| match definition {
+            Stmt::ClassDef(class) => class_mirror(source, class),
+            Stmt::FunctionDef(function) => Some(Mirror {
+                holds_rest: false,
+                names: signature_order(&function.parameters),
+            }),
+            _ => None,
+        });
+        for section in sections {
+            if section.entries.len() < 2 {
+                continue;
+            }
             let (cow, span) = reorder_text(
                 source,
                 &section.entries,
-                |entry| entry_key(entry.name, mirror),
+                |entry| entry_key(entry.name, mirror.as_ref()),
                 |_, block| Cow::Borrowed(source.slice(block)),
             );
             let Cow::Owned(text) = cow else {
@@ -68,10 +73,8 @@ pub(super) fn collect_docstring_entry_edits(source: &Source) -> Vec<Edit> {
             };
             edits.extend(narrowed_replacement(source, span, text));
         }
-    })
-    .into_iter()
-    .flatten()
-    .collect()
+    });
+    edits
 }
 
 /// Returns the fields of `class` that hold their slots, in the order
@@ -255,5 +258,18 @@ mod tests {
             pos("zebra:") < pos("apple:"),
             "the vararg mirrors ahead of the kwarg, both in signature order"
         );
+    }
+
+    #[rstest]
+    #[case::single_line("def f(b, a):\n    \"\"\"Summary.\"\"\"\n")]
+    #[case::multiline_without_colon(
+        "def f(b, a):\n    \"\"\"Summary.\n\n    Plain prose.\n    \"\"\"\n"
+    )]
+    #[case::single_entry_section(
+        "def f(a):\n    \"\"\"Summary.\n\n    Args:\n        a: only\n    \"\"\"\n"
+    )]
+    fn collect_docstring_entry_edits_skips_unsortable_docstrings(#[case] src: &str) {
+        let source = parse(src);
+        assert!(collect_docstring_entry_edits(&source).is_empty());
     }
 }

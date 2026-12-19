@@ -11,7 +11,7 @@ use ruff_python_ast::{DictItem, ExprDict};
 use ruff_python_parser::parse_expression;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-use super::joined_key;
+use super::{joined_key, leaves::has_edits_in};
 use crate::{
     primitives::{
         comments::has_keep_marker,
@@ -60,19 +60,53 @@ pub(super) fn keeps_order(source: &Source, dict: &ExprDict) -> bool {
 /// multi-line dict the sort reorders takes its blank lines from
 /// [`partition_divider_slots`], whereas one it leaves in order keeps the
 /// gaps its source writes.
+/// True where every contiguous keyed run of `items` already sits in
+/// non-decreasing [`dict_sort_key`] order.
+fn dict_runs_sorted(source: &Source, items: &[DictItem]) -> bool {
+    let mut prev: Option<(bool, Cow<'_, str>)> = None;
+    for item in items {
+        if item.key.is_none() {
+            prev = None;
+            continue;
+        }
+        let Some(key) = dict_sort_key(source, item) else {
+            continue;
+        };
+        if prev.as_ref().is_some_and(|p| &key < p) {
+            return false;
+        }
+        prev = Some(key);
+    }
+    true
+}
+
 pub(super) fn rewrite_dict_text(
     source: &Source,
     d: &ExprDict,
     edits: &[Edit],
     code_width: usize,
 ) -> Option<(TextRange, String)> {
-    if d.len() < 2 || keeps_order(source, d) {
+    if d.len() < 2 {
+        return None;
+    }
+    let has_edits = has_edits_in(edits, d.range());
+    if !has_edits && dict_runs_sorted(source, &d.items) {
         return None;
     }
     // A multi-line dict packing entries onto a shared row, or one whose
     // first entry trails the `{` with a comment in the span, holds its
     // source order.
-    if dict_holds_as_laid_out(source, &d.items) {
+    if dict_holds_as_laid_out(source, &d.items) || keeps_order(source, d) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..d.len()).collect();
+    let permuted = permute_runs(
+        &mut order,
+        &d.items,
+        runs_where(&d.items, |item| item.key.is_some()),
+        |item| dict_sort_key(source, item),
+    );
+    if !permuted && !has_edits {
         return None;
     }
     let multi_line = source.contains_line_break(blocks_span(&d.items));
@@ -95,13 +129,6 @@ pub(super) fn rewrite_dict_text(
         .iter()
         .map(|&block| apply_inline_edits(source, block, edits))
         .collect();
-    let mut order: Vec<usize> = (0..d.len()).collect();
-    let permuted = permute_runs(
-        &mut order,
-        &d.items,
-        runs_where(&d.items, |item| item.key.is_some()),
-        |item| dict_sort_key(source, item),
-    );
     if head_shared && swap_relocates_spanning(source, &order, |idx| item_ranges[idx]) {
         return None;
     }
