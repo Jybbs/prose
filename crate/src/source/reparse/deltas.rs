@@ -73,6 +73,12 @@ impl<'map> Deltas<'map> {
             .map(move |(start, end)| TextRange::new(side(start), side(end)))
     }
 
+    /// The source offset of the first edit, `None` when the map carries
+    /// no edits.
+    pub(super) fn first_source(&self) -> Option<TextSize> {
+        self.markers.first().map(SourceMarker::source)
+    }
+
     /// True where nothing in `range` moves, the span closing before the
     /// first edit or the map carrying no edit at all.
     pub(super) fn holds_still(&self, range: TextRange) -> bool {

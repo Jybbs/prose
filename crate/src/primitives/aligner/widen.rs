@@ -47,6 +47,17 @@ impl Widenings {
             .sum()
     }
 
+    /// Merges `other`'s entries into this table, keeping it ordered by
+    /// line and gap.
+    pub(crate) fn merge(&mut self, other: Self) {
+        if other.0.is_empty() {
+            return;
+        }
+        self.0.extend(other.0);
+        self.0
+            .sort_unstable_by_key(|&(line, gap, _)| (line, gap.start()));
+    }
+
     /// The widening every collected member seats on the line opening at
     /// `line_start`, zero where none sits there.
     pub(crate) fn on_line(&self, line_start: TextSize) -> isize {
@@ -149,5 +160,19 @@ mod tests {
         ];
         let widenings = Widenings::of(&source, settings(), members.iter().copied());
         assert_eq!(widenings.on_line(TextSize::new(0)), 2);
+    }
+
+    #[test]
+    fn merge_combines_widenings_in_line_and_gap_order() {
+        let mut base = Widenings::from_entries(vec![(TextSize::new(10), range(12, 12), 2)]);
+        base.merge(Widenings::default());
+        assert_eq!(base.on_line(TextSize::new(10)), 2);
+
+        base.merge(Widenings::from_entries(vec![
+            (TextSize::new(0), range(3, 3), 1),
+            (TextSize::new(10), range(10, 10), -1),
+        ]));
+        assert_eq!(base.on_line(TextSize::new(0)), 1);
+        assert_eq!(base.on_line(TextSize::new(10)), 1);
     }
 }

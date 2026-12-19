@@ -120,6 +120,53 @@ impl Merged {
     }
 }
 
+/// `held` with every token past the first edit shifted by `deltas`
+/// directly, used for horizontal-space edits between existing tokens
+/// where no token is added, removed, or re-lexed.
+pub(super) fn shifted(held: &Tokens, deltas: &Deltas) -> Tokens {
+    let Some(first_edit) = deltas.first_source() else {
+        return held.clone();
+    };
+    let (still, mut moving) = held.split_at(first_edit);
+    let mut tokens = Vec::with_capacity(held.len());
+    tokens.extend_from_slice(still);
+    while let Some((&first, tail)) = moving.split_first() {
+        let (marker, limit) = deltas.run(first.start());
+        let count = limit.map_or(moving.len(), |limit| {
+            moving.partition_point(|token| token.start() < limit && token.end() <= limit)
+        });
+        if count == 0 {
+            let slid = deltas.slide_token(first.range());
+            tokens.push(if slid == first.range() {
+                first
+            } else {
+                retargeted(first, slid)
+            });
+            moving = tail;
+            continue;
+        }
+        let (run, rest) = moving.split_at(count);
+        match marker {
+            None => tokens.extend_from_slice(run),
+            Some(marker) if marker.source() == marker.dest() => tokens.extend_from_slice(run),
+            Some(marker) => {
+                let src = marker.source();
+                let dst = marker.dest();
+                tokens.extend(
+                    run.iter()
+                        .map(|&token| retargeted(token, token.range() - src + dst)),
+                );
+            }
+        }
+        moving = rest;
+    }
+    debug_assert!(
+        tokens.is_sorted_by_key(Ranged::start),
+        "the shifted token stream ascends, as its binary searches read it",
+    );
+    Tokens::new(tokens)
+}
+
 /// `held` with every token inside a window dropped, every token outside
 /// one slid past the edits, and each window's own tokens merged in.
 ///

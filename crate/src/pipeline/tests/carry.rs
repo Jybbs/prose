@@ -93,7 +93,7 @@ fn column_tables_hold_at_run_granularity_across_every_splice(
             continue;
         };
         let before = reservations.columns(&source);
-        let (held, slid) = (splice.held(), splice.slid());
+        let (held, slid) = (splice.held(&source, &map), splice.slid(&source, &map));
         let next = source.spliced(new_text, &map, splice, rule.id());
         let after = reservations.columns(&next);
         escapes.extend(
