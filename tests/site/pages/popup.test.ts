@@ -1,7 +1,7 @@
 import { chromium }                           from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
-import { bundleContext, OPEN_CARD } from './bundle'
+import { bundleContext, load, OPEN_CARD } from './bundle'
 
 // The page global that resolves once the pointer's link is back under it after an Escape.
 interface Returned {
@@ -10,24 +10,28 @@ interface Returned {
 
 const activeRole = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute('role'))
 
+let browser: Browser
+
+beforeAll(async () => { browser = await chromium.launch({ args: ['--mute-audio'] }) })
+
+afterAll(() => browser.close())
+
 describe('the cards under touch emulation at a phone width', () => {
-  let browser : Browser
   let context : BrowserContext
   let page    : Page
 
   beforeAll(async () => {
-    browser = await chromium.launch({ args: ['--mute-audio'] })
     context = await bundleContext(browser, { hasTouch: true, isMobile: true, viewport: { height: 800, width: 390 } })
   })
 
   beforeEach(async () => {
     page = await context.newPage()
-    await page.goto('/rules/lint/step-narration.html', { waitUntil: 'networkidle' })
+    await load(page, '/rules/lint/step-narration.html')
   })
 
   afterEach(() => page.close())
 
-  afterAll(() => browser.close())
+  afterAll(() => context.close())
 
   it('opens a glossary card from a tap and moves focus to its link', async () => {
     await page.locator('.glossary-anchor[role="button"]').first().tap()
@@ -50,20 +54,18 @@ describe('the cards under touch emulation at a phone width', () => {
 })
 
 describe('the lint cards from a keyboard at a desktop width', () => {
-  let browser : Browser
   let context : BrowserContext
   let page    : Page
 
   const active = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.probe)
 
   beforeAll(async () => {
-    browser = await chromium.launch({ args: ['--mute-audio'] })
     context = await bundleContext(browser, { viewport: { height: 900, width: 1280 } })
   })
 
   beforeEach(async () => {
     page = await context.newPage()
-    await page.goto('/rules/lint/step-narration.html', { waitUntil: 'networkidle' })
+    await load(page, '/rules/lint/step-narration.html')
     await page.locator('.lint-flag').first().focus()
     await page.evaluate(() => {
       const tabbable = [...document.querySelectorAll<HTMLElement>('a[href], button, [tabindex="0"]')]
@@ -75,7 +77,7 @@ describe('the lint cards from a keyboard at a desktop width', () => {
 
   afterEach(() => page.close())
 
-  afterAll(() => browser.close())
+  afterAll(() => context.close())
 
   it.each(['Enter', 'Space'])('opens from %s, moves focus inside, and Escape returns focus to the flag', async key => {
     await page.keyboard.press(key)
@@ -109,28 +111,26 @@ describe('the lint cards from a keyboard at a desktop width', () => {
 })
 
 describe('the rule cards from a pointer at a desktop width', () => {
-  let browser : Browser
   let context : BrowserContext
   let page    : Page
 
   const LINK = '.pipeline-order-link[data-rule]'
 
   beforeAll(async () => {
-    browser = await chromium.launch({ args: ['--mute-audio'] })
     context = await bundleContext(browser, { viewport: { height: 900, width: 1280 } })
     await context.clock.install()
   })
 
   beforeEach(async () => {
     page = await context.newPage()
-    await page.goto('/reference/pipeline-order.html', { waitUntil: 'networkidle' })
+    await load(page, '/reference/pipeline-order.html')
     await page.locator(LINK).first().hover()
     await page.locator(OPEN_CARD).waitFor()
   })
 
   afterEach(() => page.close())
 
-  afterAll(() => browser.close())
+  afterAll(() => context.close())
 
   it('stays closed after Escape under a still pointer and leaves focus where it was', async () => {
     const probe = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.probe)
@@ -167,12 +167,6 @@ describe('the rule cards from a pointer at a desktop width', () => {
 })
 
 describe('the tab orientation against the stacked layout', () => {
-  let browser : Browser
-
-  beforeAll(async () => { browser = await chromium.launch({ args: ['--mute-audio'] }) })
-
-  afterAll(() => browser.close())
-
   it.each(['editor', 'shell-completions'].flatMap(name => [
     { name, orientation: 'horizontal', width: 420 },
     { name, orientation: 'horizontal', width: 720 },
@@ -180,30 +174,17 @@ describe('the tab orientation against the stacked layout', () => {
   ]))('reads $orientation on the $name page loaded at $width px', async ({ name, orientation, width }) => {
     const context = await bundleContext(browser, { viewport: { height: 900, width } })
     const page    = await context.newPage()
-    await page.goto(`/integrations/${name}.html`, { waitUntil: 'networkidle' })
-    // Waits for the client to mount, since the server renders the wide layout's
-    // orientation and each read waits on the main thread while it hydrates.
-    await page.waitForFunction(() => '__vue_app__' in (document.querySelector('#app') ?? {}))
+    await load(page, `/integrations/${name}.html`)
     await expect.poll(() => page.locator('[role="tablist"]').first().getAttribute('aria-orientation')).toBe(orientation)
     await context.close()
   })
 })
 
 describe('the composition decks on a rule page', () => {
-  let browser : Browser
-
-  beforeAll(async () => { browser = await chromium.launch({ args: ['--mute-audio'] }) })
-
-  afterAll(() => browser.close())
-
   it('measures the deck of every card', async () => {
     const context = await bundleContext(browser, { viewport: { height: 900, width: 1280 } })
     const page    = await context.newPage()
-    await page.goto('/rules/ordering/alphabetize-siblings.html', { waitUntil: 'networkidle' })
-    // Waits for the client to mount, since the server renders every deck and only
-    // the mounted cards measure theirs, while each read waits on the main thread
-    // through hydration.
-    await page.waitForFunction(() => '__vue_app__' in (document.querySelector('#app') ?? {}))
+    await load(page, '/rules/ordering/alphabetize-siblings.html')
     const unmeasured = page.locator('li.fixture-card:has(.composition-cards-bar):not([style*="--deck-bar-h"])')
     await expect(page.locator('.composition-cards-bar').count()).resolves.toBeGreaterThan(1)
     await expect.poll(() => unmeasured.count()).toBe(0)
