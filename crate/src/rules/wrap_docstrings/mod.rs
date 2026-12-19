@@ -77,6 +77,11 @@ impl WrapDocstrings {
         }
     }
 
+    /// The tightest line budget this rule can assign to any docstring row.
+    pub(crate) fn min_width(self) -> usize {
+        self.description_width.min(self.section_width)
+    }
+
     /// Returns the rewrap of each multi-line docstring this rule reads, in
     /// source order, the walk [`Source::docstring_rewraps`] holds.
     pub(crate) fn rewraps(&self, source: &Source) -> Vec<Rewrap> {
