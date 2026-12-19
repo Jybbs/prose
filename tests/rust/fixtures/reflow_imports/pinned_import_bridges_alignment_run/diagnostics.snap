@@ -1,0 +1,8 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_imports/pinned_import_bridges_alignment_run/input.py
+---
+align-imports@54..316
+alphabetize-siblings@70..367
+reflow-imports@192..368

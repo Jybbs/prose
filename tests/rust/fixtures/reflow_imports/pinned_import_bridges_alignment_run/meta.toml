@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Pinned Import Bridges Neighboring Bands in the Alignment Forecast"
+
+description = '''
+A `# prose: skip` comment pins `from xml.sax.handler import feature_namespace_prefixes` between two neighboring bands of `from xml.sax.handler` imports, while `from xml.sax._exceptions import *` sets the wider `import` column above them. **The forecast bridges across the pinned row and repacks the gathered lines below it to the wider column in one trip**, matching the column `align-imports` writes.
+'''
