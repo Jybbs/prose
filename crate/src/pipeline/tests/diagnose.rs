@@ -174,3 +174,37 @@ fn diagnosed_keeps_seat_order_and_names_the_lowest_editing_seat() {
         ["d", "e", "f", "g", "h"]
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn read_each_stays_on_the_calling_worker_inside_rayon() {
+    let items: Vec<usize> = (0..64).collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("builds rayon pool");
+
+    let (caller, workers) = pool.install(|| {
+        let caller = std::thread::current().id();
+        let workers = read_each(&items, |&item| (item, std::thread::current().id()));
+        (caller, workers)
+    });
+
+    assert_eq!(
+        workers.iter().map(|&(item, _)| item).collect::<Vec<_>>(),
+        items
+    );
+    assert!(
+        workers.iter().all(|&(_, thread)| thread == caller),
+        "nested read_each must not steal across rayon workers",
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn read_each_runs_a_single_item_on_the_calling_thread() {
+    let caller = std::thread::current().id();
+    let workers = read_each(&[42usize], |&item| (item, std::thread::current().id()));
+
+    assert_eq!(workers, [(42, caller)]);
+}
