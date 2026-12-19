@@ -372,12 +372,12 @@ mod tests {
         true,
         true
     )]
-    #[case::py314_resolves_a_name_the_band_hoists_past_its_annotation(
+    #[case::py314_holds_a_name_the_band_hoists_above_its_annotations_binding(
         "def convert(value: Alias) -> Alias:\n    return value\n\n\nclass Zed:\n    pass\n\n\nAlias: Zed = int\n",
         Some(PythonVersion::PY314),
         false,
         true,
-        true
+        false
     )]
     #[case::py314_holds_a_class_a_decorated_reader_names_below_it(
         "import inspect\n\n\ndef deco(f):\n    inspect.signature(f)\n    return f\n\n\n@deco\ndef visit(node: Node) -> Node:\n    return node\n\n\nclass Node:\n    pass\n",

@@ -1,0 +1,8 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/composition/sorted_readers_settle_the_directive/input.py
+---
+alphabetize-siblings@41..189
+band-constants@35..149
+prune-inert-imports@0..37
