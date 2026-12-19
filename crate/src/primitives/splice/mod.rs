@@ -20,6 +20,10 @@ use crate::{
     source::Source,
 };
 
+mod header;
+
+use header::header_preserved;
+
 /// The narrowest window a splice over `range` reparses within, `None`
 /// where no single statement covers it and the module is the window.
 pub(crate) fn covering_window(source: &Source, range: TextRange) -> Option<TextRange> {
@@ -54,6 +58,13 @@ pub(crate) fn splice_parses<T, E>(
 /// zero or after other text, the window is the one [`covering_statement`] picks,
 /// widening to the whole module where no single statement covers it.
 pub(crate) fn splice_preserves_tree(source: &Source, range: TextRange, replacement: &str) -> bool {
+    if let Some(stmt) = covering_chain(&source.ast().body, range).last()
+        && let Some(preserved) = header_preserved(source, stmt, range, |header| {
+            Some(spliced_text(source, header, range, replacement))
+        })
+    {
+        return preserved;
+    }
     let Some((stmt, indent)) = indented_statement(source, range) else {
         return tree_preserved(source, range, |window| {
             splice_reparse(source, window, range, replacement, parse_module).ok()
@@ -76,6 +87,20 @@ pub(crate) fn splice_preserves_tree(source: &Source, range: TextRange, replaceme
 /// applies, so a removal is read beside every other the same pass makes.
 /// Edits that overlap inside the window answer false.
 pub(crate) fn edits_preserve_tree(source: &Source, range: TextRange, edits: &[Edit]) -> bool {
+    if let Some(stmt) = covering_chain(&source.ast().body, range).last()
+        && let Some(preserved) = header_preserved(source, stmt, range, |header| {
+            let outside_untouched = !edits.iter().any(|edit| {
+                edit.start() < stmt.end()
+                    && edit.end() > stmt.start()
+                    && !header.contains_range(edit.range())
+            });
+            outside_untouched
+                .then(|| apply_inline_edits_mapped(source, header, edits).map(|(text, _)| text))
+                .flatten()
+        })
+    {
+        return preserved;
+    }
     tree_preserved(source, range, |window| {
         let (text, _) = apply_inline_edits_mapped(source, window, edits)?;
         parse_module(&text).ok()
@@ -171,12 +196,16 @@ fn splice_reparse<T, E>(
     replacement: &str,
     parse: impl Fn(&str) -> Result<T, E>,
 ) -> Result<T, E> {
-    let candidate = format!(
+    parse(&spliced_text(source, outer, inner, replacement))
+}
+
+/// `outer` with `inner` replaced by `replacement`.
+fn spliced_text(source: &Source, outer: TextRange, inner: TextRange, replacement: &str) -> String {
+    format!(
         "{}{replacement}{}",
         source.slice(TextRange::new(outer.start(), inner.start())),
         source.slice(TextRange::new(inner.end(), outer.end())),
-    );
-    parse(&candidate)
+    )
 }
 
 #[cfg(test)]
@@ -391,5 +420,148 @@ mod tests {
             splice_preserves_tree(&source, source.module_range(), replacement),
             preserved,
         );
+    }
+
+    #[rstest]
+    #[case::if_top("if (x):\n    y = 1\n", "(x)", "x", true)]
+    #[case::if_same_line("if (x): y = 1\n", "(x)", "x", true)]
+    #[case::if_backslash_shallower_body("def f():\n    if (x): \\\n  y = 1\n", "(x)", "x", true)]
+    #[case::if_backslash_shallower_body_changed(
+        "def f():\n    if (x): \\\n  y = 1\n",
+        "(x)",
+        "z",
+        false
+    )]
+    #[case::if_changed("if (x):\n    y = 1\n", "(x)", "z", false)]
+    #[case::if_split("if (x):\n    y = 1\n", "(x)", "x:\n    pass\nelif z", false)]
+    #[case::elif_top("if a:\n    pass\nelif (x):\n    y = 1\n", "(x)", "x", true)]
+    #[case::elif_indented(
+        "def f():\n    if a:\n        pass\n    elif (x):\n        y = 1\n",
+        "(x)",
+        "x",
+        true
+    )]
+    #[case::elif_changed("if a:\n    pass\nelif (x):\n    y = 1\n", "(x)", "z", false)]
+    #[case::while_loop("while (x):\n    break\n", "(x)", "x", true)]
+    #[case::while_indented("def f():\n    while (x):\n        break\n", "(x)", "x", true)]
+    #[case::for_loop("for i in (xs):\n    pass\n", "(xs)", "xs", true)]
+    #[case::async_for(
+        "async def f():\n    async for i in (xs):\n        pass\n",
+        "(xs)",
+        "xs",
+        true
+    )]
+    #[case::with_stmt("with (ctx) as c:\n    pass\n", "(ctx)", "ctx", true)]
+    #[case::async_with(
+        "async def f():\n    async with (ctx):\n        pass\n",
+        "(ctx)",
+        "ctx",
+        true
+    )]
+    #[case::def_header(
+        "def f(a: int = (1), /, *args: int, b: str = 'x', **kw: int) -> int:\n    return a\n",
+        "(1)",
+        "1",
+        true
+    )]
+    #[case::def_generic(
+        "def f[T: (int), *Ts, **P](x: T) -> T:\n    return x\n",
+        "(int)",
+        "int",
+        true
+    )]
+    #[case::def_generic_changed(
+        "def f[T: (int), *Ts, **P](x: T) -> T:\n    return x\n",
+        "(int)",
+        "str",
+        false
+    )]
+    #[case::class_header(
+        "@dec\nclass C[T: (int)](Base, metaclass=Meta):\n    x = 1\n",
+        "(int)",
+        "int",
+        true
+    )]
+    #[case::class_base("class C((Base), k=1):\n    pass\n", "(Base)", "Base", true)]
+    #[case::class_base_changed("class C((Base), k=1):\n    pass\n", "(Base)", "Other", false)]
+    #[case::match_subject("match (x):\n    case 1:\n        pass\n", "(x)", "x", true)]
+    #[case::match_subject_indented(
+        "def f():\n    match (x):\n        case 1:\n            pass\n",
+        "(x)",
+        "x",
+        true
+    )]
+    #[case::match_case_guard("match x:\n    case 1 if (y):\n        pass\n", "(y)", "y", true)]
+    #[case::match_case_indented(
+        "def f():\n    match x:\n        case 1 if (y):\n            pass\n",
+        "(y)",
+        "y",
+        true
+    )]
+    #[case::try_except(
+        "try:\n    pass\nexcept (ValueError) as err:\n    pass\n",
+        "(ValueError)",
+        "ValueError",
+        true
+    )]
+    #[case::try_except_indented(
+        "def f():\n    try:\n        pass\n    except (ValueError) as err:\n        pass\n",
+        "(ValueError)",
+        "ValueError",
+        true
+    )]
+    #[case::try_except_star(
+        "try:\n    pass\nexcept* (ValueError) as err:\n    pass\n",
+        "(ValueError)",
+        "ValueError",
+        true
+    )]
+    #[case::try_except_changed(
+        "try:\n    pass\nexcept (ValueError):\n    pass\n",
+        "(ValueError)",
+        "TypeError",
+        false
+    )]
+    fn header_stub_matches_full_statement_reparse(
+        #[case] text: &str,
+        #[case] needle: &str,
+        #[case] replacement: &str,
+        #[case] expected: bool,
+    ) {
+        let source = parse(text);
+        let start = u32::try_from(text.find(needle).expect("needle")).expect("fits");
+        let end = start + u32::try_from(needle.len()).expect("fits");
+
+        assert_eq!(
+            splice_preserves_tree(&source, range(start, end), replacement),
+            expected,
+        );
+    }
+
+    #[test]
+    fn edits_preserve_tree_stubs_compound_header_when_body_is_untouched() {
+        let text = "def f():\n    if (a\n        and b):\n        x = 1\n";
+        let source = parse(text);
+        let open = u32::try_from(text.rfind('(').expect("open")).expect("fits");
+        let close = u32::try_from(text.rfind(')').expect("close")).expect("fits");
+        let pair = range(open, close + 1);
+        let edits = [
+            Edit::range_deletion(range(open, open + 1)),
+            Edit::range_deletion(range(close, close + 1)),
+        ];
+
+        assert!(!edits_preserve_tree(&source, pair, &edits));
+
+        let single = "def f():\n    if (a):\n        x = 1\n";
+        let source = parse(single);
+        let open = u32::try_from(single.rfind('(').expect("open")).expect("fits");
+        let close = u32::try_from(single.rfind(')').expect("close")).expect("fits");
+        let pair = range(open, close + 1);
+        let edits = [
+            Edit::range_deletion(range(open, open + 1)),
+            Edit::range_deletion(range(close, close + 1)),
+        ];
+
+        assert!(edits_preserve_tree(&source, pair, &edits));
     }
 }

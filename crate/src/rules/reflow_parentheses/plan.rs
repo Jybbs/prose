@@ -8,7 +8,10 @@
 use std::{borrow::Cow, cmp::Reverse};
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::{AnyNodeRef, Expr, token::TokenKind, visitor::source_order::TraversalSignal};
+use ruff_python_ast::{
+    AnyNodeRef, Expr, Number, Operator, OperatorPrecedence, UnaryOp, token::TokenKind,
+    visitor::source_order::TraversalSignal,
+};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::{
@@ -21,6 +24,7 @@ use crate::{
         edit::apply_inline_edits,
         fracture::outermost,
         inline::{carries_a_continuation, folded_line_form},
+        range::overlaps,
         slots::starting_within,
         splice::splice_preserves_tree,
         tokens::{is_closer, is_opener, string_run_breaks, tokens_within},
@@ -125,21 +129,53 @@ impl Candidate<'_> {
 }
 
 /// Collects a candidate per grouping pair, reading each expression
-/// against the chain of nodes enclosing it.
-struct Probe<'src> {
+/// against the chain of nodes enclosing it, optionally restricting the
+/// walk to expressions overlapping `windows`.
+struct Probe<'src, 'w> {
     found: Vec<Candidate<'src>>,
     source: &'src Source,
+    windows: Option<&'w [TextRange]>,
 }
 
-impl<'src> ParentedProbe<'src> for Probe<'src> {
+impl<'src> ParentedProbe<'src> for Probe<'src, '_> {
     fn probe(
         &mut self,
         expr: &'src Expr,
         parent: AnyNodeRef<'src>,
         ancestors: &[AnyNodeRef<'src>],
     ) -> TraversalSignal {
+        if let Some(windows) = self.windows
+            && !overlaps(expr.range(), windows)
+        {
+            return TraversalSignal::Skip;
+        }
         if let Some(found) = candidate(self.source, expr, parent, ancestors) {
             self.found.push(found);
+        }
+        TraversalSignal::Traverse
+    }
+}
+
+/// Collects only written pairs spanning line breaks so the second seat
+/// can skip single-line pairs and empty modules without running full
+/// candidate validation over the entire AST.
+struct SpanningProbe<'src> {
+    pairs: Vec<TextRange>,
+    source: &'src Source,
+}
+
+impl<'src> ParentedProbe<'src> for SpanningProbe<'src> {
+    fn probe(
+        &mut self,
+        expr: &'src Expr,
+        parent: AnyNodeRef<'src>,
+        ancestors: &[AnyNodeRef<'src>],
+    ) -> TraversalSignal {
+        if let Some(pair) = self.source.parenthesized_range(expr.into(), parent)
+            && self.source.contains_line_break(pair)
+            && written_candidate(self.source, expr, parent, ancestors, pair).is_some()
+        {
+            self.pairs.push(pair);
         }
         TraversalSignal::Traverse
     }
@@ -174,9 +210,51 @@ pub(super) fn breaks_held_inside(source: &Source, inner: TextRange, shed: Sheds)
 /// Every grouping pair the module carries a candidate for, ascending by
 /// start with an enclosing pair ahead of the pairs it holds.
 pub(super) fn candidates(source: &Source) -> Vec<Candidate<'_>> {
+    candidates_in(source, None)
+}
+
+/// Every grouping pair overlapping one of `windows` (ascending disjoint
+/// logical-line spans), ascending by start with an enclosing pair ahead
+/// of the pairs it holds.
+pub(super) fn candidates_within<'src>(
+    source: &'src Source,
+    windows: &[TextRange],
+) -> Vec<Candidate<'src>> {
+    candidates_in(source, Some(windows))
+}
+
+/// The logical-line ranges of every written candidate pair that spans a
+/// line break, ordered identically to [`candidates`] without validating
+/// single-line or added pairs.
+pub(super) fn spanning_lines(source: &Source) -> Vec<TextRange> {
+    let mut probe = SpanningProbe {
+        pairs: Vec::new(),
+        source,
+    };
+    walk_parented_exprs(source.ast(), &mut probe);
+    probe
+        .pairs
+        .sort_unstable_by_key(|pair| (pair.start(), Reverse(pair.end())));
+    probe
+        .pairs
+        .into_iter()
+        .map(|pair| {
+            TextRange::new(
+                source.logical_line_start(pair.start()).start(),
+                source.logical_line_tail(pair.end()).end(),
+            )
+        })
+        .collect()
+}
+
+fn candidates_in<'src>(
+    source: &'src Source,
+    windows: Option<&[TextRange]>,
+) -> Vec<Candidate<'src>> {
     let mut probe = Probe {
         found: Vec::new(),
         source,
+        windows,
     };
     walk_parented_exprs(source.ast(), &mut probe);
     let mut found = probe.found;
@@ -249,13 +327,65 @@ pub(super) fn shedding_inside<'c, 'src>(
         .filter(move |other| other.sheds && range.contains_range(other.pair))
 }
 
-/// True where `expr` joins at one boolean operator and the node
-/// holding it joins at the other.
-fn binds_apart(expr: &Expr, parent: AnyNodeRef) -> bool {
-    let Expr::BoolOp(inner) = expr else {
-        return false;
-    };
-    matches!(parent, AnyNodeRef::ExprBoolOp(outer) if outer.op != inner.op)
+/// True where removing a parenthesis pair around `expr` inside `parent`
+/// is guaranteed to break syntax, alter operator precedence or
+/// associativity, or collapse boolean grouping.
+fn cannot_shed(source: &Source, expr: &Expr, parent: AnyNodeRef) -> bool {
+    let inner_prec = OperatorPrecedence::from(expr);
+    match parent {
+        AnyNodeRef::ExprAttribute(attr) if expr.range() == attr.value.range() => {
+            inner_prec < OperatorPrecedence::CallAttribute
+                || matches!(
+                    expr,
+                    Expr::NumberLiteral(number)
+                        if matches!(number.value, Number::Int(_))
+                            && !matches!(
+                                source.slice(expr.range()).as_bytes().get(..2),
+                                Some(b"0x" | b"0X" | b"0b" | b"0B" | b"0o" | b"0O")
+                            )
+                )
+        }
+        AnyNodeRef::ExprAwait(_) => inner_prec < OperatorPrecedence::Await,
+        AnyNodeRef::ExprBinOp(outer) => {
+            let outer_prec = OperatorPrecedence::from(outer.op);
+            if outer.op == Operator::Pow {
+                if expr.range() == outer.left.range() {
+                    inner_prec <= outer_prec
+                } else {
+                    inner_prec < OperatorPrecedence::PosNegBitNot
+                }
+            } else {
+                inner_prec < outer_prec
+                    || (inner_prec == outer_prec && expr.range() == outer.right.range())
+            }
+        }
+        AnyNodeRef::ExprBoolOp(outer) => {
+            matches!(expr, Expr::BoolOp(_)) || inner_prec < OperatorPrecedence::from(outer.op)
+        }
+        AnyNodeRef::ExprCall(call) if expr.range() == call.func.range() => {
+            inner_prec < OperatorPrecedence::CallAttribute
+        }
+        AnyNodeRef::ExprCompare(_) => {
+            inner_prec <= OperatorPrecedence::ComparisonsMembershipIdentity
+        }
+        AnyNodeRef::ExprIf(outer) => {
+            if expr.range() == outer.orelse.range() {
+                inner_prec < OperatorPrecedence::Lambda
+            } else {
+                inner_prec <= OperatorPrecedence::IfElse
+            }
+        }
+        AnyNodeRef::ExprSubscript(sub) if expr.range() == sub.value.range() => {
+            inner_prec < OperatorPrecedence::CallAttribute
+        }
+        AnyNodeRef::ExprUnaryOp(outer) => match outer.op {
+            UnaryOp::Not => inner_prec < OperatorPrecedence::Not,
+            UnaryOp::Invert | UnaryOp::UAdd | UnaryOp::USub => {
+                inner_prec < OperatorPrecedence::PosNegBitNot
+            }
+        },
+        _ => false,
+    }
 }
 
 /// The candidate `expr` contributes, or `None` where the pair carries
@@ -273,6 +403,17 @@ fn candidate<'src>(
     let Some(pair) = source.parenthesized_range(expr.into(), parent) else {
         return added(source, expr, parent, ancestors);
     };
+    written_candidate(source, expr, parent, ancestors, pair)
+}
+
+/// The candidate a written parenthesis `pair` around `expr` contributes.
+fn written_candidate<'src>(
+    source: &'src Source,
+    expr: &'src Expr,
+    parent: AnyNodeRef,
+    ancestors: &[AnyNodeRef],
+    pair: TextRange,
+) -> Option<Candidate<'src>> {
     // A walrus binding keeps its pair whatever the context, a pair
     // holding a comment stays, a multi-line return annotation belongs
     // to `reflow-signatures`, and a backslash continuing a row inside
@@ -294,8 +435,10 @@ fn candidate<'src>(
         return None;
     }
     let flush = Flush::of(source, pair);
-    let probe = flush.padded(bare.as_deref().unwrap_or_else(|| source.slice(inner)));
-    let sheds = splice_preserves_tree(source, pair, &probe) && !binds_apart(expr, parent);
+    let sheds = !cannot_shed(source, expr, parent) && {
+        let probe = flush.padded(bare.as_deref().unwrap_or_else(|| source.slice(inner)));
+        splice_preserves_tree(source, pair, &probe)
+    };
     (sheds || chains).then_some(Candidate {
         bare,
         expr,
@@ -338,12 +481,13 @@ fn added<'src>(
     if !slot || !matches!(expr, Expr::BoolOp(_) | Expr::If(_)) {
         return None;
     }
+    let bare = if source.contains_line_break(inner) {
+        apply_inline_edits(source, inner, &fold_edits(source, inner))
+    } else {
+        Cow::Borrowed(source.slice(inner))
+    };
     Some(Candidate {
-        bare: Some(apply_inline_edits(
-            source,
-            inner,
-            &fold_edits(source, inner),
-        )),
+        bare: Some(bare),
         expr,
         flush: Flush::of(source, inner),
         inner,
@@ -455,5 +599,49 @@ mod tests {
     fn a_boolean_test_stacks_its_operands(#[case] src: &str, #[case] expected: bool) {
         let source = parse(src);
         assert_eq!(candidates(&source)[0].stacks, expected);
+    }
+
+    #[rstest]
+    #[case("x = (1).bit_length()\n", false)]
+    #[case("x = (0x1).bit_length()\n", true)]
+    #[case("x = (0b1).bit_length()\n", true)]
+    #[case("x = (0o1).bit_length()\n", true)]
+    #[case("x = (a + b).foo\n", false)]
+    #[case("x = (a + b)[0]\n", false)]
+    #[case("x = (a + b)()\n", false)]
+    #[case("async def f():\n    return await (a + b)\n", false)]
+    #[case("x = (a + b) * c\n", false)]
+    #[case("x = a - (b - c)\n", false)]
+    #[case("x = (a ** b) ** c\n", false)]
+    #[case("x = a ** (b + c)\n", false)]
+    #[case("x = a ** (-b)\n", true)]
+    #[case("x = (a and b) and c\n", false)]
+    #[case("x = (a and b) or c\n", false)]
+    #[case("x = (a if b else c) and d\n", false)]
+    #[case("x = (a == b) == c\n", false)]
+    #[case("x = (a if b else c) if d else e\n", false)]
+    #[case("x = a if b else (c if d else e)\n", true)]
+    #[case("x = not (a and b)\n", false)]
+    #[case("x = -(a + b)\n", false)]
+    #[case("x = -(a ** b)\n", true)]
+    fn syntactic_precedence_filter_agrees_with_candidate_sheds(
+        #[case] src: &str,
+        #[case] expected_sheds: bool,
+    ) {
+        let source = parse(src);
+        let found = candidates(&source);
+        let sheds = found.iter().any(|c| !c.adds() && c.sheds);
+        assert_eq!(sheds, expected_sheds);
+    }
+
+    #[test]
+    fn spanning_lines_and_candidates_within_match_full_walk() {
+        let src = "x = (1)\ny = (\n    a\n    + b\n)\nz = (2)\n";
+        let source = parse(src);
+        let lines = spanning_lines(&source);
+        assert_eq!(lines.len(), 1);
+        let scoped = candidates_within(&source, &lines);
+        assert_eq!(scoped.len(), 1);
+        assert!(source.contains_line_break(scoped[0].pair));
     }
 }

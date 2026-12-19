@@ -27,6 +27,27 @@ pub(super) struct Chain<'a> {
 }
 
 impl<'a> Chain<'a> {
+    /// Number of `.name(...)` call links along `expr`'s spine
+    /// structurally, checked before reading forecast rewrites.
+    pub(super) fn link_count(expr: &Expr) -> usize {
+        let mut count = 0usize;
+        let mut cursor = expr;
+        loop {
+            let attribute = match cursor {
+                Expr::Attribute(attribute) => attribute,
+                Expr::Call(call) => match call.func.as_ref() {
+                    Expr::Attribute(attribute) => {
+                        count += 1;
+                        attribute
+                    }
+                    _ => return count,
+                },
+                _ => return count,
+            };
+            cursor = attribute.value.as_ref();
+        }
+    }
+
     /// The chain `expr` divides into, or `None` when its spine carries
     /// fewer than two links. A `.name` access that is not itself called
     /// opens no link of its own, moving the opening of the link below it

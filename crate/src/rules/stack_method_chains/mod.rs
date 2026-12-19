@@ -18,21 +18,23 @@
 //! break.
 //! `spine` divides a chain and `render` builds the replacement.
 
-use std::cell::OnceCell;
+use std::{borrow::Cow, cell::OnceCell};
 
+use memchr::memchr;
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{AnyNodeRef, Expr, visitor::source_order::TraversalSignal};
+use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
     config::{Config, MaxShift},
     primitives::{
-        call_keywords::module_call_params,
+        call_keywords::{CallTargets, module_call_params},
         edit::{insert_edit, narrowed_replacement, singleton_groups},
         fracture,
         inline::{display_width, end_column},
         layout::item_indent,
-        reserve,
+        reserve::{self, Table},
         walk::{
             Interpolations, ParentedCollector, ParentedProbe, walk_parented_arguments,
             walk_parented_expr, walk_parented_exprs,
@@ -86,19 +88,18 @@ impl StackMethodChains {
     /// needs, one group per chain, the walk [`Source::chain_breaks`]
     /// holds.
     pub(crate) fn breaks(&self, source: &Source) -> Vec<Vec<Edit>> {
-        let targets = module_call_params(source);
-        let reservations = reserve::Lazy::new(source, &self.reservations);
-        let rewrites = source.fstring_rewrites(self.fstrings);
         let mut breaker = Breaker {
             cap: self.max_links,
             code_line_length: self.code_line_length,
             edits: Vec::new(),
+            fstrings: self.fstrings,
             max_shift: self.max_shift,
             reflow_calls: &self.reflow_calls,
-            rejoin: self.rejoin.against(&targets),
-            reservations: &reservations,
-            rewrites: &rewrites,
+            rejoin: self.rejoin,
+            reservations: reserve::Lazy::new(source, &self.reservations),
+            rewrites: OnceCell::new(),
             source,
+            targets: OnceCell::new(),
         };
         walk_parented_exprs(source.ast(), &mut breaker);
         singleton_groups(breaker.edits)
@@ -140,15 +141,31 @@ struct Breaker<'a> {
     cap: Option<usize>,
     code_line_length: usize,
     edits: Vec<Edit>,
+    fstrings: PreferFstring,
     max_shift: MaxShift,
     reflow_calls: &'a ReflowCalls,
-    rejoin: fracture::Settings<'a>,
-    reservations: &'a dyn reserve::Table,
-    rewrites: &'a [Edit],
+    rejoin: fracture::Settings<'static>,
+    reservations: reserve::Lazy<'a>,
+    rewrites: OnceCell<Cow<'a, [Edit]>>,
     source: &'a Source,
+    targets: OnceCell<CallTargets<'a>>,
 }
 
 impl<'a> Breaker<'a> {
+    /// Fracture settings bound to this module's call targets, walked
+    /// lazily on the first candidate chain.
+    fn rejoin(&self) -> fracture::Settings<'_> {
+        self.rejoin
+            .against(self.targets.get_or_init(|| module_call_params(self.source)))
+    }
+
+    /// Forecast `prefer-fstring` rewrites over `self.source`, walked
+    /// lazily once a two-link chain exists.
+    fn rewrites(&self) -> &[Edit] {
+        self.rewrites
+            .get_or_init(|| self.source.fstring_rewrites(self.fstrings))
+    }
+
     /// The text breaking `chain` across lines where it trips from `seat`,
     /// its rows written at the seat's indent, `range` covering the grouping
     /// pair the source already carries, or `None` where neither trigger
@@ -168,7 +185,7 @@ impl<'a> Breaker<'a> {
         {
             return None;
         }
-        let joins = self.rejoin.joins(self.source, expr);
+        let joins = self.rejoin().joins(self.source, expr);
         if chain.spans_lines(self.source, &joins)
             || !self.trips(chain, seat.column + seat.tail, &joins)
         {
@@ -196,7 +213,7 @@ impl<'a> Breaker<'a> {
     /// where the receiver runs wider than `max_shift` allows and the
     /// chain takes the full split.
     fn hang(&self, chain: &Chain) -> Option<usize> {
-        let shift = chain.receiver_width(self.source, self.rewrites);
+        let shift = chain.receiver_width(self.source, self.rewrites());
         match self.max_shift {
             MaxShift::Cap(cap) => (shift <= cap.get()).then_some(shift),
             MaxShift::NoShift => None,
@@ -212,7 +229,7 @@ impl<'a> Breaker<'a> {
         chain: &Chain<'a>,
         segment: usize,
     ) -> Vec<(&'a Expr, AnyNodeRef<'a>, Chain<'a>)> {
-        let (source, rewrites) = (self.source, self.rewrites);
+        let (source, rewrites) = (self.source, self.rewrites());
         let mut nested = ParentedCollector::new(
             Interpolations::Skip,
             TraversalSignal::Skip,
@@ -247,11 +264,22 @@ impl<'a> Breaker<'a> {
         {
             return seat;
         }
-        Seat {
-            column: self
-                .reservations
+        let column = if memchr(
+            b'=',
+            self.source
+                .slice(self.source.logical_line_start(range.start()))
+                .as_bytes(),
+        )
+        .is_none()
+        {
+            self.source.column_of(range.start())
+        } else {
+            self.reservations
                 .table()
-                .column_in(self.source, range.start()),
+                .column_in(self.source, range.start())
+        };
+        Seat {
+            column,
             indent: self.source.line_indent_width(range.start()),
             line_shift: 0,
             tail: 0,
@@ -380,13 +408,66 @@ impl<'a> ParentedProbe<'a> for Breaker<'a> {
         parent: AnyNodeRef<'a>,
         ancestors: &[AnyNodeRef<'a>],
     ) -> TraversalSignal {
-        let Some(chain) = outermost_chain(self.source, self.rewrites, expr, parent) else {
+        if matches!(
+            parent,
+            AnyNodeRef::ExprAttribute(_) | AnyNodeRef::ExprCall(_)
+        ) {
+            return TraversalSignal::Traverse;
+        }
+        let links = Chain::link_count(expr);
+        if links < 2 {
+            return TraversalSignal::Traverse;
+        }
+        let range = self.source.paren_aware_range(expr.into(), parent);
+        if !self
+            .source
+            .comment_ranges()
+            .comments_in_range(range)
+            .is_empty()
+        {
+            return TraversalSignal::Traverse;
+        }
+        if self.cap.is_none_or(|cap| links <= cap) && !self.source.contains_line_break(range) {
+            let logical_start = self.source.logical_line_start(range.start());
+            let has_equals = memchr(b'=', self.source.slice(logical_start).as_bytes()).is_some();
+            let range_width = display_width(self.source.slice(range));
+            let arg_depth = ancestors
+                .iter()
+                .filter(|node| matches!(node, AnyNodeRef::Arguments(_)))
+                .count();
+            if arg_depth == 0 {
+                let column = if has_equals {
+                    self.reservations
+                        .table()
+                        .column_in(self.source, range.start())
+                } else {
+                    self.source.column_of(range.start())
+                };
+                if column + range_width <= self.code_line_length {
+                    return TraversalSignal::Traverse;
+                }
+            } else if !has_equals {
+                let logical_line = TextRange::new(
+                    logical_start.start(),
+                    self.source.logical_line_tail(range.end()).end(),
+                );
+                if !self.source.contains_line_break(logical_line) {
+                    let line_end = self.source.text().line_end(range.end());
+                    let tail =
+                        display_width(self.source.slice(TextRange::new(range.end(), line_end)));
+                    let max_col = self.source.column_of(range.start()) + 4 * arg_depth;
+                    if max_col + range_width + tail < self.code_line_length {
+                        return TraversalSignal::Traverse;
+                    }
+                }
+            }
+        }
+        let Some(chain) = Chain::of(self.source, expr, self.rewrites()) else {
             return TraversalSignal::Traverse;
         };
         if self.reflow_calls.converts(self.source, expr.range()) {
             return TraversalSignal::Skip;
         }
-        let range = self.source.paren_aware_range(expr.into(), parent);
         let Some(edit) = self
             .broken(expr, &chain, range, self.placed(expr, range, ancestors))
             .and_then(|text| narrowed_replacement(self.source, range, text))
@@ -414,4 +495,28 @@ fn outermost_chain<'a>(
         return None;
     }
     Chain::of(source, expr, rewrites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pipeline::Pipeline, testing::parse};
+
+    #[test]
+    fn parenthesized_chain_inside_call_argument_settles_in_one_pass() {
+        let src = "f(x + (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b().c()))\n";
+        let pipeline = Pipeline::with_filters(
+            &Config::default(),
+            &[StackMethodChains::SLUG, ReflowCalls::SLUG],
+            &[],
+        )
+        .trips(1);
+        let once = pipeline
+            .format_once(parse(src))
+            .expect("the first trip formats");
+        let twice = pipeline
+            .format_once(parse(once.text()))
+            .expect("the second trip formats");
+        assert_eq!(once.text(), twice.text());
+    }
 }
