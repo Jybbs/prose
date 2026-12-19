@@ -31,7 +31,8 @@ pub(super) fn header_preserved(
         Stmt::ClassDef(class) => {
             let body = class.body.first()?;
             let indent = line_indent(source, class.start())?;
-            let (header, stub) = header_and_stub(source, class.start(), body.start(), range, indent)?;
+            let (header, stub) =
+                header_and_stub(source, class.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -64,7 +65,8 @@ pub(super) fn header_preserved(
         Stmt::FunctionDef(func) => {
             let body = func.body.first()?;
             let indent = line_indent(source, func.start())?;
-            let (header, stub) = header_and_stub(source, func.start(), body.start(), range, indent)?;
+            let (header, stub) =
+                header_and_stub(source, func.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(

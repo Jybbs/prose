@@ -426,7 +426,12 @@ mod tests {
     #[case::if_top("if (x):\n    y = 1\n", "(x)", "x", true)]
     #[case::if_same_line("if (x): y = 1\n", "(x)", "x", true)]
     #[case::if_backslash_shallower_body("def f():\n    if (x): \\\n  y = 1\n", "(x)", "x", true)]
-    #[case::if_backslash_shallower_body_changed("def f():\n    if (x): \\\n  y = 1\n", "(x)", "z", false)]
+    #[case::if_backslash_shallower_body_changed(
+        "def f():\n    if (x): \\\n  y = 1\n",
+        "(x)",
+        "z",
+        false
+    )]
     #[case::if_changed("if (x):\n    y = 1\n", "(x)", "z", false)]
     #[case::if_split("if (x):\n    y = 1\n", "(x)", "x:\n    pass\nelif z", false)]
     #[case::elif_top("if a:\n    pass\nelif (x):\n    y = 1\n", "(x)", "x", true)]
