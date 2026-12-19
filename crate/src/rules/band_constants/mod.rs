@@ -66,17 +66,7 @@ impl BandConstants {
     /// it inert reads at the timing it takes without the import, keeping
     /// the order that holds the import.
     pub(crate) fn annotations(&self, source: &Source) -> Annotations {
-        match Annotations::of(&source.ast().body, self.target_version) {
-            Annotations::Stringified
-                if self.directive.as_ref().is_some_and(|gate| {
-                    DirectiveGate::drops_from(source)
-                        && gate.clears(source, Some(self), Annotations::Stringified)
-                }) =>
-            {
-                Annotations::under(self.target_version)
-            }
-            timing => timing,
-        }
+        DirectiveGate::annotations(self.directive, source, Some(self), self.target_version)
     }
 
     /// The order the rule seats `body` in, forecast for a rule seated

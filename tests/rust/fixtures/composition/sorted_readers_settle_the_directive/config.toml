@@ -1,0 +1,4 @@
+target-version = "3.15"
+
+[harness]
+rules = ["prune-inert-imports", "band-constants", "alphabetize-siblings"]
