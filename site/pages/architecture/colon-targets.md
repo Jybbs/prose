@@ -30,10 +30,14 @@ Each context resolves directly to an [[aligner]] `Member`, carrying its `width` 
 
 ## Internal Surface
 
-The receiver trait carries the per-context handlers, with `rule`, `stranding`, and `handle` as the required methods. `rule` names the consuming rule so the group builders can exclude its skip-suppressed rows from alignment, and `stranding` returns the [[strip-stranded-padding]] settings each member is built under, so its settled width reads past the delimiter padding that rule deletes. `docstring_entries` and `match_arms` each carry a default a consuming rule overrides for context-specific handling:
+The receiver trait carries the per-context handlers, with `rule`, `stranding`, and `handle` as the required methods. `rule` names the consuming rule so the group builders can exclude its skip-suppressed rows from alignment, and `stranding` returns the [[strip-stranded-padding]] settings each member is built under, so its settled width reads past the delimiter padding that rule deletes. `dict_entries`, `docstring_entries`, and `match_arms` each carry a default a consuming rule overrides for context-specific handling:
 
 ```rust
 pub(crate) trait ColonEmitter {
+    fn dict_entries(&mut self, _dict: TextRange, members: &[aligner::Member]) {
+        self.handle(members);
+    }
+
     fn docstring_entries(&mut self, run: &EntryColumns) {
         self.handle(run.colons());
     }
@@ -52,7 +56,7 @@ pub(crate) trait ColonEmitter {
 }
 ```
 
-`handle` is the catch-all for annotated assignments, dict entries, and parameters. `docstring_entries` and `match_arms` are split out so a rule can handle either context on its own terms, and each defaults to `handle` for a rule that reads every context through the one callback. [[align-colons]] overrides `match_arms` to a no-op, since [[align-match-case]] aligns the match-arm context, and overrides `docstring_entries` to settle the run's type-group column ahead of its `:` column, both without the length cap its other contexts take.
+`handle` is the catch-all for annotated assignments and parameters. `dict_entries`, `docstring_entries`, and `match_arms` are split out so a rule can handle each context on its own terms, and each defaults to `handle` for a rule that reads every context through the one callback. `dict_entries` also names the range of the dict spanning the run, and [[align-colons]] overrides it to record that range, so [[reflow-calls]] can read the padding the rule writes inside dict literals apart from its other edits. [[align-colons]] also overrides `match_arms` to a no-op, since [[align-match-case]] aligns the match-arm context, and overrides `docstring_entries` to settle the run's type-group column ahead of its `:` column, both without the length cap its other contexts take.
 
 `walk(source)` is the provided driver across `source`'s module body, recursing into nested classes, functions, matches, and expressions so a single call covers the whole tree. A consuming rule never overrides `walk`, because calling the provided method is enough to drive the receiver across every relevant context.
 

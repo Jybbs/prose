@@ -1,0 +1,19 @@
+---
+source: crate/../tests/rust/integration.rs
+assertion_line: 112
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/fold_measured_across_an_empty_argument_list/input.py
+---
+reflow-parentheses@100..111
+reflow-parentheses@117..126
+reflow-parentheses@126..127
+reflow-parentheses@162..163
+reflow-parentheses@163..172
+reflow-parentheses@172..173
+reflow-parentheses@178..187
+reflow-parentheses@188..194
+reflow-parentheses@76..86
+reflow-parentheses@86..87
+reflow-parentheses@87..98
+reflow-parentheses@98..99
+reflow-parentheses@99..100

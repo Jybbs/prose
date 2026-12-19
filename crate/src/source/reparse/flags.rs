@@ -1,7 +1,8 @@
 //! Rewrites a token over a new range, rebuilding the flags it carries.
 //!
 //! `Token` takes `TokenFlags` to construct and returns none, so a moved
-//! token reads its flags back from `string_flags` and its own text.
+//! token reads its flags back from `string_flags`, and an identifier's
+//! from a comparison with its flagless copy.
 
 use ruff_python_ast::{
     StringFlags,
@@ -13,18 +14,20 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{Ranged, TextRange};
 
-/// Returns `token` rewritten over `range`, where `text` is the buffer
-/// `token`'s own range indexes.
-pub(super) fn retargeted(token: Token, text: &str, range: TextRange) -> Token {
-    Token::new(token.kind(), range, flags_of(token, text))
+/// Returns `token` rewritten over `range`.
+pub(super) fn retargeted(token: Token, range: TextRange) -> Token {
+    Token::new(token.kind(), range, flags_of(token))
 }
 
 /// Returns the flags `token` carries, read from its string flags where
-/// it is a string and from its own text where it is an identifier,
-/// leaving `UNCLOSED_STRING` out.
-fn flags_of(token: Token, text: &str) -> TokenFlags {
+/// it is a string, leaving `UNCLOSED_STRING` out. The lexer sets no
+/// flag on an identifier but `NON_ASCII_IDENTIFIER`, so an identifier
+/// unequal to its flagless copy carries that one.
+fn flags_of(token: Token) -> TokenFlags {
     let Some(string) = token.string_flags() else {
-        return if token.kind() == TokenKind::Identifier && !text[token.range()].is_ascii() {
+        return if token.kind() == TokenKind::Identifier
+            && token != Token::new(TokenKind::Identifier, token.range(), TokenFlags::empty())
+        {
             TokenFlags::NON_ASCII_IDENTIFIER
         } else {
             TokenFlags::empty()
@@ -109,7 +112,7 @@ spec = f"{plain:>{raw}}"
                     .is_some_and(StringFlags::is_triple_quoted)
             })
             .expect("the sample carries a triple-quoted string");
-        let moved = retargeted(*string, FLAVORS, TextRange::new(0.into(), 1.into()));
+        let moved = retargeted(*string, TextRange::new(0.into(), 1.into()));
 
         assert_eq!(moved.range(), TextRange::new(0.into(), 1.into()));
         assert_eq!(moved.string_flags(), string.string_flags());
@@ -124,7 +127,7 @@ spec = f"{plain:>{raw}}"
         );
         for token in parsed.tokens().iter() {
             assert_eq!(
-                retargeted(*token, FLAVORS, token.range()),
+                retargeted(*token, token.range()),
                 *token,
                 "token at {:?} lost a flag",
                 token.range(),

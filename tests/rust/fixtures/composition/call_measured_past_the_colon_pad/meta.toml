@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Call Is Measured Past the Space Before an Aligned `:`"
+
+description = '''
+Each entry's code reaches exactly the 30-column budget as written, and [[align-colons]] keeps its one space before each aligned `:`, so the padded row crosses the budget. **[[reflow-calls]] measures `f(1)` from the column that space leaves it at** and explodes it in the same pass, so a second pass changes nothing. `f(2)` stays on its row, since [[strip-trailing-commas]] drops the comma after it and the row ends at the budget.
+'''

@@ -146,7 +146,7 @@ impl Source {
             .tokens()
             .before(whole.end())
             .iter()
-            .map(|&token| flags::retargeted(token, window, token.range() + slid.start()))
+            .map(|&token| flags::retargeted(token, token.range() + slid.start()))
             .collect();
         let delta = window::net_indent(&fresh) - window::net_indent(self.tokens().in_range(held));
         let mut placement = SourceMap::default();
@@ -183,13 +183,7 @@ impl Source {
         rule: RuleId,
     ) -> Self {
         let deltas = Deltas::new(map);
-        let spliced = tokens::spliced(
-            &self.tokens,
-            self.text(),
-            text.text_len(),
-            &deltas,
-            &splice.0,
-        );
+        let spliced = tokens::spliced(&self.tokens, text.text_len(), &deltas, &splice.0);
         let stranded = std::mem::take(&mut self.stranded_padding);
         let columns = std::mem::take(&mut self.columns);
         let held_columns = columns.get().is_some();

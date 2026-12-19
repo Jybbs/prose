@@ -351,7 +351,8 @@ impl<'a> Exploder<'a> {
     /// of `form` for a list written across rows and the settled width of
     /// the source slice for one already on a single row, whose spacing
     /// stays as the author wrote it less the padding
-    /// `strip-stranded-padding` drops from it.
+    /// `strip-stranded-padding` drops from it, with the edits
+    /// `align-colons` writes inside a dict there applied.
     fn written_width(&self, arguments: &Arguments, form: &str) -> usize {
         if self.source.contains_line_break(arguments.range()) {
             self.one_row
@@ -509,14 +510,16 @@ impl<'a> Exploder<'a> {
     }
 
     /// `range`'s display width less the padding `strip-stranded-padding`
-    /// drops inside it, each forecast rewrite it covers whole measured at
-    /// its f-string width.
+    /// drops inside it, with the edits `align-colons` writes inside a
+    /// dict there applied and each forecast rewrite it covers whole
+    /// measured at its f-string width.
     pub(super) fn settled_slice_width(&self, range: TextRange) -> usize {
         settled_slice_width(self.source, self.padding, range)
     }
 
     /// `width`, the display width `range` was measured at, less the
-    /// padding `strip-stranded-padding` drops inside `range`, each
+    /// padding `strip-stranded-padding` drops inside `range`, with the
+    /// edits `align-colons` writes inside a dict there applied and each
     /// forecast rewrite it covers whole measured at its f-string width.
     pub(super) fn settled_width(&self, range: TextRange, width: usize) -> usize {
         settled_width(self.source, self.padding, range, width)

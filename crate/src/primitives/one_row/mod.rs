@@ -238,6 +238,12 @@ impl<'a> Settings<'a> {
         self.rejoin.closes()
     }
 
+    /// The joins `reflow-calls` makes on every fractured argument list
+    /// beneath `expr`, read off the rejoin terms these settings carry.
+    pub(crate) fn joins(&self, source: &Source, expr: &Expr) -> fracture::Joins {
+        self.rejoin.joins(source, expr)
+    }
+
     /// `expr`'s one-row form rebuilt at the canonical spacing, whatever
     /// padding the source wrote inside it. `None` where no one-row form
     /// exists.
