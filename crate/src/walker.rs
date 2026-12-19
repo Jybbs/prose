@@ -30,16 +30,72 @@ impl Found {
     /// silently. A named path that resolves to a directory, through a
     /// symlink or not, is a root the walk descends rather than a rejection.
     fn from_entry(entry: DirEntry) -> Option<Self> {
+        Self::from_entry_with_size(entry, false).map(|(found, _)| found)
+    }
+
+    /// Classifies `entry` and, when `measure` is true, records the file's
+    /// byte length (`0` for non-formattable entries or unreadable metadata).
+    fn from_entry_with_size(entry: DirEntry, measure: bool) -> Option<(Self, u64)> {
         let is_file = entry.file_type().is_some_and(|t| t.is_file());
         match PySourceType::try_from_path(entry.path()) {
-            Some(source_type) if is_file => Some(Self::Formattable(entry.into_path(), source_type)),
-            _ if entry.depth() == 0 => {
-                (!entry.path().is_dir()).then(|| Self::Rejected(entry.into_path()))
+            Some(source_type) if is_file => {
+                let size = if measure {
+                    entry.metadata().map_or(0, |meta| meta.len())
+                } else {
+                    0
+                };
+                Some((Self::Formattable(entry.into_path(), source_type), size))
             }
-            Some(_) if entry.path_is_symlink() => Some(Self::PassedLink(entry.into_path())),
+            _ if entry.depth() == 0 => {
+                (!entry.path().is_dir()).then(|| (Self::Rejected(entry.into_path()), 0))
+            }
+            Some(_) if entry.path_is_symlink() => Some((Self::PassedLink(entry.into_path()), 0)),
             _ => None,
         }
     }
+}
+
+/// One entry collected with its byte length for largest-first scheduling
+/// (`0` for non-formattable entries and walk errors).
+pub(crate) struct SizedEntry {
+    pub(crate) found: Result<Found, ignore::Error>,
+    pub(crate) size: u64,
+}
+
+impl SizedEntry {
+    fn from_walk_item(entry: Result<DirEntry, ignore::Error>) -> Option<Self> {
+        match entry {
+            Ok(dir_entry) => {
+                Found::from_entry_with_size(dir_entry, true).map(|(found, size)| Self {
+                    found: Ok(found),
+                    size,
+                })
+            }
+            Err(err) => Some(Self {
+                found: Err(err),
+                size: 0,
+            }),
+        }
+    }
+}
+
+/// Collects every entry under `paths` alongside its byte length in the
+/// exact walker order of [`walk`], deduplicating files and rejections so
+/// non-streaming runs can schedule formattable files largest-first and
+/// restore exact walker order afterward.
+pub(crate) fn walk_sized(paths: &[PathBuf]) -> Vec<SizedEntry> {
+    let mut seen = FxHashSet::default();
+    Walk::from_iter(paths)
+        .filter_map(|entry| {
+            let item = SizedEntry::from_walk_item(entry)?;
+            if let Ok(Found::Formattable(path, _) | Found::Rejected(path)) = &item.found
+                && !seen.insert(path.clone())
+            {
+                return None;
+            }
+            Some(item)
+        })
+        .collect()
 }
 
 /// Walks `paths` recursively and yields the formattable files under
@@ -320,5 +376,57 @@ mod tests {
         let found = collect(std::slice::from_ref(&file));
 
         assert_eq!(found, BTreeSet::from([file]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_sized_descends_a_named_symlink_to_a_directory() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path();
+        write(&root.join("pkg/mod.py"), "x = 1\n");
+        std::os::unix::fs::symlink(root.join("pkg"), root.join("pkg.py")).expect("links");
+
+        let entries = walk_sized(&[root.join("pkg.py")]);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].found.as_ref().expect("entry"),
+            &Found::Formattable(root.join("pkg.py/mod.py"), PySourceType::Python)
+        );
+        assert_eq!(entries[0].size, 6);
+    }
+
+    #[test]
+    fn walk_sized_records_byte_lengths_and_matches_walk_order() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path();
+        write(&root.join(".ignore"), "skip/\n");
+        write(&root.join("skip/ignored.py"), "ignored = 1\n");
+        write(&root.join("b.py"), "x = 1\n");
+        write(&root.join("a.py"), "long_name = '0123456789'\n");
+
+        let paths = [root.to_path_buf(), root.join("a.py")];
+        let expected = yielded(&paths);
+        let entries = walk_sized(&paths);
+        let found: Vec<Found> = entries
+            .iter()
+            .map(|entry| match entry.found.as_ref().expect("walk entry") {
+                Found::Formattable(path, ty) => Found::Formattable(path.clone(), *ty),
+                Found::PassedLink(path) => Found::PassedLink(path.clone()),
+                Found::Rejected(path) => Found::Rejected(path.clone()),
+            })
+            .collect();
+        assert_eq!(found, expected);
+
+        let sizes: BTreeSet<(PathBuf, u64)> = entries
+            .into_iter()
+            .map(|entry| match entry.found.expect("walk entry") {
+                Found::Formattable(path, PySourceType::Python) => (path, entry.size),
+                other => unreachable!("unexpected entry: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            sizes,
+            BTreeSet::from([(root.join("a.py"), 25), (root.join("b.py"), 6)])
+        );
     }
 }

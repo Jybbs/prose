@@ -4,48 +4,77 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
-use rayon::iter::{ParallelBridge, ParallelIterator};
+use rayon::iter::{
+    IndexedParallelIterator, IntoParallelIterator, ParallelBridge, ParallelIterator,
+};
 use ruff_python_ast::PySourceType;
 use rustc_hash::FxHashMap;
 
 use super::{FileOutcome, Pass, process::failed};
 use crate::{
     cli::exit_status::ExitStatus,
-    walker::{self, Found},
+    walker::{self, Found, SizedEntry},
 };
 
 /// One walk entry's outcome paired with the block its own worker
 /// rendered, `None` for an entry that yields neither.
 type Landed = anyhow::Result<Option<(FileOutcome, Vec<u8>)>>;
 
+/// Pairs each collected entry with its output slot and orders the
+/// schedule largest-first so large files start immediately on the rayon
+/// pool rather than trailing at the end of a run.
+fn schedule_largest_first(entries: Vec<SizedEntry>) -> Vec<(usize, SizedEntry)> {
+    let mut scheduled: Vec<(usize, SizedEntry)> = entries.into_iter().enumerate().collect();
+    scheduled.sort_by(|a, b| b.1.size.cmp(&a.1.size).then_with(|| a.0.cmp(&b.0)));
+    scheduled
+}
+
 /// Runs `handle` over each formattable file the walk of `paths` yields,
-/// on the rayon pool, returning the outcomes in walker order. A rejected
-/// path fails with an error naming the subcommand of `pass`.
+/// on the rayon pool, returning the outcomes in walker order.
+/// Formattable files are scheduled largest-first so a large file
+/// discovered late in the walk does not leave other cores idle at the
+/// tail, with no channel or reorder-map overhead. A single-entry walk
+/// runs directly on the calling thread so rule-level parallelism stays
+/// active. A rejected path fails with an error naming the subcommand of
+/// `pass`.
 pub(super) fn process_paths<F>(paths: &[PathBuf], pass: Pass, handle: F) -> Vec<FileOutcome>
 where
     F: Fn(&Path, PySourceType) -> FileOutcome + Send + Sync,
 {
-    let streamed = stream_paths(
-        paths,
-        pass,
-        |path, source_type| Ok((handle(path, source_type), Vec::new())),
-        |_| Ok(()),
-    );
-    let Ok(outcomes) = streamed else {
-        unreachable!("invariant: neither the handler nor the writer fails");
-    };
-    outcomes
+    let entries = walker::walk_sized(paths);
+    if entries.len() <= 1 {
+        return entries
+            .iter()
+            .filter_map(|entry| outcome_of(&handle, &entry.found, pass))
+            .collect();
+    }
+    let scheduled = schedule_largest_first(entries);
+    let next = AtomicUsize::new(0);
+    let mut landed: Vec<(usize, Option<FileOutcome>)> = (0..scheduled.len())
+        .into_par_iter()
+        .with_max_len(1)
+        .map(|_| {
+            let (slot, entry) = &scheduled[next.fetch_add(1, Ordering::Relaxed)];
+            (*slot, outcome_of(&handle, &entry.found, pass))
+        })
+        .collect();
+    landed.sort_unstable_by_key(|(slot, _)| *slot);
+    landed.into_iter().filter_map(|(_, out)| out).collect()
 }
 
 /// Runs `handle` over the walk on the rayon pool, starting each file as
 /// the walk yields it, and hands each file's rendered block to `write`
 /// in walker order, releasing a block as soon as every entry ahead of it
 /// has landed. Rendering happens in the worker that produced the
-/// outcome. Returns the outcomes in walker order, the same order
-/// [`process_paths`] returns.
+/// outcome. A single-entry walk runs directly on the calling thread so
+/// rule-level parallelism stays active. Returns the outcomes in walker
+/// order, the same order [`process_paths`] returns.
 pub(super) fn stream_paths<F, W>(
     paths: &[PathBuf],
     pass: Pass,
@@ -56,21 +85,36 @@ where
     F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)> + Send + Sync,
     W: FnMut(&[u8]) -> anyhow::Result<()>,
 {
+    let mut walk = walker::walk(paths);
+    let Some(first) = walk.next() else {
+        return Ok(Vec::new());
+    };
+    let Some(second) = walk.next() else {
+        let mut outcomes = Vec::new();
+        if let Some((outcome, block)) = landed(&handle, &first, pass)? {
+            write(&block)?;
+            outcomes.push(outcome);
+        }
+        return Ok(outcomes);
+    };
     let (sender, receiver) = mpsc::channel();
     let mut outcomes = Vec::new();
     let mut drained = Ok(());
+    let handle = &handle;
     // The producer takes a thread of its own, because a rayon scope
     // holds its closure to `Send` and `write` borrows the caller's
     // stream. It bridges the walk onto the pool from there while this
     // thread drains, and drops the sender once the walk is spent.
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            walker::walk(paths).enumerate().par_bridge().for_each_with(
-                sender,
-                |sender, (slot, entry)| {
-                    sender.send((slot, landed(&handle, entry, pass))).ok();
-                },
-            );
+        scope.spawn(move || {
+            [first, second]
+                .into_iter()
+                .chain(walk)
+                .enumerate()
+                .par_bridge()
+                .for_each_with(sender, |sender, (slot, entry)| {
+                    sender.send((slot, landed(handle, &entry, pass))).ok();
+                });
         });
         drained = drain_in_order(&receiver, &mut outcomes, &mut write);
     });
@@ -108,19 +152,40 @@ where
 /// a walk error lands as a failure beside an empty block without reaching
 /// `handle`, and a passed-over symlink lands `None` after a note on
 /// stderr.
-fn landed<F>(handle: &F, entry: Result<Found, ignore::Error>, pass: Pass) -> Landed
+fn landed<F>(handle: &F, entry: &Result<Found, ignore::Error>, pass: Pass) -> Landed
 where
     F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)>,
 {
     let failed = |outcome| Ok(Some((outcome, Vec::new())));
     match entry {
-        Ok(Found::Formattable(path, source_type)) => handle(&path, source_type).map(Some),
+        Ok(Found::Formattable(path, source_type)) => handle(path, *source_type).map(Some),
         Ok(Found::PassedLink(path)) => {
-            passed_link(&path);
+            passed_link(path);
             Ok(None)
         }
-        Ok(Found::Rejected(path)) => failed(rejected(&path, pass)),
+        Ok(Found::Rejected(path)) => failed(rejected(path, pass)),
         Err(e) => failed(walk_error(e)),
+    }
+}
+
+/// Runs `handle` over one walk entry for non-streaming runs, returning
+/// `None` for a passed-over symlink after a note on stderr.
+fn outcome_of<F>(
+    handle: &F,
+    entry: &Result<Found, ignore::Error>,
+    pass: Pass,
+) -> Option<FileOutcome>
+where
+    F: Fn(&Path, PySourceType) -> FileOutcome,
+{
+    match entry {
+        Ok(Found::Formattable(path, source_type)) => Some(handle(path, *source_type)),
+        Ok(Found::PassedLink(path)) => {
+            passed_link(path);
+            None
+        }
+        Ok(Found::Rejected(path)) => Some(rejected(path, pass)),
+        Err(e) => Some(walk_error(e)),
     }
 }
 
@@ -339,5 +404,118 @@ mod tests {
     fn walk_error_returns_failed_with_config_error() {
         let outcome = walk_error("synthetic walk failure");
         assert_matches!(outcome, FileOutcome::Failed(ExitStatus::ConfigError));
+    }
+
+    #[test]
+    fn process_paths_preserves_deterministic_order_across_varied_sizes() {
+        let dir = TempDir::new().expect("a temporary directory");
+        fs_err::write(dir.path().join("a.py"), "a = 1\n").expect("seeds a");
+        fs_err::write(dir.path().join("b.py"), "b = '01234567890123456789'\n").expect("seeds b");
+        fs_err::write(dir.path().join("c.py"), "c = 3\n").expect("seeds c");
+        let named = [
+            dir.path().join("script"),
+            dir.path().join("a.py"),
+            dir.path().join("b.py"),
+            dir.path().join("c.py"),
+        ];
+        fs_err::write(&named[0], "ignored").expect("seeds script");
+
+        let outcomes = process_paths(&named, CHECK, |path, _| {
+            let name = path.file_name().expect("file name").to_string_lossy();
+            let status = match name.as_ref() {
+                "a.py" => ExitStatus::Clean,
+                "b.py" => ExitStatus::FormatChange,
+                "c.py" => ExitStatus::LintViolation,
+                _ => unreachable!("unexpected path"),
+            };
+            FileOutcome::Failed(status)
+        });
+
+        assert_matches!(
+            outcomes.as_slice(),
+            [
+                FileOutcome::Failed(ExitStatus::ConfigError),
+                FileOutcome::Failed(ExitStatus::Clean),
+                FileOutcome::Failed(ExitStatus::FormatChange),
+                FileOutcome::Failed(ExitStatus::LintViolation),
+            ]
+        );
+    }
+
+    #[test]
+    fn process_paths_runs_a_single_file_outside_the_rayon_pool() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = TempDir::new().expect("a temporary directory");
+        seeded(&dir, &["only.py"]);
+        let inside_rayon = AtomicBool::new(true);
+
+        let outcomes = process_paths(&[dir.path().to_path_buf()], CHECK, |_, _| {
+            inside_rayon.store(rayon::current_thread_index().is_some(), Ordering::Relaxed);
+            FileOutcome::Failed(ExitStatus::Clean)
+        });
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(!inside_rayon.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn schedule_largest_first_orders_descending_and_breaks_ties_by_slot() {
+        let dir = TempDir::new().expect("a temporary directory");
+        fs_err::write(dir.path().join("small.py"), "a = 1\n").expect("seeds small");
+        fs_err::write(dir.path().join("large.py"), "x = '01234567890123456789'\n")
+            .expect("seeds large");
+        fs_err::write(dir.path().join("equal.py"), "b = 2\n").expect("seeds equal");
+
+        let entries = walker::walk_sized(&[dir.path().to_path_buf()]);
+        let expected_ties: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| match entry.found.as_ref().expect("entry") {
+                Found::Formattable(path, _) if entry.size == 6 => Some(
+                    path.file_name()
+                        .expect("file name")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                _ => None,
+            })
+            .collect();
+        let scheduled = schedule_largest_first(entries);
+        let names: Vec<String> = scheduled
+            .iter()
+            .map(|(_, entry)| match entry.found.as_ref().expect("entry") {
+                Found::Formattable(path, _) => path
+                    .file_name()
+                    .expect("file name")
+                    .to_string_lossy()
+                    .into_owned(),
+                other => unreachable!("unexpected entry: {other:?}"),
+            })
+            .collect();
+
+        assert_eq!(names[0], "large.py");
+        assert_eq!(&names[1..], expected_ties.as_slice());
+    }
+
+    #[test]
+    fn stream_paths_runs_a_single_file_outside_the_rayon_pool() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = TempDir::new().expect("a temporary directory");
+        seeded(&dir, &["only.py"]);
+        let inside_rayon = AtomicBool::new(true);
+
+        stream_paths(
+            &[dir.path().to_path_buf()],
+            CHECK,
+            |_, _| {
+                inside_rayon.store(rayon::current_thread_index().is_some(), Ordering::Relaxed);
+                Ok((FileOutcome::Failed(ExitStatus::Clean), Vec::new()))
+            },
+            |_| Ok(()),
+        )
+        .expect("the walk streams");
+
+        assert!(!inside_rayon.load(Ordering::Relaxed));
     }
 }
