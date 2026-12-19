@@ -5,7 +5,7 @@
 use std::io;
 
 use super::{
-    process::{failed, process_source},
+    process::{CacheMode, failed, process_source},
     *,
 };
 
@@ -98,7 +98,7 @@ pub(super) fn process_stdin(
         stdin_source_type(filename),
         &resolved,
         pass,
-        false,
+        CacheMode::Disabled,
     )
 }
 

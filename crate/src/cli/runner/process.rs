@@ -28,6 +28,27 @@ thread_local! {
     static SETTLED: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
 }
 
+/// How this run interacts with the on-disk cache.
+#[derive(Clone, Copy)]
+pub(super) enum CacheMode {
+    /// No cache is active for this run (stdin, notebook, or `--no-cache`).
+    Disabled,
+    /// The cache is active and the own-output ledger does not list the input.
+    Active,
+    /// The cache is active and the own-output ledger lists the input bytes.
+    Marked,
+}
+
+impl CacheMode {
+    const fn is_active(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    const fn is_marked(self) -> bool {
+        matches!(self, Self::Marked)
+    }
+}
+
 /// One file's outcome beside the text block a `check` rendered for it,
 /// `None` where no block was rendered or stored under the run's color.
 pub(super) struct Processed {
@@ -47,19 +68,20 @@ impl From<FileOutcome> for Processed {
 /// Dispatches `source` by `pass`, collecting the as-written diagnostics
 /// on a check pass and building the rewrite through `rewrite` on a
 /// format pass. A notebook threads its `index`, a module passes `None`,
-/// and `marked` holds where the own-output ledger lists the input bytes.
+/// and `cache` records whether caching is active and whether the
+/// own-output ledger lists the input bytes.
 pub(super) fn drive(
     source: Source,
     resolved: &Resolved,
     pass: Pass,
     index: Option<NotebookIndex>,
-    marked: bool,
+    cache: CacheMode,
     rewrite: impl FnOnce(&Source, &SourceFile) -> Rewrite,
 ) -> FileOutcome {
     if let Pass::Diagnose { validate } = pass {
         return diagnose_only(source, resolved, validate, index);
     }
-    run_and_assemble(source, resolved, pass, index, marked, rewrite)
+    run_and_assemble(source, resolved, pass, index, cache, rewrite)
 }
 
 pub(super) fn failed(status: ExitStatus, e: impl std::fmt::Display) -> FileOutcome {
@@ -159,15 +181,21 @@ pub(super) fn process_rendered(
             .into();
         }
     };
-    let marked = keyed.as_ref().is_some_and(|(c, k)| c.owns_output(k));
-    SETTLED.take();
+    let cache = match &keyed {
+        None => CacheMode::Disabled,
+        Some((c, k)) if c.owns_output(k) => CacheMode::Marked,
+        Some(_) => CacheMode::Active,
+    };
+    if cache.is_active() {
+        SETTLED.take();
+    }
     let outcome = process_source(
         source_text,
         path.display().to_string(),
         source_type,
         &resolved,
         pass,
-        marked,
+        cache,
     );
     let block = text.and_then(|text| text.render_run(&outcome.run()?).ok());
     if let (
@@ -255,7 +283,7 @@ pub(super) fn process_source(
     source_type: PySourceType,
     resolved: &Resolved,
     pass: Pass,
-    marked: bool,
+    cache: CacheMode,
 ) -> FileOutcome {
     if source_type.is_ipynb() {
         return notebook::process(text, name, resolved, pass);
@@ -263,7 +291,7 @@ pub(super) fn process_source(
     match Source::read(text, name.as_str(), source_type, resolved.pipeline.target()) {
         Ok(source) => match resolved.pipeline.refusal(&source) {
             Some(refusal) => refused(&source, None, &refusal, resolved),
-            None => run_pipeline(source, resolved, pass, marked),
+            None => run_pipeline(source, resolved, pass, cache),
         },
         Err(e) => parse_failure(&name, e),
     }
@@ -386,7 +414,7 @@ fn run_and_assemble(
     resolved: &Resolved,
     pass: Pass,
     notebook_index: Option<NotebookIndex>,
-    marked: bool,
+    cache: CacheMode,
     rewrite: impl FnOnce(&Source, &SourceFile) -> Rewrite,
 ) -> FileOutcome {
     let file = source.source_file().clone();
@@ -412,7 +440,7 @@ fn run_and_assemble(
                 .then(|| narrowed_report(resolved, file.source_text(), &formatted, &trips))
                 .flatten()
                 .and_then(|report| {
-                    if marked && pass.write_back() {
+                    if cache.is_marked() && pass.write_back() {
                         marked_report(resolved, file.source_text(), &formatted)
                     } else {
                         Some(report)
@@ -422,8 +450,10 @@ fn run_and_assemble(
             // the output edits nothing and reports that trip's diagnostics
             // and the settled lints. The compile gate checks semantic errors
             // alone, so an output holding syntax the target rejects is left
-            // to the next run, which refuses it.
-            if matches!(pass, Pass::Rewrite)
+            // to the next run, which refuses it. Skip both when caching is
+            // disabled because no entry will be written for the output.
+            if cache.is_active()
+                && matches!(pass, Pass::Rewrite)
                 && !trips.capped
                 && unstable.is_none()
                 && !formatted.is_notebook()
@@ -448,8 +478,8 @@ fn run_and_assemble(
 /// Runs a text source through the pipeline via [`drive`], building the
 /// text rewrite from the formatted output against the original. A module
 /// carries no notebook index.
-fn run_pipeline(source: Source, resolved: &Resolved, pass: Pass, marked: bool) -> FileOutcome {
-    drive(source, resolved, pass, None, marked, |formatted, file| {
+fn run_pipeline(source: Source, resolved: &Resolved, pass: Pass, cache: CacheMode) -> FileOutcome {
+    drive(source, resolved, pass, None, cache, |formatted, file| {
         formatted
             .changed_from(file.source_text())
             .map_or(Rewrite::Unchanged, |text| Rewrite::text(text.to_owned()))
@@ -797,12 +827,12 @@ mod tests {
     fn a_rewrite_settling_within_eight_trips_carries_no_report(
         #[values(Pass::Both, Pass::Preview, Pass::Rewrite, Pass::Diagnose { validate: true })]
         pass: Pass,
-        #[values(false, true)] marked: bool,
+        #[values(CacheMode::Disabled, CacheMode::Marked)] cache: CacheMode,
     ) {
         let endless = Pipeline::from_rules(vec![Box::new(never_settles("widener"))]);
         let outcomes = [stepping(2), stepping(8), endless].map(|pipeline| {
             let resolved = Resolved::over(pipeline);
-            run_pipeline(parse("a = 1\n"), &resolved, pass, marked)
+            run_pipeline(parse("a = 1\n"), &resolved, pass, cache)
         });
 
         assert_matches!(
@@ -826,7 +856,7 @@ mod tests {
     ) {
         let resolved = Resolved::over(toggling());
 
-        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, false);
+        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, CacheMode::Disabled);
 
         assert_matches!(
             &outcome,
@@ -845,7 +875,7 @@ mod tests {
             parse("alpha = 1\nb = 22\n"),
             &resolved,
             Pass::Rewrite,
-            false,
+            CacheMode::Disabled,
         );
 
         assert_matches!(
@@ -863,7 +893,12 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Diagnose { validate: true }, false);
+        let outcome = run_pipeline(
+            source,
+            &resolved,
+            Pass::Diagnose { validate: true },
+            CacheMode::Disabled,
+        );
 
         assert_matches!(outcome, FileOutcome::Failed(ExitStatus::ConfigError));
     }
@@ -878,7 +913,7 @@ mod tests {
             parse("x = 1\n"),
             &resolved,
             Pass::Diagnose { validate: false },
-            false,
+            CacheMode::Disabled,
         );
 
         assert_matches!(outcome, FileOutcome::Done { unstable: None, .. });
@@ -889,7 +924,12 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Diagnose { validate: false }, false);
+        let outcome = run_pipeline(
+            source,
+            &resolved,
+            Pass::Diagnose { validate: false },
+            CacheMode::Disabled,
+        );
 
         assert_matches!(
             outcome,
@@ -910,7 +950,7 @@ mod tests {
         ))]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, pass, false);
+        let outcome = run_pipeline(source, &resolved, pass, CacheMode::Disabled);
 
         assert_matches!(
             &outcome,
@@ -932,7 +972,7 @@ mod tests {
         ))]));
         resolved.config.report_unstable_output = false;
 
-        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, false);
+        let outcome = run_pipeline(parse("x = 1\n"), &resolved, pass, CacheMode::Disabled);
 
         assert_matches!(outcome, FileOutcome::Done { unstable: None, .. });
     }
@@ -1110,7 +1150,7 @@ mod tests {
         let resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(breaks_parse())]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, false);
+        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, CacheMode::Disabled);
 
         assert_matches!(outcome, FileOutcome::Failed(ExitStatus::ConfigError));
     }
@@ -1132,7 +1172,7 @@ mod tests {
         ]));
         let source = parse("x = 1\n");
 
-        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, false);
+        let outcome = run_pipeline(source, &resolved, Pass::Rewrite, CacheMode::Disabled);
 
         assert_matches!(
             &outcome,
@@ -1149,6 +1189,50 @@ mod tests {
     }
 
     #[test]
+    fn uncached_rewrite_skips_settled_diagnostics() {
+        let resolved = Resolved::over(
+            Pipeline::with_defaults(&Config::default()).targeting(Some(PythonVersion::PY314)),
+        );
+
+        SETTLED.take();
+        let uncached = run_pipeline(
+            parse("alpha = 1\nb = 22\n"),
+            &resolved,
+            Pass::Rewrite,
+            CacheMode::Disabled,
+        );
+        assert_matches!(
+            uncached,
+            FileOutcome::Done {
+                rewrite: Rewrite::Changed(_),
+                ..
+            }
+        );
+        assert!(
+            SETTLED.take().is_none(),
+            "disabled cache mode must not compute settled output diagnostics",
+        );
+
+        let cached = run_pipeline(
+            parse("alpha = 1\nb = 22\n"),
+            &resolved,
+            Pass::Rewrite,
+            CacheMode::Active,
+        );
+        assert_matches!(
+            cached,
+            FileOutcome::Done {
+                rewrite: Rewrite::Changed(_),
+                ..
+            }
+        );
+        assert!(
+            SETTLED.take().is_some(),
+            "active cache mode populates settled output diagnostics",
+        );
+    }
+
+    #[test]
     fn validate_reports_a_rewrite_despite_the_config_key() {
         let mut resolved = Resolved::over(Pipeline::from_rules(vec![Box::new(never_settles(
             "widener",
@@ -1159,7 +1243,7 @@ mod tests {
             parse("x = 1\n"),
             &resolved,
             Pass::Diagnose { validate: true },
-            false,
+            CacheMode::Disabled,
         );
 
         assert_matches!(
