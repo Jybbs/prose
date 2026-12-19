@@ -201,7 +201,7 @@ fn check_reads_the_equals_widenings_from_the_columns_table(
 ) {
     let (dir, path) = fixture(
         "widened.py",
-        "x: int = 1\nyy = 2\n\n\ndef f(a):\n    match a:\n        case 1:\n            return x\n        case 22:\n            return yy\n",
+        "x: int = 1\nyy: int = 2\n\n\ndef f(a):\n    match a:\n        case 1:\n            return x\n        case 22:\n            return yy\n",
     );
 
     let assert = prose()
@@ -213,6 +213,25 @@ fn check_reads_the_equals_widenings_from_the_columns_table(
         .assert();
 
     assert_eq!(stderr_utf8(&assert).matches("build\tcolumns\n").count(), 1);
+}
+
+#[test]
+fn check_skips_the_columns_table_when_align_colons_has_no_candidate() {
+    let (dir, path) = fixture("singleton.py", "x: int = 1\nyy = 2\n");
+
+    let assert = prose()
+        .env("PROSE_CARRY_TRACE", "1")
+        .args([
+            "check",
+            "--no-cache",
+            "--select",
+            "align-colons,align-equals",
+        ])
+        .arg(&path)
+        .current_dir(dir.path())
+        .assert();
+
+    assert_eq!(stderr_utf8(&assert).matches("build\tcolumns\n").count(), 0);
 }
 
 #[rstest]

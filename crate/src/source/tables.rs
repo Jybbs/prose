@@ -21,7 +21,7 @@ use crate::{
         binding::BindingAnalysis,
         edit::forward_range,
         padding::Stranding,
-        range::overlaps,
+        range::{covers, merged_spans, overlaps},
         reserve::{Carry, Columns, Reservations, Weave},
     },
     rules::{
@@ -52,6 +52,36 @@ const SIMPLIFIED: &str = "simplified";
 const SPANNING: &str = "spanning";
 const STRANDED: &str = "stranded";
 
+/// The stranded-padding walk a splice carries into the source it
+/// produced: the surviving edits outside `dirty`, already relocated to
+/// the new source's offsets, beside the merged dirty windows whose
+/// padding is walked on the first read.
+#[derive(Clone, Debug)]
+pub(crate) struct StrandedCarry {
+    dirty: Vec<TextRange>,
+    edits: Vec<Edit>,
+    stranding: Stranding,
+}
+
+impl StrandedCarry {
+    /// Materializes the full stranded-padding edit list over `source` by
+    /// walking `self.dirty` and merging the fresh edits with the
+    /// surviving carried ones.
+    pub(crate) fn complete(&self, source: &Source) -> Vec<Edit> {
+        if self.dirty.is_empty() {
+            return self.edits.clone();
+        }
+        let fresh = self.stranding.edits_within(source, &self.dirty);
+        if self.edits.is_empty() {
+            return fresh;
+        }
+        let mut edits = self.edits.clone();
+        edits.extend(fresh);
+        edits.sort_unstable_by_key(Ranged::start);
+        edits
+    }
+}
+
 impl Source {
     /// Panics where the binding table a reparse carried into this
     /// source differs from the one a fresh read builds, naming `site`
@@ -78,11 +108,17 @@ impl Source {
         })
     }
 
-    /// Panics where the padding walk a splice rebuilt into this source
-    /// differs from the one a fresh read builds, naming `site` in the
-    /// message, and returns whether it held one to compare.
+    /// Panics where the padding walk a splice carried into this source
+    /// completes to one differing from a fresh build, naming `site` in
+    /// the message, and returns whether it held one to compare.
     #[cfg(test)]
     pub(crate) fn assert_rebuilt_padding_is_fresh(&self, site: &str) -> bool {
+        if let Some(carry) = self.stranded_carry.get() {
+            let completed = carry.complete(self);
+            let fresh = carry.stranding.edits(self);
+            assert_fresh(&completed, &fresh, site, "padding walk carried", "carried");
+            return true;
+        }
         self.stranded_padding.get().is_some_and(|rebuilt| {
             let fresh = rebuilt.0.edits(self);
             assert_fresh(&rebuilt.1, &fresh, site, "padding walk rebuilt", "rebuilt");
@@ -120,20 +156,77 @@ impl Source {
     }
 
     /// What a splice over this source carries of the column table
-    /// `previous` holds into the source it produces, per
-    /// [`Reservations::carry`], `None` where the slot is empty or the
-    /// reservation declines the carry.
+    /// `previous` holds, or of the uncompleted `carried` table when
+    /// `previous` was never materialized on this source, into the source
+    /// it produces, per [`Reservations::carry`] and
+    /// [`Reservations::carry_forward`], `None` where neither slot holds a
+    /// table or the reservation declines the carry.
     pub(crate) fn carry_columns(
         &self,
         previous: OnceLock<Box<(Reservations, Columns)>>,
+        carried: OnceLock<Box<(Reservations, Carry)>>,
         weave: &Weave,
     ) -> Option<Box<(Reservations, Carry)>> {
-        previous.into_inner().and_then(|table| {
+        if let Some(table) = previous.into_inner() {
             let (reservations, columns) = *table;
-            reservations
+            return reservations
                 .carry(self, &columns, weave)
+                .map(|carry| Box::new((reservations, carry)));
+        }
+        carried.into_inner().and_then(|table| {
+            let (reservations, prev) = *table;
+            reservations
+                .carry_forward(self, prev, weave)
                 .map(|carry| Box::new((reservations, carry)))
         })
+    }
+
+    /// What a splice over this source carries of the stranded-padding
+    /// walk `previous` holds, or of the uncompleted `carried` walk when
+    /// `previous` was never materialized on this source, into the source
+    /// it produces: every surviving edit outside the merged dirty
+    /// windows relocated through `map`, paired with the merged dirty
+    /// windows in the woven text.
+    pub(crate) fn carry_stranded_padding(
+        previous: OnceLock<Box<(Stranding, Vec<Edit>)>>,
+        carried: OnceLock<Box<StrandedCarry>>,
+        map: &SourceMap,
+        slide_span: impl Fn(TextRange) -> TextRange,
+        windows: &[TextRange],
+    ) -> Option<Box<StrandedCarry>> {
+        let (stranding, prev_edits, prev_dirty) = if let Some(held) = previous.into_inner() {
+            let (stranding, edits) = *held;
+            (stranding, edits, Vec::new())
+        } else {
+            let prev = carried.into_inner()?;
+            let StrandedCarry {
+                dirty,
+                edits,
+                stranding,
+            } = *prev;
+            (stranding, edits, dirty)
+        };
+        let dirty = merged_spans(
+            prev_dirty
+                .into_iter()
+                .map(slide_span)
+                .chain(windows.iter().copied())
+                .filter(|span| !span.is_empty())
+                .collect(),
+        );
+        let edits = prev_edits
+            .iter()
+            .filter_map(|edit| {
+                let range = forward_range(edit.range(), map)
+                    .filter(|&range| !overlaps(range, &dirty) && !covers(range, &dirty))?;
+                Some(relocated(edit, range))
+            })
+            .collect();
+        Some(Box::new(StrandedCarry {
+            dirty,
+            edits,
+            stranding,
+        }))
     }
 
     /// Returns the groups `chains` breaks over this source, walking the
@@ -269,38 +362,21 @@ impl Source {
         self.lookup_dicts.get_or_init(|| lookup_dicts(self))
     }
 
-    /// Fills the padding walk over this text from the one `previous`
-    /// holds, every entry outside `windows` moved through `map` and the
-    /// entries inside them walked afresh, `windows` being the spans a
-    /// splice reparsed in this text, ascending. The union equals a fresh
-    /// walk while no entry outside a window changes. An entry an edit
-    /// replaced sits inside a window and drops for the walk there to
-    /// re-derive. The slot is left empty where `previous` holds no walk,
-    /// the outcome reported under `rule`.
-    pub(crate) fn rebuild_stranded_padding(
+    /// Holds `carry` for the first read of the stranded-padding walk,
+    /// the outcome reported under `rule` against whether the source
+    /// before the splice held a walk at all.
+    pub(crate) fn hold_stranded_carry(
         &mut self,
-        previous: OnceLock<Box<(Stranding, Vec<Edit>)>>,
-        map: &SourceMap,
-        windows: &[TextRange],
+        carry: Option<Box<StrandedCarry>>,
+        held: bool,
         rule: RuleId,
     ) {
-        let held = previous.get().is_some();
-        let rebuilt = previous.into_inner().map(|held| {
-            let (stranding, edits) = *held;
-            let mut carried: Vec<Edit> = edits
-                .iter()
-                .filter_map(|edit| {
-                    let range = forward_range(edit.range(), map)
-                        .filter(|range| !overlaps(*range, windows))?;
-                    Some(relocated(edit, range))
-                })
-                .collect();
-            carried.extend(stranding.edits_within(self, windows));
-            carried.sort_unstable_by_key(Ranged::start);
-            Box::new((stranding, carried))
-        });
-        trace::carried(rule, STRANDED, Outcome::of(true, held, rebuilt.is_some()));
-        self.stranded_padding = rebuilt.map_or_else(OnceLock::new, OnceLock::from);
+        self.stranded_carry = carry.map_or_else(OnceLock::new, OnceLock::from);
+        trace::carried(
+            rule,
+            STRANDED,
+            Outcome::of(true, held, self.stranded_carry.get().is_some()),
+        );
     }
 
     /// Returns the groups `shed-super-args` emits over this source,
@@ -328,14 +404,18 @@ impl Source {
         self.spanning_pairs.get().map(Vec::as_slice)
     }
 
-    /// Returns the edits `stranding` emits over this source, walking the
-    /// tree on the first read where the reparse before it carried none.
+    /// Returns the edits `stranding` emits over this source, completing
+    /// the walk a splice carried in where it holds one for this
+    /// stranding and walking the tree otherwise, on the first read.
     /// Every rule of a run measures against the same padding rule and
     /// reads the walk back, whereas a read carrying a different one
     /// walks for itself.
     pub(crate) fn stranded_padding(&self, stranding: Stranding) -> Cow<'_, [Edit]> {
         keyed(&self.stranded_padding, STRANDED, &stranding, |stranding| {
-            stranding.edits(self)
+            self.stranded_carry
+                .get()
+                .filter(|carry| carry.stranding == *stranding)
+                .map_or_else(|| stranding.edits(self), |carry| carry.complete(self))
         })
     }
 
@@ -642,6 +722,7 @@ mod tests {
         assert!(next.shed_super_args.get().is_none());
         assert!(next.simplified_comprehensions.get().is_none());
         assert!(next.spanning_pairs.get().is_none());
+        assert!(next.stranded_carry.get().is_none());
         assert!(next.stranded_padding.get().is_none());
         assert_eq!(
             next.assert_carried_bindings_are_fresh("the reparsed source"),
@@ -696,5 +777,63 @@ mod tests {
             held,
             source.columns(&reservations).column_in(&source, value)
         );
+    }
+
+    #[test]
+    fn carried_columns_forward_across_consecutive_splices_without_rebuilding() {
+        let spliced_with = |source: Source, edits: Vec<Edit>| {
+            let (text, map) = woven(source.text(), edits);
+            let splice = source.splice_of(&text, &map).expect("splices");
+            source.spliced(text, &map, splice, RuleId::from("declaring"))
+        };
+        let source = parse("a = 1\nlonger = 2\n\n\ndef f():\n    x = 1\n    return x\n");
+        let reservations = Config::default().equals_reservations();
+        source.columns(&reservations);
+
+        let first = spliced_with(
+            source,
+            vec![Edit::range_replacement("2".to_owned(), range(36, 37))],
+        );
+        assert!(first.columns.get().is_none());
+        assert!(first.columns_carry.get().is_some());
+
+        let second = spliced_with(
+            first,
+            vec![Edit::range_replacement("y".to_owned(), range(49, 50))],
+        );
+        assert!(second.columns.get().is_none());
+        assert!(second.assert_carried_columns_are_fresh("two consecutive splices"));
+    }
+
+    #[test]
+    fn carried_stranded_padding_defers_and_merges_dirty_windows_across_splices() {
+        let spliced_with = |source: Source, edits: Vec<Edit>| {
+            let (text, map) = woven(source.text(), edits);
+            let splice = source.splice_of(&text, &map).expect("splices");
+            source.spliced(text, &map, splice, RuleId::from("declaring"))
+        };
+        let stranding = Config::default().stranded_padding();
+        let source = parse("x = [ 1 ]\ny = call( 2 )\nz = [ 3 ]\n");
+        assert!(!source.stranded_padding(stranding).is_empty());
+
+        let first = spliced_with(
+            source,
+            vec![Edit::range_replacement("call(2)".to_owned(), range(14, 23))],
+        );
+        assert!(first.stranded_padding.get().is_none());
+        assert!(first.stranded_carry.get().is_some());
+
+        let second = spliced_with(
+            first,
+            vec![Edit::range_replacement("[3]".to_owned(), range(26, 31))],
+        );
+        assert!(second.stranded_padding.get().is_none());
+        assert!(second.stranded_carry.get().is_some());
+        assert!(second.assert_rebuilt_padding_is_fresh("two consecutive splices"));
+        assert_eq!(
+            second.stranded_padding(stranding).as_ref(),
+            stranding.edits(&second).as_slice()
+        );
+        assert!(second.stranded_padding.get().is_some());
     }
 }

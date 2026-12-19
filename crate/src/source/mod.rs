@@ -44,6 +44,7 @@ mod reparse;
 #[cfg(test)]
 pub(crate) use reparse::slid_range;
 mod tables;
+use tables::StrandedCarry;
 pub(crate) mod trace;
 mod validity;
 pub use validity::{Refusal, Target};
@@ -97,6 +98,7 @@ pub struct Source {
     expanded_docstrings: OnceLock<Box<(ExpandDocstrings, Vec<Vec<Edit>>)>>,
     explodable_arguments: OnceLock<Vec<TextRange>>,
     file: SourceFile,
+    first_newline_end: u32,
     framed_docstrings: OnceLock<Box<(FrameDocstrings, Vec<Vec<Edit>>)>>,
     fstring_rewrites: OnceLock<Box<(PreferFstring, Vec<Edit>)>>,
     interpolation_spans: OnceLock<Vec<TextRange>>,
@@ -109,6 +111,7 @@ pub struct Source {
     simplified_comprehensions: OnceLock<Vec<Vec<Edit>>>,
     source_type: PySourceType,
     spanning_pairs: OnceLock<Vec<TextRange>>,
+    stranded_carry: OnceLock<Box<StrandedCarry>>,
     stranded_padding: OnceLock<Box<(Stranding, Vec<Edit>)>>,
     suppression: Box<SuppressionMap>,
     tokens: Tokens,
@@ -126,29 +129,9 @@ impl Source {
         parsed: Parsed<ModModule>,
     ) -> Self {
         let tokens = parsed.tokens().clone();
-        Self::from_parts(
-            text,
-            name,
-            source_type,
-            cell_offsets,
-            parsed.into_syntax(),
-            tokens,
-        )
-    }
-
-    /// Wraps a tree and its token stream in the indexes derived from
-    /// them, the shared tail of every constructor and of the
-    /// incremental splice.
-    fn from_parts(
-        text: String,
-        name: impl Into<Box<str>>,
-        source_type: PySourceType,
-        cell_offsets: CellOffsets,
-        ast: ModModule,
-        tokens: Tokens,
-    ) -> Self {
+        let ast = parsed.into_syntax();
         let comment_ranges = CommentRanges::from(&tokens);
-        let line_ending = detect_line_ending(&text, &tokens);
+        let (line_ending, first_newline_end) = detect_line_ending(&text, &tokens);
         let file = SourceFileBuilder::new(name, text).finish();
         let first_code_offset = ast.body.first().map(Ranged::start);
         let suppression = Box::new(SuppressionMap::from_comments(
@@ -158,6 +141,34 @@ impl Source {
             first_code_offset,
             &cell_offsets,
         ));
+        Self::from_indexed(
+            file,
+            source_type,
+            cell_offsets,
+            ast,
+            tokens,
+            comment_ranges,
+            line_ending,
+            first_newline_end,
+            suppression,
+        )
+    }
+
+    /// Assembles a `Source` from already-computed syntax, comment,
+    /// line-ending, and suppression indexes, shared by full parses and
+    /// incremental splices.
+    #[allow(clippy::too_many_arguments)]
+    fn from_indexed(
+        file: SourceFile,
+        source_type: PySourceType,
+        cell_offsets: CellOffsets,
+        ast: ModModule,
+        tokens: Tokens,
+        comment_ranges: CommentRanges,
+        line_ending: LineEnding,
+        first_newline_end: u32,
+        suppression: Box<SuppressionMap>,
+    ) -> Self {
         Self {
             ast,
             binding_analysis: OnceLock::new(),
@@ -174,6 +185,7 @@ impl Source {
             expanded_docstrings: OnceLock::new(),
             explodable_arguments: OnceLock::new(),
             file,
+            first_newline_end,
             framed_docstrings: OnceLock::new(),
             fstring_rewrites: OnceLock::new(),
             interpolation_spans: OnceLock::new(),
@@ -186,6 +198,7 @@ impl Source {
             simplified_comprehensions: OnceLock::new(),
             source_type,
             spanning_pairs: OnceLock::new(),
+            stranded_carry: OnceLock::new(),
             stranded_padding: OnceLock::new(),
             suppression,
             tokens,
@@ -458,6 +471,7 @@ impl Clone for Source {
             expanded_docstrings: OnceLock::new(),
             explodable_arguments: OnceLock::new(),
             file: self.file.clone(),
+            first_newline_end: self.first_newline_end,
             framed_docstrings: OnceLock::new(),
             fstring_rewrites: OnceLock::new(),
             interpolation_spans: OnceLock::new(),
@@ -470,6 +484,7 @@ impl Clone for Source {
             simplified_comprehensions: OnceLock::new(),
             source_type: self.source_type,
             spanning_pairs: OnceLock::new(),
+            stranded_carry: OnceLock::new(),
             stranded_padding: OnceLock::new(),
             suppression: self.suppression.clone(),
             tokens: self.tokens.clone(),
@@ -502,16 +517,22 @@ pub enum SourceError {
 }
 
 /// Returns the line ending of the first break a `Newline` or
-/// `NonLogicalNewline` token in `tokens` covers, a break inside a string
-/// literal counting only where no other break exists, and
-/// `LineEnding::Lf` where `text` carries none.
-fn detect_line_ending(text: &str, tokens: &Tokens) -> LineEnding {
-    tokens
+/// `NonLogicalNewline` token in `tokens` covers alongside that token's
+/// end offset (or `0` where no newline token carries a break), a break
+/// inside a string literal counting only where no other break exists,
+/// and `LineEnding::Lf` where `text` carries none.
+fn detect_line_ending(text: &str, tokens: &Tokens) -> (LineEnding, u32) {
+    if let Some((end, ending)) = tokens
         .iter()
         .filter(|token| token.kind().is_any_newline())
-        .find_map(|token| find_newline(&text[token.range()]))
-        .or_else(|| find_newline(text))
-        .map_or(LineEnding::Lf, |(_, ending)| ending)
+        .find_map(|token| {
+            find_newline(&text[token.range()]).map(|(_, ending)| (token.end(), ending))
+        })
+    {
+        return (ending, end.to_u32());
+    }
+    let ending = find_newline(text).map_or(LineEnding::Lf, |(_, ending)| ending);
+    (ending, 0)
 }
 
 /// Parses `text` as a module under `options`.

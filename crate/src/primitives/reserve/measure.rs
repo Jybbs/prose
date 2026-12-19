@@ -3,6 +3,8 @@
 //! where those rules end it, beside the seatings and the `align-colons`
 //! settings its runs form under.
 
+use std::cell::OnceCell;
+
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -13,32 +15,64 @@ use crate::{
     primitives::{
         aligner,
         binding::assigned_value,
+        call_keywords::{CallTargets, module_call_params},
         inline::{display_width, settled_row_tail, settled_slice_width},
         layout::{is_fractured, opener_width},
         one_row,
         orderer::Seatings,
+        scope::BodyScope,
         walk::{Interpolations, any_over_expr_within},
     },
+    rules::{alphabetize_siblings::AlphabetizeSiblings, band_constants::BandConstants},
     source::Source,
 };
 
 /// The terms a reservation measures each value under over one source,
-/// `one_row` resolving calls against the module's targets and reading
-/// through the forecast f-string rewrites, `padding` the deletions
-/// `strip-stranded-padding` makes merged with those rewrites,
-/// `seatings` the rows of each body a reorder rule seats other than as
-/// written, keyed by the start of its first statement, and `colons` the
-/// settings `align-colons` pads an annotated row's `:` under, `None`
-/// where that rule is off.
-pub(super) struct Measure<'a> {
+/// lazily building the call-target map and each reorder rule's seatings
+/// on the first read of a scope or value that consults them.
+pub(super) struct Measure<'src, 'm> {
+    band_seatings: OnceCell<Seatings>,
+    bands: Option<&'m BandConstants>,
+    class_seatings: OnceCell<Seatings>,
     pub(super) colons: Option<aligner::Settings>,
-    pub(super) one_row: one_row::Settings<'a>,
-    pub(super) padding: &'a [Edit],
-    pub(super) seatings: &'a Seatings,
-    pub(super) source: &'a Source,
+    one_row_base: one_row::Settings<'static>,
+    pub(super) padding: &'m [Edit],
+    rewrites: &'m [Edit],
+    sorts: Option<&'m AlphabetizeSiblings>,
+    pub(super) source: &'src Source,
+    targets: OnceCell<CallTargets<'src>>,
 }
 
-impl Measure<'_> {
+impl<'src, 'm> Measure<'src, 'm> {
+    pub(super) fn new(
+        source: &'src Source,
+        colons: Option<aligner::Settings>,
+        one_row_base: one_row::Settings<'static>,
+        rewrites: &'m [Edit],
+        padding: &'m [Edit],
+        bands: Option<&'m BandConstants>,
+        sorts: Option<&'m AlphabetizeSiblings>,
+    ) -> Self {
+        Self {
+            band_seatings: OnceCell::new(),
+            bands,
+            class_seatings: OnceCell::new(),
+            colons,
+            one_row_base,
+            padding,
+            rewrites,
+            sorts,
+            source,
+            targets: OnceCell::new(),
+        }
+    }
+
+    fn one_row(&self) -> one_row::Settings<'_> {
+        let targets = self.targets.get_or_init(|| module_call_params(self.source));
+        self.one_row_base
+            .against(targets)
+            .forecasting(self.rewrites)
+    }
     /// Measures the width `expr` over `range` settles to on one row, its
     /// written width where it holds one row already and otherwise the width
     /// of the form a layout rule joins it back to. That form is a fractured
@@ -49,29 +83,23 @@ impl Measure<'_> {
         if !self.source.contains_line_break(range) {
             return Some(settled_slice_width(self.source, self.padding, range));
         }
+        let one_row = self.one_row();
         let Expr::Call(call) = expr else {
-            let form =
-                self.one_row
-                    .rejoined(self.source, expr, parent, 0, self.tail(range.end()))?;
-            return Some(
-                self.one_row
-                    .text_width(self.source, self.padding, &form, range),
-            );
+            let form = one_row.rejoined(self.source, expr, parent, 0, self.tail(range.end()))?;
+            return Some(one_row.text_width(self.source, self.padding, &form, range));
         };
         let arguments = &call.arguments;
         let callee = TextRange::new(range.start(), arguments.start());
         if self.source.contains_line_break(callee)
             || !is_fractured(self.source, arguments.range())
-            || self.one_row.count_explodes(self.source, call)
+            || one_row.count_explodes(self.source, call)
         {
             return None;
         }
-        let form = self.one_row.arguments_form(self.source, arguments)?;
+        let form = one_row.arguments_form(self.source, arguments)?;
         Some(
             settled_slice_width(self.source, self.padding, callee)
-                + self
-                    .one_row
-                    .text_width(self.source, self.padding, &form, arguments.range()),
+                + one_row.text_width(self.source, self.padding, &form, arguments.range()),
         )
     }
 
@@ -82,8 +110,8 @@ impl Measure<'_> {
     /// bracket in source order anywhere in it, and a value spanning rows
     /// reads its own bracket alone.
     fn opener(&self, expr: &Expr, range: TextRange) -> Option<(usize, bool)> {
-        let opens =
-            |inner: &Expr| opener_width(self.source, &self.one_row, inner, range.start(), range);
+        let one_row = self.one_row_base.forecasting(self.rewrites);
+        let opens = |inner: &Expr| opener_width(self.source, &one_row, inner, range.start(), range);
         if self.source.contains_line_break(range) {
             return opens(expr).map(|width| (width, false));
         }
@@ -188,7 +216,7 @@ impl Measure<'_> {
         }
         let tail = self.source.row_tail_width(range.end());
         let form = self
-            .one_row
+            .one_row()
             .rejoined(self.source, expr, parent, column, tail)?;
         Some(column + display_width(&form) + tail)
     }
@@ -203,11 +231,26 @@ impl Measure<'_> {
         })
     }
 
-    /// Looks up the rows a reorder rule seats `body` in, returning `None`
-    /// where every rule leaves it as written.
-    pub(super) fn seating(&self, body: &[Stmt]) -> Option<&[(usize, bool)]> {
+    /// Looks up the rows a reorder rule seats `body` in within `scope`,
+    /// returning `None` where every rule leaves it as written. Function
+    /// bodies never take a reorder seating, module-scope bodies read
+    /// `band-constants`, and class-scope bodies read `alphabetize-siblings`.
+    pub(super) fn seating(&self, body: &[Stmt], scope: BodyScope) -> Option<&[(usize, bool)]> {
         let first = body.first()?;
-        self.seatings.get(&first.start()).map(Vec::as_slice)
+        let seatings = match scope {
+            BodyScope::Function => return None,
+            BodyScope::Module => {
+                let bands = self.bands?;
+                self.band_seatings
+                    .get_or_init(|| bands.seatings(self.source))
+            }
+            BodyScope::Class => {
+                let sorts = self.sorts?;
+                self.class_seatings
+                    .get_or_init(|| sorts.seatings(self.source))
+            }
+        };
+        seatings.get(&first.start()).map(Vec::as_slice)
     }
 }
 
