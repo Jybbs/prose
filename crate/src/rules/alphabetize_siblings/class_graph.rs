@@ -30,16 +30,17 @@ pub(super) struct ClassAssigns<'a, 'src> {
 }
 
 impl<'a, 'src> ClassAssigns<'a, 'src> {
-    /// Prepares the constant and data-field families within `range`,
+    /// Prepares the constant and data-field families within `order[range]`,
     /// `None` where fewer than two members reorder, a name repeats, or
     /// the reference graph cycles.
     pub(super) fn of(
         body: &'src [Stmt],
+        order: &[usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
     ) -> Option<Self> {
         let keys = def_run_tier_keys(
-            &body[range.clone()],
+            order[range.clone()].iter().map(|&at| &body[at]),
             evaluation,
             |stmt| class_assign_member(stmt).map(|(name, _)| (name, name)),
             |_| (),
@@ -47,7 +48,7 @@ impl<'a, 'src> ClassAssigns<'a, 'src> {
         if keys.len() < 2 {
             return None;
         }
-        let strands = Strands::of(body, &range, evaluation, |stmt| {
+        let strands = Strands::of(body, order, &range, evaluation, |stmt| {
             class_assign_member(stmt).map(|(name, _)| name)
         });
         Some(Self {
@@ -123,7 +124,7 @@ mod tests {
         let body = &class.body;
         let mut order: Vec<usize> = (0..body.len()).collect();
         let evaluated = evaluated(&source, body);
-        if let Some(run) = ClassAssigns::of(body, 0..body.len(), evaluated.evaluation()) {
+        if let Some(run) = ClassAssigns::of(body, &order, 0..body.len(), evaluated.evaluation()) {
             run.permute(&mut order, body, |_| false, keyword_field_start(class));
         }
         order

@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Call Raised by a Collection Join Explodes in the Same Run"
+
+description = '''
+`reflow-collections` joins `f(` and `)` inside `[x for x in f(\n)]`, bringing `fetch("text", alpha, k2=beta)` onto the statement's opening row past the 40-column budget. **`reflow-calls` then breaks each argument onto its own row** in the same trip.
+'''

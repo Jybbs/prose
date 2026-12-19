@@ -33,12 +33,13 @@ use crate::{
     primitives::{
         binding::single_name_target, orderer::Seatings, scope::BodyScope, tiering::Annotations,
     },
-    rules::{Rule, RuleId},
+    rules::{Rule, RuleId, band_constants::BandConstants, prune_inert_imports::DirectiveGate},
     source::Source,
 };
 pub(crate) use dict::sets_dividers;
 pub(crate) use lookups::lookup_dicts;
 pub(crate) use reorders::{Reorders, Sorted};
+pub(crate) use rewrite::seat_module as seat_module_definitions;
 
 mod class_graph;
 mod dict;
@@ -54,7 +55,12 @@ mod section_runs;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AlphabetizeSiblings {
+    /// The constant bander ahead of this rule, read when deciding the
+    /// timing a kept future import runs at.
+    bands: Option<BandConstants>,
     code_width: usize,
+    /// The gate `prune-inert-imports` drops the future import behind.
+    directive: Option<DirectiveGate>,
     first_party: Vec<String>,
     group_imports: bool,
     group_methods: bool,
@@ -74,8 +80,11 @@ impl AlphabetizeSiblings {
 
     pub(crate) fn from_config(config: &Config) -> Self {
         let alphabetize_siblings = &config.rules.alphabetize_siblings;
+        let directive = DirectiveGate::pruning(config);
         Self {
+            bands: directive.and_then(|_| config.band_forecast()),
             code_width: config.code_width(),
+            directive,
             first_party: config.first_party(),
             group_imports: config.group_imports_enabled(),
             group_methods: alphabetize_siblings.group_methods,
@@ -87,6 +96,20 @@ impl AlphabetizeSiblings {
         }
     }
 
+    /// The timing of the annotations of `source`'s module under the
+    /// rule's target. A module whose future import `prune-inert-imports`
+    /// would drop once the order seated at the stringified timing leaves
+    /// it inert reads at the timing it takes without the import, keeping
+    /// the order that holds the import.
+    pub(crate) fn annotations(&self, source: &Source) -> Annotations {
+        DirectiveGate::annotations(
+            self.directive,
+            source,
+            self.bands.as_ref(),
+            self.target_version,
+        )
+    }
+
     /// Builds the context every body rewrite over `source` shares, with
     /// `leaf_edits` rewriting the leaves inside each member.
     fn ctx<'a>(
@@ -96,7 +119,7 @@ impl AlphabetizeSiblings {
         leaf_edits: &'a [Edit],
     ) -> RewriteCtx<'a> {
         RewriteCtx {
-            annotations: Annotations::of(&source.ast().body, self.target_version),
+            annotations: self.annotations(source),
             enumerations,
             first_party: &self.first_party,
             group_imports: self.group_imports,
@@ -287,6 +310,95 @@ mod tests {
             reorders.holds_as_laid_out(&source, first_value(&source).into()),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::definitions_sort_past_the_statements_between(
+        "def g():\n    pass\n\n\nlogger = make()\n\n\ndef f():\n    pass\n",
+        vec![0, 1, 2],
+        Annotations::Lazy,
+        vec![2, 1, 0]
+    )]
+    #[case::sorted_body_holds(
+        "def f():\n    pass\n\n\ndef g():\n    pass\n",
+        vec![0, 1],
+        Annotations::Lazy,
+        vec![0, 1]
+    )]
+    #[case::eager_annotation_holds_its_reader_below_the_definition(
+        "def zed():\n    pass\n\n\ndef alpha(value: zed):\n    pass\n",
+        vec![0, 1],
+        Annotations::Eager,
+        vec![0, 1]
+    )]
+    #[case::lazy_annotation_frees_its_reader(
+        "def zed():\n    pass\n\n\ndef alpha(value: zed):\n    pass\n",
+        vec![0, 1],
+        Annotations::Lazy,
+        vec![1, 0]
+    )]
+    #[case::trailing_constant_seated_below_g_pins_f(
+        "def a_first() -> None:\n    pass\n\nC = a_first\n\ndef g(value: Any) -> None:\n    print(value)\n\nlogger = make()\n\nfrom typing import Any\n\ndef f(x=C) -> None:\n    pass\n",
+        vec![0, 2, 1, 3, 4, 5],
+        Annotations::Lazy,
+        vec![0, 2, 1, 3, 4, 5]
+    )]
+    #[case::leading_constant_hoisted_above_g_frees_f(
+        "def g(value: Any) -> None:\n    print(value)\n\nBASE = 1\n\nlogger = make()\n\nfrom typing import Any\n\ndef f(x=BASE) -> None:\n    pass\n",
+        vec![1, 0, 2, 3, 4],
+        Annotations::Lazy,
+        vec![1, 4, 2, 3, 0]
+    )]
+    fn seat_module_definitions_seats_the_given_order_at_the_timing_given(
+        #[case] src: &str,
+        #[case] mut order: Vec<usize>,
+        #[case] annotations: Annotations,
+        #[case] expected: Vec<usize>,
+    ) {
+        let source = parse(src);
+        seat_module_definitions(&source, &mut order, annotations, true);
+
+        assert_eq!(order, expected);
+    }
+
+    #[rstest]
+    #[case::py313_kept_directive_downgrades_to_eager(
+        "from __future__ import annotations\n\nfrom optparse import Values\n\n\ndef g(value: Any) -> None:\n    print(value)\n\n\nlogger = make()\n\nfrom typing import Any\n\n\ndef f(options: Values) -> None:\n    pass\n",
+        Some(PythonVersion::PY313),
+        true,
+        Annotations::Eager
+    )]
+    #[case::unset_target_kept_directive_downgrades_to_eager(
+        "from __future__ import annotations\n\nfrom optparse import Values\n\n\ndef g(value: Any) -> None:\n    print(value)\n\n\nlogger = make()\n\nfrom typing import Any\n\n\ndef f(options: Values) -> None:\n    pass\n",
+        None,
+        true,
+        Annotations::Eager
+    )]
+    #[case::pruning_off_stays_stringified(
+        "from __future__ import annotations\n\nfrom optparse import Values\n\n\ndef g(value: Any) -> None:\n    print(value)\n\n\nlogger = make()\n\nfrom typing import Any\n\n\ndef f(options: Values) -> None:\n    pass\n",
+        Some(PythonVersion::PY313),
+        false,
+        Annotations::Stringified
+    )]
+    #[case::needed_directive_stays_stringified(
+        "from __future__ import annotations\n\n\ndef visit(node: Node) -> Node:\n    return node\n\n\nclass Node:\n    pass\n",
+        Some(PythonVersion::PY313),
+        true,
+        Annotations::Stringified
+    )]
+    fn annotations_read_a_kept_future_import_by_the_order_it_leaves(
+        #[case] src: &str,
+        #[case] target: Option<PythonVersion>,
+        #[case] prunes: bool,
+        #[case] expected: Annotations,
+    ) {
+        let mut config = Config {
+            target_version: target,
+            ..Config::default()
+        };
+        config.rules.prune_inert_imports.enabled = prunes;
+        let rule = AlphabetizeSiblings::from_config(&config);
+        assert_eq!(rule.annotations(&parse(src)), expected);
     }
 
     #[rstest]

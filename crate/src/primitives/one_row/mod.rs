@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::{AnyNodeRef, AnyParameterRef, ArgOrKeyword, Arguments, Expr, ExprCall};
+use ruff_python_ast::{AnyNodeRef, AnyParameterRef, Arguments, Expr, ExprCall};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
@@ -33,7 +33,7 @@ use crate::{
 mod render;
 mod walk;
 
-use render::{Writer, write_joined};
+use render::Writer;
 
 /// The terms a one-row form exists under, resolved from configuration.
 /// `rejoin` carries both the argument cap and whether `reflow-calls`
@@ -111,6 +111,17 @@ impl<'a> Settings<'a> {
         settled.min(condensed)
     }
 
+    /// True where a later rule reopens `expr` itself, the test
+    /// [`Self::reopens`] applies to the expression it reads and each one
+    /// beneath it.
+    fn reopens_itself(&self, source: &Source, expr: &Expr) -> bool {
+        expr.as_call_expr()
+            .is_some_and(|call| self.rejoin.explodes(source, call))
+            || expr
+                .as_dict_expr()
+                .is_some_and(|dict| self.max_dict_entries.is_some_and(|cap| dict.len() > cap))
+    }
+
     /// Measures [`Self::row_tail`] past `end`, keeping in `memo` the tail
     /// it reads past each later literal, keyed by that literal's end.
     fn tail_through(
@@ -159,10 +170,7 @@ impl<'a> Settings<'a> {
 
     /// The writer serializing under these settings over `source`.
     fn writer(&self, source: &'a Source) -> Writer<'a> {
-        Writer {
-            settings: *self,
-            source,
-        }
+        Writer::new(*self, source)
     }
 
     /// `expr`'s one-row form over `range`, `hold` deciding whether its
@@ -206,30 +214,7 @@ impl<'a> Settings<'a> {
         source: &'a Source,
         arguments: &Arguments,
     ) -> Option<String> {
-        let writer = self.writer(source);
-        if source.intersects_comment(arguments.inner_range()) {
-            return None;
-        }
-        let mut out = String::from("(");
-        write_joined(
-            &mut out,
-            arguments.iter_source_order(),
-            |out, arg| match arg {
-                ArgOrKeyword::Arg(expr) => writer.write_argument(out, expr, arguments.into()),
-                ArgOrKeyword::Keyword(kw) => {
-                    match &kw.arg {
-                        Some(name) => {
-                            out.push_str(name);
-                            out.push('=');
-                        }
-                        None => out.push_str("**"),
-                    }
-                    writer.write_argument(out, &kw.value, kw.into())
-                }
-            },
-        )?;
-        out.push(')');
-        Some(out)
+        self.writer(source).arguments_form(arguments)
     }
 
     /// True where `reflow-calls` is enabled, read off the rejoin terms
@@ -402,10 +387,7 @@ impl<'a> Settings<'a> {
     /// replacement field.
     pub(crate) fn reopens(&self, source: &Source, expr: &Expr) -> bool {
         any_over_expr_within(expr, Interpolations::Skip, |e| {
-            e.as_call_expr()
-                .is_some_and(|call| self.rejoin.explodes(source, call))
-                || e.as_dict_expr()
-                    .is_some_and(|dict| self.max_dict_entries.is_some_and(|cap| dict.len() > cap))
+            self.reopens_itself(source, e)
         })
     }
 
@@ -528,10 +510,27 @@ mod tests {
 
     #[rstest]
     #[case::fracture_closes("helper(a,\n       b)\n", Some("(a, b)"))]
+    #[case::nested_fractures_close(
+        "helper(outer(inner(a,\n      b),\n   c),\n       d)\n",
+        Some("(outer(inner(a, b), c), d)")
+    )]
+    #[case::callee_fracture_closes(
+        "helper(make(a,\n     b)(c,\n     d))\n",
+        Some("(make(a, b)(c, d))")
+    )]
+    #[case::nested_fracture_past_the_cap("helper(outer(inner(a, b,\n      c, d)))\n", None)]
+    #[case::sole_generator_closes("helper(x for x in\n       y)\n", Some("(x for x in y)"))]
     #[case::single_row_grouping_pair_drops("helper((a),\n       b)\n", Some("(a, b)"))]
     #[case::own_count_left_to_the_caller("helper(a, b, c, d)\n", Some("(a, b, c, d)"))]
     #[case::nested_list_past_the_cap("helper(inner(a, b, c, d))\n", None)]
     #[case::held_column_argument("helper([\n    a,\n    b,\n])\n", None)]
+    #[case::empty_arguments("helper()\n", Some("()"))]
+    #[case::fracture_beneath_an_operator_closes(
+        "helper(x + inner(a,\n   b))\n",
+        Some("(x + inner(a, b))")
+    )]
+    #[case::fracture_past_the_cap_beneath_an_operator("helper(1 + inner(a, b,\n   c, d))\n", None)]
+    #[case::sibling_after_a_fracture_past_the_cap("helper(f(a, b,\n  c, d), g(x,\n  y))\n", None)]
     fn arguments_form_answers_the_list_the_call_lands_on(
         #[case] src: &str,
         #[case] expected: Option<&str>,

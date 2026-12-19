@@ -1,0 +1,19 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/composition/sorted_readers_settle_the_directive/input.py
+---
+from optparse import Values
+
+
+def f(options: Values) -> None:
+    pass
+
+
+logger = make()
+
+from typing import Any
+
+
+def g(value: Any) -> None:
+    print(value)
