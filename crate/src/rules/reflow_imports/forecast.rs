@@ -225,11 +225,13 @@ impl<'a> Layout<'a> {
                     });
                 }
             }
-            let mut key = None;
+            let mut active = false;
+            let mut prev_group = None;
             for (position, &slot) in order.iter().enumerate() {
                 let stmt = &body[slot];
                 let Some(member) = qualify_from(source, stmt, rule.stranding) else {
-                    key = None;
+                    active = false;
+                    prev_group = None;
                     continue;
                 };
                 let group = rule
@@ -237,9 +239,7 @@ impl<'a> Layout<'a> {
                     .then(|| import_group(stmt, &rule.first_party))
                     .flatten();
                 if aligner::is_held(source, AlignImports::SLUG, stmt.start()) {
-                    if key != Some(group) && !suppression.suppresses(stmt, SpaceStatements::SLUG) {
-                        key = None;
-                    }
+                    prev_group = Some(group);
                     continue;
                 }
                 let roster = rosters.remove(&slot).or_else(|| {
@@ -267,10 +267,15 @@ impl<'a> Layout<'a> {
                                     && band_of[order[position - 1]].is_some()
                                     && band_of[order[position - 1]] == band_of[slot])),
                     );
-                if !adjacent || key != Some(group) {
+                let divided = position > 0
+                    && rule.divides
+                    && prev_group != Some(group)
+                    && !suppression.suppresses(&body[order[position - 1]], SpaceStatements::SLUG);
+                if !active || !adjacent || divided {
                     seated.push(Vec::new());
-                    key = Some(group);
                 }
+                active = true;
+                prev_group = Some(group);
                 let trailed = carried.trailed.get(&slot).copied().unwrap_or(0);
                 seated
                     .last_mut()
@@ -555,6 +560,21 @@ mod tests {
         "from xml.sax._exceptions import *\nfrom xml.sax.handler import feature_namespace_prefixes  # prose: skip[band-constants]\nfrom xml.sax.handler import feature_external_ges, feature_external_pes\nfrom xml.sax.handler import feature_string_interning\nfrom xml.sax.handler import property_xml_string, property_interning_dict\n",
         false,
         "from xml.sax._exceptions import *\nfrom xml.sax.handler     import feature_namespace_prefixes  # prose: skip[band-constants]\nfrom xml.sax.handler     import feature_external_ges, feature_external_pes, feature_string_interning\nfrom xml.sax.handler     import property_xml_string, property_interning_dict\n"
+    )]
+    #[case::stdlib_to_local_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom .local_a import item_a  # prose: skip\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_a import item_a  # prose: skip\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
+    )]
+    #[case::stdlib_to_stdlib_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import item_a  # prose: skip\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import item_a  # prose: skip\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
+    )]
+    #[case::stdlib_to_local_partial_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom .local_a import item_a  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_a import item_a  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
     )]
     fn forecast_bridges_pinned_imports_across_bands_in_one_trip(
         #[case] src: &str,
