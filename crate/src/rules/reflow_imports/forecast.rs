@@ -27,6 +27,7 @@ use crate::{
         align_imports::{AlignImports, qualify_from},
         alphabetize_siblings::AlphabetizeSiblings,
         band_constants::Carry,
+        space_statements::SpaceStatements,
     },
     source::Source,
 };
@@ -175,70 +176,111 @@ impl<'a> Layout<'a> {
         let carried = Carried::of(source, &runs.carries, |slot| {
             lead_of.get(&slot).copied().unwrap_or(slot)
         });
-        let sorts = (rule.sorts || runs.banded) && !any_sibling_shares_line(source, body);
+        let shares_line = any_sibling_shares_line(source, body);
         let suppression = source.suppression_map();
         let pinned = |slot: usize| suppression.pins(blocks[slot], AlphabetizeSiblings::SLUG);
+        let mut band_of = if runs.banded {
+            vec![None; body.len()]
+        } else {
+            Vec::new()
+        };
+        if runs.banded {
+            for (band_index, run) in runs.runs.iter().enumerate() {
+                for &slot in run {
+                    band_of[slot] = Some(band_index);
+                }
+            }
+        }
+        let sections_to_seat: Vec<&[usize]> = if runs.banded {
+            sections
+                .ranges()
+                .iter()
+                .flat_map(|range| {
+                    runs.order[range.clone()]
+                        .chunk_by(|&a, &b| is_import(&body[a]) == is_import(&body[b]))
+                        .filter(|slice| is_import(&body[slice[0]]))
+                })
+                .collect()
+        } else {
+            runs.runs
+                .iter()
+                .flat_map(|run| run.chunk_by(|_, &next| !sections.is_boundary(next)))
+                .collect()
+        };
         let mut seated: Vec<Vec<Seat<'a>>> = Vec::new();
-        for run in &runs.runs {
-            for section in run.chunk_by(|_, &next| !sections.is_boundary(next)) {
-                let survivors: Vec<usize> = section
-                    .iter()
-                    .copied()
-                    .filter(|&slot| !folded[slot])
-                    .collect();
-                let mut order = survivors.clone();
-                if sorts {
-                    for piece in order.split_mut(|&slot| pinned(slot)) {
-                        piece.sort_by_key(|&slot| {
-                            import_sort_key(&body[slot], &rule.first_party, rule.group_imports)
-                        });
-                    }
-                }
-                let mut key = None;
-                for (position, &slot) in order.iter().enumerate() {
-                    let stmt = &body[slot];
-                    let Some(member) = qualify_from(source, stmt, rule.stranding) else {
-                        key = None;
-                        continue;
-                    };
-                    if aligner::is_held(source, AlignImports::SLUG, stmt.start()) {
-                        continue;
-                    }
-                    let group = rule
-                        .divides
-                        .then(|| import_group(stmt, &rule.first_party))
-                        .flatten();
-                    let roster = rosters.remove(&slot).or_else(|| {
-                        stmt.as_import_from_stmt()
-                            .filter(|node| {
-                                node.names.len() > 1 && own_line_indent(source, node).is_some()
-                            })
-                            .map(|node| self.roster(node.names.iter()))
+        for section in sections_to_seat {
+            let mut order: Vec<usize> = section
+                .iter()
+                .copied()
+                .filter(|&slot| !folded[slot])
+                .collect();
+            let mut survivors = order.clone();
+            if runs.banded {
+                survivors.sort_unstable();
+            }
+            if rule.sorts && !shares_line {
+                for piece in order.split_mut(|&slot| pinned(slot)) {
+                    piece.sort_by_key(|&slot| {
+                        import_sort_key(&body[slot], &rule.first_party, rule.group_imports)
                     });
-                    let headed = carried.headed.contains(&slot);
-                    let led = (headed && roster.is_none())
-                        || (!carried.unheaded.contains(&slot)
-                            && blocks[slot].start() != source.text().line_start(stmt.start()));
-                    let adjacent = position > 0
-                        && !led
-                        && self.lands_under(
-                            body,
-                            blocks,
-                            runs,
-                            [survivors[position - 1], survivors[position]],
-                            [order[position - 1], slot],
-                            sorts && !pinned(order[position - 1]) && !pinned(slot),
-                        );
-                    if !adjacent || key != Some(group) {
-                        seated.push(Vec::new());
-                        key = Some(group);
-                    }
-                    let trailed = carried.trailed.get(&slot).copied().unwrap_or(0);
-                    seated
-                        .last_mut()
-                        .expect("a run opens before its row seats")
-                        .push(self.seat(settings, member, stmt, roster, headed, trailed));
                 }
+            }
+            let mut active = false;
+            let mut prev_group = None;
+            for (position, &slot) in order.iter().enumerate() {
+                let stmt = &body[slot];
+                let Some(member) = qualify_from(source, stmt, rule.stranding) else {
+                    active = false;
+                    prev_group = None;
+                    continue;
+                };
+                let group = rule
+                    .divides
+                    .then(|| import_group(stmt, &rule.first_party))
+                    .flatten();
+                if aligner::is_held(source, AlignImports::SLUG, stmt.start()) {
+                    prev_group = Some(group);
+                    continue;
+                }
+                let roster = rosters.remove(&slot).or_else(|| {
+                    stmt.as_import_from_stmt()
+                        .filter(|node| {
+                            node.names.len() > 1 && own_line_indent(source, node).is_some()
+                        })
+                        .map(|node| self.roster(node.names.iter()))
+                });
+                let headed = carried.headed.contains(&slot);
+                let led = (headed && roster.is_none())
+                    || (!carried.unheaded.contains(&slot)
+                        && blocks[slot].start() != source.text().line_start(stmt.start()));
+                let adjacent = position > 0
+                    && !led
+                    && self.lands_under(
+                        body,
+                        blocks,
+                        runs,
+                        [survivors[position - 1], survivors[position]],
+                        [order[position - 1], slot],
+                        !shares_line
+                            && ((rule.sorts && !pinned(order[position - 1]) && !pinned(slot))
+                                || (runs.banded
+                                    && band_of[order[position - 1]].is_some()
+                                    && band_of[order[position - 1]] == band_of[slot])),
+                    );
+                let divided = position > 0
+                    && rule.divides
+                    && prev_group != Some(group)
+                    && !suppression.suppresses(&body[order[position - 1]], SpaceStatements::SLUG);
+                if !active || !adjacent || divided {
+                    seated.push(Vec::new());
+                }
+                active = true;
+                prev_group = Some(group);
+                let trailed = carried.trailed.get(&slot).copied().unwrap_or(0);
+                seated
+                    .last_mut()
+                    .expect("a run opens before its row seats")
+                    .push(self.seat(settings, member, stmt, roster, headed, trailed));
             }
         }
         seated
@@ -454,10 +496,11 @@ impl<'a> Layout<'a> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::testing::parse;
+    use crate::{config::Config, pipeline::Pipeline, testing::parse};
 
     #[test]
     fn carried_reads_each_comment_on_the_row_it_lands_on() {
@@ -495,5 +538,60 @@ mod tests {
         assert!(carried.headed.contains(&0) && !carried.headed.contains(&6));
         assert!([3, 4, 5].iter().all(|slot| carried.unheaded.contains(slot)));
         assert_eq!(carried.trailed.get(&1), Some(&16));
+    }
+
+    #[rstest]
+    #[case::skip_bridge_across_banded_imports(
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import feature_validation, feature_namespaces\nfrom xml.sax.handler import feature_namespace_prefixes  # prose: skip\nfrom xml.sax.handler import feature_external_ges, feature_external_pes\nfrom xml.sax.handler import feature_string_interning\nfrom xml.sax.handler import property_xml_string, property_interning_dict\n",
+        true,
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler     import feature_namespaces, feature_validation\nfrom xml.sax.handler import feature_namespace_prefixes  # prose: skip\nfrom xml.sax.handler     import feature_external_ges, feature_external_pes, feature_string_interning\nfrom xml.sax.handler     import property_interning_dict, property_xml_string\n"
+    )]
+    #[case::skip_bridge_of_another_group_still_bridges_when_spacing_is_held(
+        "from xml.sax._exceptions import *\nfrom .local_mod import item  # prose: skip\nfrom xml.sax.handler import feature_external_ges, feature_external_pes\nfrom xml.sax.handler import feature_string_interning\nfrom xml.sax.handler import property_xml_string, property_interning_dict\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_mod import item  # prose: skip\nfrom xml.sax.handler     import feature_external_ges, feature_external_pes, feature_string_interning\nfrom xml.sax.handler     import property_interning_dict, property_xml_string\n"
+    )]
+    #[case::align_only_skip_of_another_group_breaks_when_spacing_divides(
+        "from xml.sax._exceptions import *\nfrom .local_mod import item  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\nfrom xml.sax.handler import feature_external_ges, feature_external_pes\nfrom xml.sax.handler import feature_string_interning\nfrom xml.sax.handler import property_xml_string, property_interning_dict\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_mod import item  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\n\nfrom xml.sax.handler import feature_external_ges, feature_external_pes, feature_string_interning\nfrom xml.sax.handler import property_interning_dict, property_xml_string\n"
+    )]
+    #[case::band_only_skip_still_aligns_without_sorting(
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import feature_namespace_prefixes  # prose: skip[band-constants]\nfrom xml.sax.handler import feature_external_ges, feature_external_pes\nfrom xml.sax.handler import feature_string_interning\nfrom xml.sax.handler import property_xml_string, property_interning_dict\n",
+        false,
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler     import feature_namespace_prefixes  # prose: skip[band-constants]\nfrom xml.sax.handler     import feature_external_ges, feature_external_pes, feature_string_interning\nfrom xml.sax.handler     import property_xml_string, property_interning_dict\n"
+    )]
+    #[case::stdlib_to_local_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom .local_a import item_a  # prose: skip\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_a import item_a  # prose: skip\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
+    )]
+    #[case::stdlib_to_stdlib_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import item_a  # prose: skip\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\nfrom xml.sax.handler import item_a  # prose: skip\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
+    )]
+    #[case::stdlib_to_local_partial_skip_to_local_merges_and_bridges_in_one_trip(
+        "from xml.sax._exceptions import *\nfrom .local_a import item_a  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\nfrom .local_b import alpha_feature_name, beta_feature_names\nfrom .local_b import delta_feature_name, gamma_feature_name\nfrom .local_b import theta_feature_name\n",
+        true,
+        "from xml.sax._exceptions import *\n\nfrom .local_a import item_a  # prose: skip[align-imports, band-constants, group-imports, alphabetize-siblings]\nfrom .local_b            import alpha_feature_name, beta_feature_names, delta_feature_name, gamma_feature_name\nfrom .local_b            import theta_feature_name\n"
+    )]
+    fn forecast_bridges_pinned_imports_across_bands_in_one_trip(
+        #[case] src: &str,
+        #[case] sorts: bool,
+        #[case] expected: &str,
+    ) {
+        let mut config = Config::default();
+        config.rules.alphabetize_siblings.enabled = sorts;
+        let pipeline = Pipeline::with_defaults(&config).trips(1);
+
+        let (formatted, _, _) = pipeline.run(parse(src)).expect("the trip succeeds");
+
+        assert_eq!(formatted.text(), expected);
+        assert!(
+            pipeline.unsettled(&formatted).is_empty(),
+            "settled in one trip: {:?}",
+            pipeline.unsettled(&formatted),
+        );
     }
 }
