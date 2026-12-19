@@ -1,14 +1,14 @@
 name        : Provision Cargo
-description : Install the `.mise/config.toml` tools, or the subset `tools` names, and restore the `mbx` objects cache under the given `shared-key`.
+description : Install the `.mise/config.toml` tools, or the subset `tools` names, and restore the `mbx` target cache under the given `shared-key`.
 
 inputs:
   shared-key:
-    description : The name this row's `mbx` cache entry saves under. A row restores the newest entry under its own name on its own branch, then the newest under any name there, and then searches the default branch the same way, so rows building the same crates share one `objects` cache. An empty value skips the cache step and leaves the mise archive unwritten.
+    description : The name this row's `mbx` cache entry saves under. A row restores the newest warm entry under its own name, then the newest warm entry under any name, so rows building the same crates share one `target` cache. An empty value skips the cache step and leaves the mise archive unwritten.
     required    : true
 
   save:
     default     : true
-    description : When `false` the caches restore but never save. `warm.yml` leaves it `true`, being the only caller that writes these entries.
+    description : When `false` the caches restore from warm keys and write under an isolated non-warm key so a push to `main` never overwrites `warm.yml` or `module.yml` entries.
 
   tools:
     default     : ''
@@ -47,13 +47,12 @@ runs:
       shell : bash
 
     - name : Restore the mbx cache
-      env  : { ACTIONS_CACHE_MODE: "${{ inputs.save == 'false' && 'read' || '' }}" }
       if   : ${{ inputs.shared-key != '' }}
-      uses : jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
+      uses : jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
       with:
-        cache-key                 : mbx-${{ runner.os }}-${{ inputs.shared-key }}-${{ github.sha }}
-        github-cache-mode         : objects
+        cache-key                 : mbx-${{ runner.os }}-${{ inputs.save == 'false' && 'ro-' || 'warm-' }}${{ inputs.shared-key }}-${{ github.sha }}
+        github-cache-mode         : target
         restore-keys              : |
-          mbx-${{ runner.os }}-${{ inputs.shared-key }}-
-          mbx-${{ runner.os }}-
+          mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-
+          mbx-${{ runner.os }}-warm-
         save-on-workflow-dispatch : ${{ inputs.save != 'false' }}

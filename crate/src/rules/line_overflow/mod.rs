@@ -108,6 +108,46 @@ impl LineOverflow {
             wrap_docstrings: WrapDocstrings::from_config(config),
         }
     }
+
+    /// Checks whether any line in `source` can exceed its active budget,
+    /// returning `Some(docstrings)` when the full span walk is needed and
+    /// `None` when every line is guaranteed to fit.
+    fn candidate_docstrings(&self, source: &Source) -> Option<Vec<TextRange>> {
+        let code_and_import = self.code_line_length.min(self.import_line_length);
+        let docstring_floor = self.wrap_docstrings.min_width();
+        let tightest = code_and_import.min(docstring_floor);
+
+        let mut over_tightest = false;
+        let mut over_code_and_import = false;
+        for line in source.text().universal_newlines() {
+            let text = line.as_str();
+            if text.len() <= tightest {
+                continue;
+            }
+            let width = display_width(text.trim_end());
+            if width > code_and_import {
+                over_code_and_import = true;
+                break;
+            }
+            if width > tightest {
+                over_tightest = true;
+            }
+        }
+        if over_code_and_import {
+            return Some(docstring_slots(&source.ast().body));
+        }
+        if !over_tightest {
+            return None;
+        }
+        // Every line fits both the code and import budgets, so only a
+        // docstring line over the docstring floor can overflow.
+        let docstrings = docstring_slots(&source.ast().body);
+        let has_docstring_candidate = docstrings.iter().any(|&slot| {
+            let rows = source.text().lines_range(slot);
+            has_candidate_line(source.slice(rows), docstring_floor)
+        });
+        has_docstring_candidate.then_some(docstrings)
+    }
 }
 
 impl Rule for LineOverflow {
@@ -116,11 +156,14 @@ impl Rule for LineOverflow {
     }
 
     fn lint(&self, source: &Source) -> Vec<Diagnostic> {
+        let Some(docstrings) = self.candidate_docstrings(source) else {
+            return Vec::new();
+        };
         let mut spans = Spans {
             bare_imports_off: self.bare_imports_off,
             blocked: Vec::new(),
             budgets: Vec::new(),
-            docstrings: docstring_slots(&source.ast().body),
+            docstrings,
             exploding: self.signatures.exploding_parameters(source),
             imports: Vec::new(),
             off: &self.off,
@@ -147,8 +190,12 @@ impl Rule for LineOverflow {
             .text()
             .universal_newlines()
             .filter_map(|line| {
+                let text = line.as_str();
+                if text.len() <= floor {
+                    return None;
+                }
                 let range = line.range();
-                let width = display_width(line.as_str().trim_end());
+                let width = display_width(text.trim_end());
                 if width <= floor {
                     return None;
                 }
@@ -572,6 +619,17 @@ fn bracketed(
         .chain(iter::once(TextRange::at(range.end() - bracket, bracket)))
 }
 
+/// True when at least one physical line in `text` exceeds `floor` display
+/// columns after trimming trailing whitespace. Because every character's
+/// display width is at most its UTF-8 byte length, any line whose raw
+/// byte length is at most `floor` fits without inspecting its contents.
+fn has_candidate_line(text: &str, floor: usize) -> bool {
+    text.universal_newlines().any(|line| {
+        let text = line.as_str();
+        text.len() > floor && display_width(text.trim_end()) > floor
+    })
+}
+
 /// Returns the gap between each pair of neighboring `pieces` that share a
 /// row, each a place the layout rule over them splits that row.
 fn row_gaps(
@@ -727,5 +785,67 @@ mod tests {
         #[case] expected: &[&str],
     ) {
         assert_eq!(messages(src, config), expected);
+    }
+
+    #[rstest]
+    #[case::empty("", 88, false)]
+    #[case::at_exact_budget("abcdefghij\n", 10, false)]
+    #[case::one_byte_over("abcdefghijk\n", 10, true)]
+    #[case::trailing_spaces_over_byte_budget("abc          \n", 10, false)]
+    #[case::multibyte_within_display_budget("éééééééé\n", 10, false)]
+    #[case::multibyte_over_display_budget("漢字漢字漢字\n", 10, true)]
+    #[case::crlf_at_exact_budget("abcdefghij\r\n", 10, false)]
+    #[case::tab_within_budget("\tabcdefghi\n", 10, false)]
+    #[case::tab_over_budget("\tabcdefghij\n", 10, true)]
+    fn has_candidate_line_matches_display_width_floor(
+        #[case] text: &str,
+        #[case] floor: usize,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(has_candidate_line(text, floor), expected);
+    }
+
+    #[test]
+    fn prescan_respects_the_tightest_active_budget() {
+        let import_src = "import very_long_module_name_that_passes_fifty_columns_here\n";
+        assert_eq!(
+            messages(
+                import_src,
+                "code-line-length = 100\nimport-line-length = 50\n"
+            ),
+            ["Line is 59 columns, over the 50-column budget, with no legal reshape"],
+        );
+
+        let doc_src = "def f():\n    \"\"\"\n    https://example.com/a/path/over/fifty/columns/here\n    \"\"\"\n";
+        assert_eq!(
+            messages(
+                doc_src,
+                "code-line-length = 100\nimport-line-length = 100\ndocstring-line-length = 50\n",
+            ),
+            ["Line is 54 columns, over the 50-column budget, with no legal reshape"],
+        );
+    }
+
+    #[test]
+    fn display_width_never_exceeds_utf8_byte_length() {
+        let mut buf = [0u8; 4];
+        for ch in '\0'..=char::MAX {
+            let s = ch.encode_utf8(&mut buf);
+            assert!(
+                display_width(s) <= s.len(),
+                "display_width({s:?}) = {} > len {}",
+                display_width(s),
+                s.len(),
+            );
+        }
+        for sample in ["\t", "\té", "❤️", "#\u{FE0F}\u{20E3}", "👨‍👩‍👧‍👦", "⸺", "⸻"]
+        {
+            assert!(
+                display_width(sample) <= sample.len(),
+                "display_width({sample:?}) = {} > len {}",
+                display_width(sample),
+                sample.len(),
+            );
+        }
     }
 }

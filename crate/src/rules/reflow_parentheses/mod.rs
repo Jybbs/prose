@@ -19,7 +19,11 @@
 //! `measure` answers whether each direction fits, and `render` builds
 //! the broken text.
 
-use std::{cell::RefCell, mem};
+use std::{
+    borrow::Cow,
+    cell::{OnceCell, RefCell},
+    mem,
+};
 
 use ruff_diagnostics::{Edit, SourceMap};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -29,10 +33,11 @@ use crate::{
     config::Config,
     pipeline::prepared_groups,
     primitives::{
-        call_keywords::module_call_params,
+        call_keywords::{CallTargets, module_call_params},
         edit::{insert_edit, singleton_groups},
         fracture::outermost,
         one_row, padding,
+        range::{blocks_span, overlaps},
         reseat::push_reseat_edits,
         reserve,
     },
@@ -51,7 +56,7 @@ mod measure;
 mod plan;
 mod render;
 
-use plan::{Candidate, candidates, outermost_calls};
+use plan::{Candidate, candidates, candidates_within, outermost_calls, spanning_lines};
 
 /// The two seats a [`ReflowParentheses`] judges for. The first keeps
 /// every decision the source settles, and the second, behind the rules
@@ -234,6 +239,27 @@ impl ReflowSpanningParentheses {
                 .flatten()
                 .collect(),
         );
+        if padded.is_empty() {
+            return pairs;
+        }
+        let pair_lines = merged_ranges(
+            pairs
+                .iter()
+                .filter_map(|group| group.iter().map(Edit::range).reduce(TextRange::cover))
+                .map(|span| {
+                    TextRange::new(
+                        source.logical_line_start(span.start()).start(),
+                        source.logical_line_tail(span.end()).end(),
+                    )
+                })
+                .collect(),
+        );
+        if !padded
+            .iter()
+            .any(|edit| overlaps(edit.range(), &pair_lines))
+        {
+            return pairs;
+        }
         let Some(landed) = source.edited(padded) else {
             return pairs;
         };
@@ -358,43 +384,38 @@ impl ReflowParentheses {
         }
     }
 
-    /// Runs `measure` over a [`Shedder`] holding no edits yet, built over
-    /// `source` with every table these settings read off it, `simplified`
-    /// the fix groups `simplify-comprehensions` emits over `source`, and
-    /// `landed` that source with each of those groups applied.
-    fn measuring<R>(
-        &self,
-        source: &Source,
-        simplified: &[Vec<Edit>],
-        landed: Option<Landed<'_>>,
-        measure: impl FnOnce(&mut Shedder) -> R,
-    ) -> R {
-        let calls = if self.reflows_calls {
-            outermost_calls(source)
-        } else {
-            Vec::new()
+    /// Builds a [`Shedder`] holding no edits yet over `source`,
+    /// building each table lazily on first read, `simplified` optionally
+    /// seeded with the fix groups `simplify-comprehensions` already
+    /// computed, and `landed` the source with those groups applied where
+    /// an opened candidate reads through it.
+    fn shedder<'a, 'l, 's>(
+        &'a self,
+        source: &'a Source,
+        simplified: Option<Vec<Vec<Edit>>>,
+        landed: Option<Landed<'l, 's>>,
+    ) -> Shedder<'a, 'l, 's> {
+        let simplified = match simplified {
+            Some(groups) => OnceCell::from(groups),
+            None => OnceCell::new(),
         };
-        let stranded = source.stranded_padding(self.stranding);
-        let fstrings = source.fstring_rewrites(self.fstrings);
-        let rewrites = self.rewrites(source, simplified, &fstrings);
-        let padding = padding::beside(&stranded, &rewrites);
-        let reservations = reserve::Lazy::new(source, &self.reservations);
-        let targets = module_call_params(source);
-        measure(&mut Shedder {
+        Shedder {
             breaks: RefCell::default(),
-            calls,
+            calls: OnceCell::new(),
             code_line_length: self.code_line_length,
             edits: Vec::new(),
             folds: Vec::new(),
+            fstrings: OnceCell::new(),
             in_place: Vec::new(),
             landed,
-            one_row: self.one_row.against(&targets).forecasting(&fstrings),
             opened: Vec::new(),
-            padding: &padding,
-            reservations: &reservations,
+            padding: OnceCell::new(),
+            reservations: reserve::Lazy::new(source, &self.reservations),
+            rule: self,
             simplified,
             source,
-        })
+            targets: OnceCell::new(),
+        }
     }
 
     /// The edits the rules shortening a row after this one land over
@@ -404,7 +425,7 @@ impl ReflowParentheses {
     /// that no skip directive holds, and the edits of `simplified`,
     /// leaving out each of the latter two that covers a line break.
     fn rewrites(&self, source: &Source, simplified: &[Vec<Edit>], fstrings: &[Edit]) -> Vec<Edit> {
-        let shed = if self.sheds_super_args {
+        let shed = if self.sheds_super_args && source.text().contains("super") {
             prepared_groups(&ShedSuperArgs, source)
         } else {
             Vec::new()
@@ -423,54 +444,84 @@ impl ReflowParentheses {
 
 impl Rule for ReflowParentheses {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        if self.seat == Seat::Second && source.spanning_pairs().is_some_and(<[_]>::is_empty) {
-            return Vec::new();
-        }
-        let candidates = candidates(source);
-        let spanning = source.hold_spanning_pairs(|| {
-            candidates
-                .iter()
-                .filter(|candidate| !candidate.adds() && source.contains_line_break(candidate.pair))
-                .map(|candidate| {
-                    TextRange::new(
-                        source.logical_line_start(candidate.pair.start()).start(),
-                        source.logical_line_tail(candidate.pair.end()).end(),
-                    )
-                })
-                .collect()
-        });
-        if candidates.is_empty() || self.seat == Seat::Second && spanning.is_empty() {
-            return Vec::new();
-        }
-        let simplified = if self.simplifies_comprehensions {
-            prepared_groups(&SimplifyComprehensions, source)
-        } else {
-            Vec::new()
-        };
-        let shed = |landed: Option<Landed<'_>>| {
-            self.measuring(source, &simplified, landed, |shedder| {
-                shedder.shed(&candidates);
-                let edits = outermost(mem::take(&mut shedder.edits));
-                match self.seat {
-                    Seat::First => opened_grouped(&shedder.opened, edits),
-                    Seat::Second => lines_grouped(spanning, edits),
+        let (candidates, spanning) = match self.seat {
+            Seat::First => {
+                let candidates = candidates(source);
+                let spanning = source.hold_spanning_pairs(|| {
+                    candidates
+                        .iter()
+                        .filter(|candidate| {
+                            !candidate.adds() && source.contains_line_break(candidate.pair)
+                        })
+                        .map(|candidate| {
+                            TextRange::new(
+                                source.logical_line_start(candidate.pair.start()).start(),
+                                source.logical_line_tail(candidate.pair.end()).end(),
+                            )
+                        })
+                        .collect()
+                });
+                (candidates, spanning)
+            }
+            Seat::Second => {
+                if source.spanning_pairs().is_some_and(<[_]>::is_empty) {
+                    return Vec::new();
                 }
-            })
+                let spanning = source.hold_spanning_pairs(|| spanning_lines(source));
+                if spanning.is_empty() {
+                    return Vec::new();
+                }
+                let merged = merged_ranges(spanning.to_vec());
+                (candidates_within(source, &merged), spanning)
+            }
         };
-        let Some((text, map)) = (!simplified.is_empty())
-            .then(|| source.editing(simplified.iter().flatten().cloned().collect()))
-            .flatten()
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let may_open = self.simplifies_comprehensions
+            && candidates.iter().any(|candidate| {
+                candidate.value && candidate.sheds && source.contains_line_break(candidate.pair)
+            });
+        let simplified = may_open.then(|| prepared_groups(&SimplifyComprehensions, source));
+        let needs_landed = simplified.as_ref().is_some_and(|groups| {
+            !groups.is_empty()
+                && candidates.iter().any(|candidate| {
+                    candidate.value
+                        && candidate.sheds
+                        && source.contains_line_break(candidate.pair)
+                        && groups
+                            .iter()
+                            .any(|group| candidate.expr.range().contains_range(blocks_span(group)))
+                })
+        });
+        let run = |simplified: Option<Vec<Vec<Edit>>>, landed: Option<Landed<'_, '_>>| {
+            let mut shedder = self.shedder(source, simplified, landed);
+            shedder.shed(&candidates);
+            let edits = outermost(mem::take(&mut shedder.edits));
+            match self.seat {
+                Seat::First => opened_grouped(&shedder.opened, edits),
+                Seat::Second => lines_grouped(spanning, edits),
+            }
+        };
+        if !needs_landed {
+            return run(simplified, None);
+        }
+        let Some((text, map)) = simplified
+            .as_ref()
+            .and_then(|groups| source.editing(groups.iter().flatten().cloned().collect()))
         else {
-            return shed(None);
+            return run(simplified, None);
         };
         let landing = plan::candidates(&text);
-        self.measuring(&text, &[], None, |shedder| {
-            shed(Some(Landed {
+        let landed_shedder = self.shedder(&text, Some(Vec::new()), None);
+        run(
+            simplified,
+            Some(Landed {
                 candidates: &landing,
                 map: &map,
-                shedder,
-            }))
-        })
+                shedder: &landed_shedder,
+            }),
+        )
     }
 
     fn id(&self) -> RuleId {
@@ -490,16 +541,23 @@ fn resized(len: TextSize, grown: isize) -> TextSize {
     TextSize::try_from(len.to_usize().saturating_add_signed(grown)).unwrap_or(len)
 }
 
-/// `edits` filed into one group per merged range of `lines` that holds
-/// them, an edit outside every range dropped.
-fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+/// Ascending disjoint spans merging every overlapping or touching range
+/// in `ranges`.
+fn merged_ranges(ranges: Vec<TextRange>) -> Vec<TextRange> {
     let mut merged: Vec<TextRange> = Vec::new();
-    for line in outermost(lines.to_vec()) {
+    for line in outermost(ranges) {
         match merged.last_mut() {
             Some(last) if last.end() >= line.start() => *last = last.cover(line),
             _ => merged.push(line),
         }
     }
+    merged
+}
+
+/// `edits` filed into one group per merged range of `lines` that holds
+/// them, an edit outside every range dropped.
+fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let merged = merged_ranges(lines.to_vec());
     let mut groups = vec![Vec::new(); merged.len()];
     for edit in edits {
         if let Some(at) = merged
@@ -532,7 +590,7 @@ fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// `strip-stranded-padding` emits over the source beside the
 /// [`ReflowParentheses::rewrites`] later rules land, and `reservations`
 /// the columns `align-equals` shifts each aligned value to, the two
-/// tables every measure settles a row through. `one_row` holds the terms
+/// tables every measure settles a row through. `one_row` reads the terms
 /// the layout rules join a bracketed construct onto one row under,
 /// `simplified` the fix groups `simplify-comprehensions` emits, `landed`
 /// the module those groups rewrite, `in_place` the removals of every
@@ -540,33 +598,86 @@ fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// statement's row, whose edits land as one group, and `breaks` holds,
 /// for the candidate under test, whether each later pair on its row
 /// breaks.
-struct Shedder<'a> {
+struct Shedder<'a, 'l, 's> {
     breaks: RefCell<FxHashMap<TextRange, bool>>,
-    calls: Vec<TextRange>,
+    calls: OnceCell<Vec<TextRange>>,
     code_line_length: usize,
     edits: Vec<Edit>,
     folds: Vec<TextRange>,
+    fstrings: OnceCell<Cow<'a, [Edit]>>,
     in_place: Vec<Edit>,
-    landed: Option<Landed<'a>>,
-    one_row: one_row::Settings<'a>,
+    landed: Option<Landed<'l, 's>>,
     opened: Vec<TextRange>,
-    padding: &'a [Edit],
-    reservations: &'a dyn reserve::Table,
-    simplified: &'a [Vec<Edit>],
+    padding: OnceCell<Vec<Edit>>,
+    reservations: reserve::Lazy<'a>,
+    rule: &'a ReflowParentheses,
+    simplified: OnceCell<Vec<Vec<Edit>>>,
     source: &'a Source,
+    targets: OnceCell<CallTargets<'a>>,
 }
 
 /// The module `simplify-comprehensions` rewrites, measured once: its
 /// `candidates`, the `map` from the written offsets to its own, and the
 /// `shedder` built over it.
 #[derive(Clone, Copy)]
-struct Landed<'a> {
-    candidates: &'a [Candidate<'a>],
-    map: &'a SourceMap,
-    shedder: &'a Shedder<'a>,
+struct Landed<'l, 's> {
+    candidates: &'l [Candidate<'s>],
+    map: &'l SourceMap,
+    shedder: &'l Shedder<'s, 'static, 'static>,
 }
 
-impl Shedder<'_> {
+impl Shedder<'_, '_, '_> {
+    /// The outermost call ranges `reflow-calls` explodes on overflowing
+    /// rows, walked lazily on the first read past `code_line_length`.
+    pub(super) fn calls(&self) -> &[TextRange] {
+        self.calls.get_or_init(|| {
+            if self.rule.reflows_calls {
+                outermost_calls(self.source)
+            } else {
+                Vec::new()
+            }
+        })
+    }
+
+    /// Forecast `prefer-fstring` rewrites over `self.source`, read once.
+    fn fstrings(&self) -> &[Edit] {
+        self.fstrings
+            .get_or_init(|| self.source.fstring_rewrites(self.rule.fstrings))
+    }
+
+    /// The one-row layout settings bound to this module's call targets
+    /// and forecast f-string rewrites.
+    pub(super) fn one_row(&self) -> one_row::Settings<'_> {
+        let targets = self.targets.get_or_init(|| module_call_params(self.source));
+        self.rule
+            .one_row
+            .against(targets)
+            .forecasting(self.fstrings())
+    }
+
+    /// The merged padding and rewrite table over `self.source`, built on
+    /// the first width check that reads it.
+    pub(super) fn padding(&self) -> &[Edit] {
+        self.padding.get_or_init(|| {
+            let stranded = self.source.stranded_padding(self.rule.stranding);
+            let rewrites = self
+                .rule
+                .rewrites(self.source, self.simplified(), self.fstrings());
+            padding::beside(&stranded, &rewrites).into_owned()
+        })
+    }
+
+    /// Fix groups emitted by `simplify-comprehensions`, built once.
+    pub(super) fn simplified(&self) -> &[Vec<Edit>] {
+        self.simplified.get_or_init(|| {
+            if self.rule.simplifies_comprehensions {
+                prepared_groups(&SimplifyComprehensions, self.source)
+            } else {
+                Vec::new()
+            }
+        })
+    }
+
     /// Emits the edits for every candidate, folding a wrapped pair whose
     /// joined line fits the budget. Inside an open fold, every pair
     /// drops its inner layers and only a pair the rule sheds loses its
@@ -590,7 +701,9 @@ impl Shedder<'_> {
                 }
                 continue;
             }
-            if self.overflows(candidate, candidates) && self.push_break_edits(candidate, candidates)
+            if self.may_break(candidate, candidates)
+                && self.overflows(candidate, candidates)
+                && self.push_break_edits(candidate, candidates)
             {
                 continue;
             }
@@ -1705,5 +1818,23 @@ mod tests {
         let elapsed = started.elapsed();
         assert_eq!(groups.len(), PAIRED_DICT_CALLS);
         assert!(elapsed < PAIRED_DICT_CALLS_BOUND, "{elapsed:?}");
+    }
+
+    #[test]
+    fn widening_dict_comprehension_in_condition_settles_in_one_pass() {
+        let src = "if (cond_1 and cond_2 and dict(a=1, b=2, c=3, d=4, e=5, f=6, g=7, h=8, i=9, j=10)):\n    pass\n";
+        let pipeline = Pipeline::with_filters(
+            &Config::default(),
+            &[ReflowParentheses::SLUG, SimplifyComprehensions::SLUG],
+            &[],
+        )
+        .trips(1);
+        let once = pipeline
+            .format_once(parse(src))
+            .expect("the first trip formats");
+        let twice = pipeline
+            .format_once(parse(once.text()))
+            .expect("the second trip formats");
+        assert_eq!(once.text(), twice.text());
     }
 }

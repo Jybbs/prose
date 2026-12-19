@@ -6,6 +6,7 @@
 
 use std::iter::successors;
 
+use memchr::memchr;
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{Expr, token::TokenKind};
 use ruff_python_trivia::PythonWhitespace;
@@ -26,6 +27,7 @@ use crate::{
             settled_width, soft_wrap_runs, spans_rows,
         },
         layout::{is_layoutable, item_indent},
+        reserve::Table,
         slots::starting_within,
         splice::edits_preserve_tree,
         tokens::{is_closer, is_opener, string_run_breaks, tokens_within},
@@ -34,7 +36,7 @@ use crate::{
     source::Source,
 };
 
-impl Shedder<'_> {
+impl Shedder<'_, '_, '_> {
     /// True where `candidate`'s joined row crosses the budget and a break
     /// owns its shape, read for a pair later on the row of the candidate
     /// under test.
@@ -42,7 +44,8 @@ impl Shedder<'_> {
         if let Some(&breaks) = self.breaks.borrow().get(&candidate.pair) {
             return breaks;
         }
-        let breaks = self.overflows(candidate, candidates)
+        let breaks = self.may_break(candidate, candidates)
+            && self.overflows(candidate, candidates)
             && self.broken_form(candidate, candidates).is_some();
         self.breaks.borrow_mut().insert(candidate.pair, breaks);
         breaks
@@ -63,13 +66,32 @@ impl Shedder<'_> {
     /// [`Self::landing`] of `range`'s end.
     fn column_through(&self, range: TextRange) -> usize {
         let placed = apply_inline_edits(self.source, range, &self.edits);
-        let column = settled_head_column(self.source, self.padding, &placed, range.end(), 0);
-        self.reservations.table().column_under(
-            self.source,
-            &self.edits,
-            self.landing(range.end()),
-            column,
+        let column = settled_head_column(self.source, self.padding(), &placed, range.end(), 0);
+        let landing = self.landing(range.end());
+        if memchr(
+            b'=',
+            self.source
+                .slice(self.source.logical_line_start(landing))
+                .as_bytes(),
         )
+        .is_none()
+        {
+            return column;
+        }
+        self.reservations
+            .table()
+            .column_under(self.source, &self.edits, landing, column)
+    }
+
+    /// True where an edit emitted earlier in this pass touches the
+    /// logical line prefix ending at `offset`.
+    fn has_edits_before(&self, offset: TextSize) -> bool {
+        if self.edits.is_empty() {
+            return false;
+        }
+        let line_start = self.source.logical_line_start(offset).start();
+        let at = self.edits.partition_point(|edit| edit.end() <= line_start);
+        self.edits.get(at).is_some_and(|edit| edit.start() < offset)
     }
 
     /// The text `candidate`'s fold leaves its interior as: its
@@ -85,13 +107,14 @@ impl Shedder<'_> {
             starting_within(candidates, inner, |other| other.pair.start())
                 .filter(|other| inner.contains_range(other.pair))
                 .collect();
+        let closes = self.rule.one_row.closes();
         let mut arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
             expr.as_call_expr()
-                .filter(|call| self.one_row.closes() && call.arguments.is_empty())
+                .filter(|call| closes && call.arguments.is_empty())
                 .map(|call| call.arguments.start())
         });
         arguments.extend(
-            self.one_row
+            self.one_row()
                 .joins(self.source, candidate.expr)
                 .ranges()
                 .map(|range| range.start()),
@@ -116,7 +139,7 @@ impl Shedder<'_> {
         edits.extend(narrowing_edits_within(
             self.source,
             candidate.expr,
-            self.padding,
+            self.padding(),
         ));
         edits.extend(
             nested
@@ -138,30 +161,34 @@ impl Shedder<'_> {
             if !matches!(expr, Expr::Call(_)) {
                 return None;
             }
+            let padding = self.padding();
             let settled = |form: &str| {
                 settled_width(
                     self.source,
-                    self.padding,
+                    padding,
                     candidate.inner,
                     display_width(form) + candidate.flush.spaces(),
                 )
             };
+            let one_row = self.one_row();
             let condensed = self
+                .rule
                 .one_row
                 .closes()
-                .then(|| self.one_row.condensed(self.source, expr, expr.into()))
+                .then(|| one_row.condensed(self.source, expr, expr.into()))
                 .flatten();
             return match condensed {
                 Some(form) => Some(settled(&form) - shed_columns(candidate.inner, candidates)),
-                None if !self.one_row.reopens(self.source, expr) => self
+                None if !one_row.reopens(self.source, expr) => self
                     .folded_form(candidate, candidates)
                     .filter(|form| !spans_rows(form))
                     .map(|form| settled(&form)),
                 None => None,
             };
         };
+        let padding = self.padding();
         let narrowed: usize = if candidate.sheds {
-            narrowing_edits_within(self.source, candidate.expr, self.padding)
+            narrowing_edits_within(self.source, candidate.expr, padding)
                 .iter()
                 .map(|edit| edit.range().len().to_usize() - 1)
                 .sum()
@@ -171,7 +198,7 @@ impl Shedder<'_> {
         Some(
             settled_width(
                 self.source,
-                self.padding,
+                padding,
                 candidate.inner,
                 display_width(bare) + candidate.flush.spaces(),
             ) - shed_columns(candidate.inner, candidates)
@@ -195,7 +222,7 @@ impl Shedder<'_> {
         let mut shift = 0;
         let row = placed(offset);
         for call in self
-            .calls
+            .calls()
             .iter()
             .filter(|call| row_start <= call.start() && call.end() <= offset)
         {
@@ -245,7 +272,7 @@ impl Shedder<'_> {
             .iter()
             .find(|outer| outer.inner.contains_range(pair))
         {
-            let joins = self.one_row.joins(self.source, outer.expr);
+            let joins = self.one_row().joins(self.source, outer.expr);
             if let Some(range) = joins.ranges().find(|range| range.contains(tail.end())) {
                 tail = tail.cover(self.source.row_tail(range.end()));
                 width = Some(display_width(joins.settled(self.source, tail).trim_end()));
@@ -259,7 +286,7 @@ impl Shedder<'_> {
         }
         settled_width(
             self.source,
-            self.padding,
+            self.padding(),
             tail,
             width.unwrap_or_else(|| self.source.tail_width(tail)),
         )
@@ -271,16 +298,17 @@ impl Shedder<'_> {
     /// `reflow-collections` rejoins it onto its row. `None` where that
     /// rule is off or rejoins none.
     fn rejoined_within(&self, expr: &Expr, tail: TextRange) -> Option<(TextRange, String)> {
-        if !self.one_row.joins_literals() {
+        if !self.rule.one_row.joins_literals() {
             return None;
         }
+        let one_row = self.one_row();
         filter_map_within_expr(expr, Interpolations::Skip, |inner| {
             let range = inner.range();
             if !tail.contains(range.start()) || range.end() <= tail.end() {
                 return None;
             }
             let column = self.column_at(range.start());
-            self.one_row
+            one_row
                 .rejoined(self.source, inner, inner.into(), column, 0)
                 .map(|form| (range, form.into_owned()))
         })
@@ -314,21 +342,22 @@ impl Shedder<'_> {
             range.start(),
             self.source.text().line_end(range.start()).min(range.end()),
         );
+        let padding = self.padding();
         let written = settled_width(
             self.source,
-            self.padding,
+            padding,
             row,
             display_width(text.lines().next().unwrap_or_default()),
         );
         let calls = starting_within(self.source.explodable_arguments(), range, Ranged::start)
-            .filter(|_| self.one_row.closes());
+            .filter(|_| self.rule.one_row.closes());
         let literals = starting_within(self.source.expandable_literals(), range, Ranged::start)
-            .filter(|_| self.one_row.expands_literals());
+            .filter(|_| self.rule.one_row.expands_literals());
         let head = calls
             .chain(literals)
             .map(|opener| TextRange::new(range.start(), opener.start() + TextSize::of('(')))
             .filter(|head| !self.source.contains_line_break(*head))
-            .map(|head| settled_slice_width(self.source, self.padding, head))
+            .map(|head| settled_slice_width(self.source, padding, head))
             .fold(written, usize::min);
         column + head > self.code_line_length
     }
@@ -356,45 +385,53 @@ impl Shedder<'_> {
         .next()
         .is_some();
         match expr {
-            Expr::Call(_) | Expr::Subscript(_) if self.one_row.closes() && explodes_inside => self
-                .one_row
-                .condensed(self.source, expr, expr.into())
-                .is_none_or(|form| {
-                    !self.one_row.fits(
-                        column
-                            + self.one_row.text_width(
-                                self.source,
-                                self.padding,
-                                &form,
-                                expr.range(),
-                            ),
-                    )
-                }),
-            Expr::Call(_) | Expr::Subscript(_) if !self.one_row.closes() || !explodes_inside => {
+            Expr::Call(_) | Expr::Subscript(_) if self.rule.one_row.closes() && explodes_inside => {
+                let one_row = self.one_row();
+                let padding = self.padding();
+                one_row
+                    .condensed(self.source, expr, expr.into())
+                    .is_none_or(|form| {
+                        !one_row.fits(
+                            column + one_row.text_width(self.source, padding, &form, expr.range()),
+                        )
+                    })
+            }
+            Expr::Call(_) | Expr::Subscript(_)
+                if !self.rule.one_row.closes() || !explodes_inside =>
+            {
                 let range = expr.range();
-                let width = |range| settled_slice_width(self.source, self.padding, range);
-                spans
-                    || any_over_expr_within(expr, Interpolations::Skip, |inner| {
-                        self.one_row.expands(
+                let padding = self.padding();
+                let width = |range| settled_slice_width(self.source, padding, range);
+                spans || {
+                    let one_row = self.one_row();
+                    any_over_expr_within(expr, Interpolations::Skip, |inner| {
+                        one_row.expands(
                             self.source,
                             inner,
                             inner.into(),
                             column + width(TextRange::new(range.start(), inner.start())),
                             width(TextRange::new(inner.end(), range.end())),
-                            self.padding,
+                            padding,
                         )
                     })
+                }
             }
             _ if is_layoutable(expr) => {
                 if spans {
-                    !self.one_row.joins_literals()
+                    !self.rule.one_row.joins_literals()
                         || self
-                            .one_row
+                            .one_row()
                             .rejoined(self.source, expr, expr.into(), column, 0)
                             .is_none()
                 } else {
-                    self.one_row
-                        .expands(self.source, expr, expr.into(), column, 0, self.padding)
+                    self.one_row().expands(
+                        self.source,
+                        expr,
+                        expr.into(),
+                        column,
+                        0,
+                        self.padding(),
+                    )
                 }
             }
             _ => false,
@@ -405,6 +442,46 @@ impl Shedder<'_> {
     /// the column [`Self::fits`] reads, the measure a break answers. An
     /// interior no fold joins overflows outright.
     pub(super) fn overflows(&self, candidate: &Candidate, candidates: &[Candidate]) -> bool {
+        if let Some(bare) = candidate.bare.as_deref()
+            && !self.source.contains_line_break(candidate.pair)
+            && !self.has_edits_before(candidate.pair.start())
+            && !candidates
+                .iter()
+                .take_while(|outer| outer.pair.start() < candidate.pair.start())
+                .any(|outer| outer.inner.contains_range(candidate.pair))
+        {
+            let row_start = self.source.text().line_start(candidate.pair.start());
+            let tail = self.source.row_tail(candidate.pair.end());
+            let full_row = self.source.slice(TextRange::new(row_start, tail.end()));
+            if memchr(b'%', full_row.as_bytes()).is_none()
+                && !full_row.contains("format")
+                && (!self.rule.simplifies_comprehensions || !full_row.contains("dict"))
+            {
+                let prefix = self.source.logical_line_start(candidate.pair.start());
+                let raw_col = display_width(
+                    self.source
+                        .slice(TextRange::new(row_start, candidate.pair.start())),
+                );
+                let col = if memchr(b'=', self.source.slice(prefix).as_bytes()).is_none() {
+                    raw_col
+                } else {
+                    self.reservations.table().column_under(
+                        self.source,
+                        &self.edits,
+                        candidate.pair.start(),
+                        raw_col,
+                    )
+                };
+                if col
+                    + display_width(bare)
+                    + candidate.flush.spaces()
+                    + self.source.tail_width(tail)
+                    <= self.code_line_length
+                {
+                    return false;
+                }
+            }
+        }
         let Some(width) = self.joined_width(candidate, candidates) else {
             return true;
         };
@@ -418,7 +495,7 @@ impl Shedder<'_> {
     /// inside `candidate`'s interior, then its
     /// [`narrowing_edits_within`].
     pub(super) fn push_fold_edits(&mut self, candidate: &Candidate) {
-        let narrowed = narrowing_edits_within(self.source, candidate.expr, self.padding);
+        let narrowed = narrowing_edits_within(self.source, candidate.expr, self.padding());
         for edit in fold_edits(self.source, candidate.inner)
             .into_iter()
             .chain(narrowed)

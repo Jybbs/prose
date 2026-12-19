@@ -728,11 +728,17 @@ fn format_diagnostics(rule: &dyn Rule, groups: Vec<Vec<Edit>>) -> impl Iterator<
 }
 
 /// `read` over each of `items`, concurrently on the rayon pool where
-/// the `native` feature carries it, returned in the order of `items`.
+/// the `native` feature carries it and the caller is not already
+/// executing on a rayon worker, returned in the order of `items`.
 #[cfg(feature = "native")]
 fn read_each<R: Sync, T: Send>(items: &[R], read: impl Fn(&R) -> T + Sync + Send) -> Vec<T> {
     use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
-    items.par_iter().map(read).collect()
+
+    if items.len() <= 1 || rayon::current_thread_index().is_some() {
+        items.iter().map(read).collect()
+    } else {
+        items.par_iter().map(read).collect()
+    }
 }
 
 /// `read` over each of `items` in order.
