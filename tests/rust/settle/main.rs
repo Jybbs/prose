@@ -531,16 +531,64 @@ struct Probes {
 }
 
 impl Probes {
+    /// Builds every solo and ordered pair at `width` and `target`,
+    /// ignoring the sweep's environment filters.
     fn build(width: usize, target: Option<PythonVersion>, fixtures: bool) -> Self {
+        Self::scoped(width, target, fixtures, None, (0, 1), Claim::Touching)
+    }
+
+    /// Builds the command sweeping the subsets touching `rules` over
+    /// `path` alone at this budget, or every subset where `rules` is empty.
+    fn hit(&self, path: &Path, rules: &[RuleId]) -> Hit {
+        let scope = if rules.is_empty() {
+            String::new()
+        } else {
+            format!("{RULES_VAR}='{}' ", rules.iter().format(" "))
+        };
+        Hit {
+            repro: Some(repro_command(
+                "settle",
+                path,
+                &scope,
+                self.target,
+                self.width,
+            )),
+            ..Hit::default()
+        }
+    }
+
+    /// The findings a sweep at this budget starts from, recording each
+    /// reported rule declaring `PRESERVES_TREE` as `false` as having
+    /// changed no tree until a rewrite shows otherwise, and nothing off
+    /// the fixture tree.
+    fn opening(&self) -> Findings {
+        Findings {
+            changing: self
+                .reported
+                .iter()
+                .filter(|rule| self.fixtures && !preserves_tree(rule.as_str()))
+                .map(|&rule| (rule, false))
+                .collect(),
+            ..Findings::default()
+        }
+    }
+
+    /// Builds the solos and the ordered pairs at `width` and `target`,
+    /// narrowed by `scope`, `share` of `shares`, and `claim`.
+    fn scoped(
+        width: usize,
+        target: Option<PythonVersion>,
+        fixtures: bool,
+        scope: Option<&BTreeSet<RuleId>>,
+        (share, shares): (usize, usize),
+        claim: Claim,
+    ) -> Self {
         let config = Config {
             code_line_length: NonZeroUsize::new(width),
             target_version: target,
             ..Config::default()
         };
-        let scope = scope();
-        let (share, shares) = shard();
-        let claim = claim();
-        let in_scope = |rule: &RuleId| scope.as_ref().is_none_or(|set| set.contains(rule));
+        let in_scope = |rule: &RuleId| scope.is_none_or(|set| set.contains(rule));
         let mut singles = Vec::new();
         let mut seats = FxHashMap::default();
         let mut seat = |rule: RuleId, pipeline: Pipeline| -> usize {
@@ -632,42 +680,6 @@ impl Probes {
             solo,
             target,
             width,
-        }
-    }
-
-    /// Builds the command sweeping the subsets touching `rules` over
-    /// `path` alone at this budget, or every subset where `rules` is empty.
-    fn hit(&self, path: &Path, rules: &[RuleId]) -> Hit {
-        let scope = if rules.is_empty() {
-            String::new()
-        } else {
-            format!("{RULES_VAR}='{}' ", rules.iter().format(" "))
-        };
-        Hit {
-            repro: Some(repro_command(
-                "settle",
-                path,
-                &scope,
-                self.target,
-                self.width,
-            )),
-            ..Hit::default()
-        }
-    }
-
-    /// The findings a sweep at this budget starts from, recording each
-    /// reported rule declaring `PRESERVES_TREE` as `false` as having
-    /// changed no tree until a rewrite shows otherwise, and nothing off
-    /// the fixture tree.
-    fn opening(&self) -> Findings {
-        Findings {
-            changing: self
-                .reported
-                .iter()
-                .filter(|rule| self.fixtures && !preserves_tree(rule.as_str()))
-                .map(|&rule| (rule, false))
-                .collect(),
-            ..Findings::default()
         }
     }
 
@@ -1164,13 +1176,16 @@ fn every_rule_subset_settles_declares_its_seating_and_keeps_its_declared_tree() 
     let lengths = lengths();
     let targets = targets_or(TARGETS);
     let fixtures = pointed_corpus().is_none();
+    let scope = scope();
+    let shard = shard();
+    let claim = claim();
     let budgets = targets
         .iter()
         .cartesian_product(&lengths)
         .map(|(&target, &length)| (target, length))
         .collect_vec();
     let built = swept(&budgets, |&(target, length)| {
-        let probes = Probes::build(length, target, fixtures);
+        let probes = Probes::scoped(length, target, fixtures, scope.as_ref(), shard, claim);
         eprintln!(
             "{} single-rule pipelines serve {} solos and {} pairs at width {length} with \
              `target-version` {}",
@@ -1348,12 +1363,21 @@ fn probe_target_settles_a_pair_only_where_the_earlier_rule_reruns_behind_the_lat
     #[values(true, false)] reruns: bool,
 ) {
     let pair = [rule("reflow-calls"), rule("reflow-collections")];
-    let mut probes = Probes::build(width, Some(PythonVersion::PY314), true);
+    let scope = BTreeSet::from([pair[0]]);
+    let mut probes = Probes::scoped(
+        width,
+        Some(PythonVersion::PY314),
+        true,
+        Some(&scope),
+        (0, 1),
+        Claim::Owned,
+    );
     probes.pairs.retain(|probed| probed.rules == pair);
+    let [probed] = probes.pairs.as_mut_slice() else {
+        panic!("the build holds `{}` then `{}`", pair[0], pair[1]);
+    };
+    probed.reruns &= reruns;
     probes.reported = BTreeSet::from(pair);
-    for probed in &mut probes.pairs {
-        probed.reruns &= reruns;
-    }
     let fixture = Path::new(FIXTURES)
         .join("reflow_calls/call_raised_by_a_collection_join_explodes_in_one_trip/input.py");
 
