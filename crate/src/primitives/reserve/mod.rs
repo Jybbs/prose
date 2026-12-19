@@ -25,13 +25,11 @@ use crate::{
     config::Config,
     primitives::{
         aligner,
-        call_keywords::module_call_params,
         edit::{breaks_row_ahead, forward_range, forward_start},
         equal_targets, one_row,
-        orderer::Seatings,
         padding::{self, Stranding},
-        range::{covers, overlaps},
-        scope::sub_bodies,
+        range::{covers, merged_spans, overlaps},
+        scope::{BodyScope, sub_bodies},
         slots::slot_holding,
         walk,
     },
@@ -377,19 +375,20 @@ impl Reservations {
     /// table's completion names. The completion forms whole each body holding
     /// one of the `seated` runs, which name their owner and row span, and each
     /// statement whose value `measure` joins or breaks open extends its run.
-    fn collected<'a>(
+    fn collected<'src, 'm>(
         &self,
-        source: &'a Source,
-        measure: &'a Measure<'a>,
-        reform: Option<&'a Reform>,
-        seated: &'a [(TextRange, TextRange)],
-    ) -> ReserveVisitor<'a> {
+        source: &'src Source,
+        measure: &'m Measure<'src, 'm>,
+        reform: Option<&'m Reform>,
+        seated: &'m [(TextRange, TextRange)],
+    ) -> ReserveVisitor<'src, 'm> {
         let mut visitor = ReserveVisitor {
             colons: Vec::new(),
             measure,
             reform,
             rule: self.rule,
             runs: Vec::new(),
+            scope: BodyScope::Module,
             seated,
             source,
             stmt: source.module_range(),
@@ -515,56 +514,46 @@ impl Reservations {
     }
 
     /// Calls `read` with the [`Measure`] this reservation reads `source`'s
-    /// values under, each body the reorder rules seat other than as written
-    /// read in that seating.
-    fn measured<R>(&self, source: &Source, read: impl FnOnce(&Measure) -> R) -> R {
-        let targets = module_call_params(source);
+    /// values under, building the call-target map and each reorder rule's
+    /// seatings lazily on the first read of a scope that consults them.
+    fn measured<'src, R>(
+        &self,
+        source: &'src Source,
+        read: impl for<'m> FnOnce(&'m Measure<'src, 'm>) -> R,
+    ) -> R {
         let rewrites = source.fstring_rewrites(self.fstrings);
         let stranded = source.stranded_padding(self.stranding);
         let padding = padding::beside(&stranded, &rewrites);
-        let seatings: Seatings = self
-            .bands
-            .iter()
-            .map(|bands| bands.seatings(source))
-            .chain(self.sorts.iter().map(|sorts| sorts.seatings(source)))
-            .flatten()
-            .collect();
-        read(&Measure {
-            colons: self.colons,
-            one_row: self.one_row.against(&targets).forecasting(&rewrites),
-            padding: &padding,
-            seatings: &seatings,
+        read(&Measure::new(
             source,
-        })
+            self.colons,
+            self.one_row,
+            &rewrites,
+            &padding,
+            self.bands.as_ref(),
+            self.sorts.as_ref(),
+        ))
     }
 
-    /// What a splice over `held` carries of `carried`, the table over
-    /// `source`, the text before the splice: every run the edit could
-    /// not reach, moved through `map` and the slides, and the
-    /// completion forming the rest. A statement run stays where its
-    /// rows sit outside the neighborhood of the siblings a window
-    /// reaches, that neighborhood being one sibling either side widened
-    /// to the full extent of any run it cuts, and a keyword or
-    /// parameter run stays where no window reaches its statement.
-    /// `None` where an edit replaced a carried row or swallowed a
-    /// carried run's opening, leaving a fresh build to the first read.
-    pub(crate) fn carry(&self, source: &Source, carried: &Columns, weave: &Weave) -> Option<Carry> {
+    /// Moves every unreached run, shift, and widening from `(runs, shifts,
+    /// widenings)` through `weave`, dropping any run reached by `entries`
+    /// or `weave.held`, and returning `None` where a surviving offset fails
+    /// to forward.
+    fn forward_tables(
+        runs: &[Scope],
+        shifts: &[Shift],
+        widenings: &[(usize, aligner::Widening)],
+        module: TextRange,
+        entries: &[(TextRange, TextRange)],
+        weave: &Weave,
+    ) -> Option<Forwarded> {
         let &Weave {
             held,
             map,
-            slid,
             slide_span,
             slide_stmt,
+            ..
         } = weave;
-        let module = source.module_range();
-        let mut entries = Vec::new();
-        reform_entries(
-            &source.ast().body,
-            module,
-            held,
-            &carried.runs,
-            &mut entries,
-        );
         let dropped = |scope: &Scope| {
             if scope.body {
                 entries
@@ -582,8 +571,8 @@ impl Reservations {
             }
         };
         let mut forwarded = Forwarded::default();
-        let mut slots: Vec<Option<usize>> = vec![None; carried.runs.len()];
-        for (run, scope) in carried.runs.iter().enumerate() {
+        let mut slots: Vec<Option<usize>> = vec![None; runs.len()];
+        for (run, scope) in runs.iter().enumerate() {
             if dropped(scope) {
                 continue;
             }
@@ -595,7 +584,7 @@ impl Reservations {
                 stmt: slide_owner(scope.stmt)?,
             });
         }
-        for shift in &carried.shifts {
+        for shift in shifts {
             let Some(run) = slots[shift.run] else {
                 continue;
             };
@@ -605,7 +594,7 @@ impl Reservations {
                 span: forward_range(shift.span, map)?,
             });
         }
-        for &(run, (line, gap, delta)) in &carried.widenings {
+        for &(run, (line, gap, delta)) in widenings {
             let Some(run) = slots[run] else {
                 continue;
             };
@@ -614,6 +603,51 @@ impl Reservations {
                 .widenings
                 .push((run, (line, forward_range(gap, map)?, delta)));
         }
+        Some(forwarded)
+    }
+
+    /// What a splice over `held` carries of `carried`, the table over
+    /// `source`, the text before the splice: every run the edit could
+    /// not reach, moved through `map` and the slides, and the
+    /// completion forming the rest. A statement run stays where its
+    /// rows sit outside the neighborhood of the siblings a window
+    /// reaches, that neighborhood being one sibling either side widened
+    /// to the full extent of any run it cuts, and a keyword or
+    /// parameter run stays where no window reaches its statement.
+    /// `None` where an edit replaced a carried row or swallowed a
+    /// carried run's opening, leaving a fresh build to the first read.
+    pub(crate) fn carry(&self, source: &Source, carried: &Columns, weave: &Weave) -> Option<Carry> {
+        let &Weave {
+            held,
+            slid,
+            slide_span,
+            slide_stmt,
+            ..
+        } = weave;
+        let module = source.module_range();
+        let mut entries = Vec::new();
+        reform_entries(
+            &source.ast().body,
+            module,
+            held,
+            &carried.runs,
+            &mut entries,
+        );
+        let slide_owner = |stmt: TextRange| {
+            if stmt == module {
+                Some(slide_span(stmt))
+            } else {
+                slide_stmt(stmt)
+            }
+        };
+        let forwarded = Self::forward_tables(
+            &carried.runs,
+            &carried.shifts,
+            &carried.widenings,
+            module,
+            &entries,
+            weave,
+        )?;
         Some(Carry {
             forwarded,
             reform: Reform {
@@ -623,6 +657,71 @@ impl Reservations {
                     .collect::<Option<Vec<_>>>()?,
                 windows: slid.to_vec(),
             },
+        })
+    }
+
+    /// Propagates an uncompleted [`Carry`] across a subsequent splice over
+    /// `source`, forwarding surviving carried runs and merging the prior
+    /// un-reformed entries and windows with those the new splice reaches.
+    /// Returns `None` where an edit swallows an offset the carry names.
+    pub(crate) fn carry_forward(
+        &self,
+        source: &Source,
+        prev: Carry,
+        weave: &Weave,
+    ) -> Option<Carry> {
+        let &Weave {
+            held,
+            slid,
+            slide_span,
+            slide_stmt,
+            ..
+        } = weave;
+        let module = source.module_range();
+        let mut new_entries = Vec::new();
+        reform_entries(
+            &source.ast().body,
+            module,
+            held,
+            &prev.forwarded.runs,
+            &mut new_entries,
+        );
+        let slide_owner = |stmt: TextRange| {
+            if stmt == module {
+                Some(slide_span(stmt))
+            } else {
+                slide_stmt(stmt)
+            }
+        };
+        let forwarded = Self::forward_tables(
+            &prev.forwarded.runs,
+            &prev.forwarded.shifts,
+            &prev.forwarded.widenings,
+            module,
+            &new_entries,
+            weave,
+        )?;
+        let mut entries = Vec::with_capacity(prev.reform.entries.len() + new_entries.len());
+        for (owner, span) in prev.reform.entries {
+            if owner != module && covers(owner, held) {
+                continue;
+            }
+            entries.push((slide_owner(owner)?, slide_span(span)));
+        }
+        for (owner, span) in new_entries {
+            entries.push((slide_owner(owner)?, slide_span(span)));
+        }
+        let windows = merged_spans(
+            prev.reform
+                .windows
+                .into_iter()
+                .map(slide_span)
+                .chain(slid.iter().copied())
+                .collect(),
+        );
+        Some(Carry {
+            forwarded,
+            reform: Reform { entries, windows },
         })
     }
 

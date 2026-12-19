@@ -16,6 +16,7 @@ use crate::{
         edit::{apply_inline_edits, insert_edit},
         inline::display_width,
         reseat::RowMoves,
+        reserve,
     },
     rules::RuleId,
     source::Source,
@@ -33,6 +34,7 @@ pub(crate) struct AlignWalker<'a> {
     /// Every edit in `groups` again, ordered by start for the prefix
     /// lookup's binary search.
     placed: Vec<Edit>,
+    reservations: Option<&'a reserve::Reservations>,
     pub rule: RuleId,
     settings: Settings,
     pub source: &'a Source,
@@ -46,6 +48,7 @@ impl<'a> AlignWalker<'a> {
             groups: Vec::new(),
             moves: RowMoves::default(),
             placed: Vec::new(),
+            reservations: None,
             rule,
             settings,
             source,
@@ -56,6 +59,11 @@ impl<'a> AlignWalker<'a> {
     /// Computes the alignment edits for `members` under `settings`
     /// rather than the walker's own, per [`Self::padded_edits`].
     fn group_edits_under(&mut self, settings: Settings, members: &[Member]) -> Vec<Edit> {
+        if settings.cap.is_some()
+            && let Some(reservations) = self.reservations.take()
+        {
+            self.widenings.merge(reservations.widenings(self.source));
+        }
         let extents = emitted_extents(self.source, members, settings, &self.widenings, &[]);
         self.padded_edits(group_paddings(members, &extents, settings))
     }
@@ -229,6 +237,12 @@ impl<'a> AlignWalker<'a> {
             insert_edit(&mut self.placed, edit.clone());
         }
         self.groups.push(edits);
+    }
+
+    /// Defers loading the widening entries `reservations` seats on each
+    /// line until a group actually consults a line cap.
+    pub(crate) fn set_reservations(&mut self, reservations: &'a reserve::Reservations) {
+        self.reservations = Some(reservations);
     }
 
     /// Installs the widening entries the rule's collected groups seat,

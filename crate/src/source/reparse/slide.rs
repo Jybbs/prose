@@ -1,13 +1,16 @@
 //! Carries the slide over a tree, reaching the `Identifier` and
 //! format-spec ranges the walk does not visit on its own.
 
-use std::{cell::RefCell, ops::Range};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+};
 
 use ruff_python_ast::{
     self as ast, Alias, Arguments, BytesLiteral, Comprehension, Decorator, ExceptHandler, Expr,
     FString, Identifier, InterpolatedStringElement, Keyword, MatchCase, ModModule, Parameter,
-    Parameters, Pattern, PatternArguments, PatternKeyword, Stmt, StringLiteral, TString, TypeParam,
-    TypeParams, WithItem,
+    Parameters, Pattern, PatternArguments, PatternKeyword, Stmt, StringLiteral, Suite, TString,
+    TypeParam, TypeParams, WithItem,
     visitor::transformer::{
         Transformer, walk_alias, walk_arguments, walk_bytes_literal, walk_comprehension,
         walk_decorator, walk_except_handler, walk_expr, walk_f_string,
@@ -16,7 +19,7 @@ use ruff_python_ast::{
         walk_string_literal, walk_t_string, walk_type_param, walk_type_params, walk_with_item,
     },
 };
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
 use super::deltas::Deltas;
@@ -53,19 +56,128 @@ macro_rules! slide_variants {
     };
 }
 
-/// Carries [`Deltas`] over a tree, sliding every node and identifier
-/// range it reaches, swapping in each freshly parsed statement where
-/// the slid range meets its nested window, and replacing the module
-/// body's statements inside each run window with the statements parsed
-/// from it.
-pub(super) struct Slide<'map> {
+/// Strategy supplying offset translation and window grafts for [`Slide`].
+pub(super) trait Mode {
+    fn graft(&self, _range: TextRange) -> Option<Stmt> {
+        None
+    }
+
+    fn holds_still(&self, _range: TextRange) -> bool {
+        false
+    }
+
+    fn inside_a_run(&self, _range: TextRange) -> bool {
+        false
+    }
+
+    fn shift(&self, offset: TextSize) -> TextSize;
+
+    fn slide(&self, range: TextRange) -> TextRange;
+}
+
+/// Constant forward offset used when placing a freshly reparsed window
+/// into the woven buffer, avoiding `SourceMap` and `Deltas` lookups.
+struct Constant(TextSize);
+
+impl Mode for Constant {
+    fn shift(&self, offset: TextSize) -> TextSize {
+        offset + self.0
+    }
+
+    fn slide(&self, range: TextRange) -> TextRange {
+        range + self.0
+    }
+}
+
+/// Shifts every range in `body` forward by the constant `offset`.
+pub(super) fn shift_body(body: &mut [Stmt], offset: TextSize) {
+    if offset == TextSize::default() {
+        return;
+    }
+    Slide(Constant(offset)).visit_body(body);
+}
+
+/// [`Deltas`]-backed slide for space-only edits between tokens, shifting
+/// every non-empty node range via [`Deltas::slide_token`] so an insertion
+/// or deletion right at a node's end leaves that end ahead of the gap.
+struct Spaces<'map>(&'map Deltas<'map>);
+
+impl Mode for Spaces<'_> {
+    fn holds_still(&self, range: TextRange) -> bool {
+        self.0.holds_still(range)
+    }
+
+    fn shift(&self, offset: TextSize) -> TextSize {
+        self.0.shift(offset)
+    }
+
+    fn slide(&self, range: TextRange) -> TextRange {
+        self.0.slide_token(range)
+    }
+}
+
+/// Shifts `module`'s own range and every AST range beneath it past
+/// space-only edits between existing tokens without reparsing.
+pub(super) fn shift_module_spaces(module: &mut ModModule, deltas: &Deltas) {
+    module.range = deltas.slide_window(module.range);
+    Slide(Spaces(deltas)).visit_body(&mut module.body);
+}
+
+/// [`Deltas`]-backed slide carrying nested grafts and module-body runs.
+pub(super) struct Mapped<'map> {
     deltas: &'map Deltas<'map>,
     grafts: RefCell<FxHashMap<TextRange, Stmt>>,
+    has_grafts: Cell<bool>,
     run_spans: Vec<TextRange>,
     runs: RefCell<Vec<Vec<Stmt>>>,
 }
 
-impl<'map> Slide<'map> {
+impl Mode for Mapped<'_> {
+    fn graft(&self, range: TextRange) -> Option<Stmt> {
+        if !self.has_grafts.get() {
+            return None;
+        }
+        let mut grafts = self.grafts.borrow_mut();
+        let taken = grafts.remove(&range);
+        if grafts.is_empty() {
+            self.has_grafts.set(false);
+        }
+        taken
+    }
+
+    fn holds_still(&self, range: TextRange) -> bool {
+        self.deltas.holds_still(range)
+    }
+
+    fn inside_a_run(&self, range: TextRange) -> bool {
+        if self.run_spans.is_empty() {
+            return false;
+        }
+        let index = self
+            .run_spans
+            .partition_point(|held| held.end() <= range.start());
+        self.run_spans
+            .get(index)
+            .is_some_and(|held| held.contains_range(range))
+    }
+
+    fn shift(&self, offset: TextSize) -> TextSize {
+        self.deltas.shift(offset)
+    }
+
+    fn slide(&self, range: TextRange) -> TextRange {
+        self.deltas.slide(range)
+    }
+}
+
+/// Carries a range shift over a tree, sliding every node and identifier
+/// range it reaches, swapping in each freshly parsed statement where
+/// the slid range meets its nested window, and replacing the module
+/// body's statements inside each run window with the statements parsed
+/// from it.
+pub(super) struct Slide<M>(M);
+
+impl<'map> Slide<Mapped<'map>> {
     /// Builds the pass, `grafts` pairing each nested window's held range
     /// with the statement parsed from it and `runs` pairing each module
     /// window's held range with the statements parsed from it.
@@ -74,31 +186,82 @@ impl<'map> Slide<'map> {
         grafts: impl IntoIterator<Item = (TextRange, Stmt)>,
         runs: impl IntoIterator<Item = (TextRange, Vec<Stmt>)>,
     ) -> Self {
+        let grafts: FxHashMap<TextRange, Stmt> = grafts.into_iter().collect();
+        let has_grafts = Cell::new(!grafts.is_empty());
         let mut runs: Vec<_> = runs.into_iter().collect();
         runs.sort_by_key(|(held, _)| held.start());
         let (run_spans, runs) = runs.into_iter().unzip();
-        Self {
+        Self(Mapped {
             deltas,
-            grafts: RefCell::new(grafts.into_iter().collect()),
+            grafts: RefCell::new(grafts),
+            has_grafts,
             run_spans,
             runs: RefCell::new(runs),
+        })
+    }
+
+    /// Slides `module`'s own range and every range beneath it, grafting
+    /// each nested window's statement in as the walk reaches it and
+    /// each run window's statements in over the body slots the run
+    /// held.
+    pub(super) fn over_module(&self, module: &mut ModModule) {
+        module.range = self.0.deltas.slide_window(module.range);
+        let slots: Vec<Range<usize>> = self
+            .0
+            .run_spans
+            .iter()
+            .map(|held| {
+                let from = module
+                    .body
+                    .partition_point(|stmt| stmt.start() < held.start());
+                let to = module
+                    .body
+                    .partition_point(|stmt| stmt.start() < held.end());
+                from..to
+            })
+            .collect();
+        self.visit_body(&mut module.body);
+        let runs = self.0.runs.take();
+        if !runs.is_empty() {
+            if slots
+                .iter()
+                .zip(&runs)
+                .all(|(slot, stmts)| slot.len() == stmts.len())
+            {
+                for (slot, stmts) in slots.into_iter().zip(runs) {
+                    for (target, stmt) in module.body[slot].iter_mut().zip(stmts) {
+                        *target = stmt;
+                    }
+                }
+            } else {
+                let removed: usize = slots.iter().map(Range::len).sum();
+                let added: usize = runs.iter().map(Vec::len).sum();
+                let mut merged = Suite::with_capacity(module.body.len() - removed + added);
+                let mut iter = std::mem::take(&mut module.body).into_iter();
+                let mut cursor = 0usize;
+                for (slot, stmts) in slots.into_iter().zip(runs) {
+                    debug_assert!(cursor <= slot.start && slot.start <= slot.end);
+                    merged.extend(iter.by_ref().take(slot.start - cursor));
+                    if let Some(skip) = slot.len().checked_sub(1) {
+                        iter.nth(skip);
+                    }
+                    merged.extend(stmts);
+                    cursor = slot.end;
+                }
+                merged.extend(iter);
+                module.body = merged;
+            }
         }
+        debug_assert!(
+            self.0.grafts.borrow().is_empty(),
+            "every nested window came from a statement the slide reaches",
+        );
     }
+}
 
-    /// The statement parsed for the nested window held at `range`,
-    /// taken once.
-    fn graft(&self, range: TextRange) -> Option<Stmt> {
-        self.grafts.borrow_mut().remove(&range)
-    }
-
-    /// True where `range`, in the held buffer, lies inside a run window,
-    /// whose statements the reparse replaces whole.
-    fn inside_a_run(&self, range: TextRange) -> bool {
-        self.run_spans.iter().any(|held| held.contains_range(range))
-    }
-
+impl<M: Mode> Slide<M> {
     fn slide(&self, range: TextRange) -> TextRange {
-        self.deltas.slide(range)
+        self.0.slide(range)
     }
 
     fn slide_name(&self, name: &mut Identifier) {
@@ -116,49 +279,9 @@ impl<'map> Slide<'map> {
             *range = self.slide(*range);
         }
     }
-
-    /// Slides `module`'s own range and every range beneath it, grafting
-    /// each nested window's statement in as the walk reaches it and
-    /// each run window's statements in over the body slots the run
-    /// held.
-    pub(super) fn over_module(&self, module: &mut ModModule) {
-        module.range = self.deltas.slide_window(module.range);
-        let slots: Vec<Range<usize>> = self
-            .run_spans
-            .iter()
-            .map(|held| {
-                let from = module
-                    .body
-                    .partition_point(|stmt| stmt.start() < held.start());
-                let to = module
-                    .body
-                    .partition_point(|stmt| stmt.start() < held.end());
-                from..to
-            })
-            .collect();
-        self.visit_body(&mut module.body);
-        let runs = self.runs.take();
-        for (slots, mut stmts) in slots.into_iter().zip(runs).rev() {
-            if slots.len() == 1
-                && stmts.len() == 1
-                && let Some(stmt) = stmts.pop()
-            {
-                module.body[slots.start] = stmt;
-                continue;
-            }
-            let tail: Vec<Stmt> = module.body.drain(slots.end..).collect();
-            module.body.truncate(slots.start);
-            module.body.extend(stmts);
-            module.body.extend(tail);
-        }
-        debug_assert!(
-            self.grafts.borrow().is_empty(),
-            "every nested window came from a statement the slide reaches",
-        );
-    }
 }
 
-impl Transformer for Slide<'_> {
+impl<M: Mode> Transformer for Slide<M> {
     fn visit_alias(&self, alias: &mut Alias) {
         alias.range = self.slide(alias.range);
         self.slide_name(&mut alias.name);
@@ -178,7 +301,7 @@ impl Transformer for Slide<'_> {
     /// graft that replaces it.
     fn visit_body(&self, body: &mut [Stmt]) {
         for stmt in body {
-            if !self.inside_a_run(stmt.range()) {
+            if !self.0.inside_a_run(stmt.range()) {
                 self.visit_stmt(stmt);
             }
         }
@@ -228,7 +351,7 @@ impl Transformer for Slide<'_> {
             UnaryOp,
             Yield,
             YieldFrom;
-            Expr::Call(call) => call.range_start = self.deltas.shift(call.range_start),
+            Expr::Call(call) => call.range_start = self.0.shift(call.range_start),
         );
         if let Expr::Attribute(attribute) = &mut *expr {
             self.slide_name(&mut attribute.attr);
@@ -314,10 +437,10 @@ impl Transformer for Slide<'_> {
     );
 
     fn visit_stmt(&self, stmt: &mut Stmt) {
-        if self.deltas.holds_still(stmt.range()) {
+        if self.0.holds_still(stmt.range()) {
             return;
         }
-        if let Some(parsed) = self.graft(stmt.range()) {
+        if let Some(parsed) = self.0.graft(stmt.range()) {
             *stmt = parsed;
             return;
         }

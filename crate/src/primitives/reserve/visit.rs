@@ -13,44 +13,45 @@ use crate::{
 /// keyed by the paren-aware start the member's value gap ends at, a
 /// statement whose value `measure` joins or breaks open extending its
 /// run.
-pub(super) struct ReserveVisitor<'a> {
+pub(super) struct ReserveVisitor<'src, 'm> {
     /// The annotated-assignment runs `align-colons` forms over the same
     /// rows as the statement runs, empty where that rule is off.
     pub(super) colons: Vec<Run>,
-    pub(super) measure: &'a Measure<'a>,
+    pub(super) measure: &'m Measure<'src, 'm>,
     /// The completion of a carried table, the walk forming a body's
     /// runs over the slices it names and descending into the statements
     /// its windows reach alone, or `None` for a walk over the whole
     /// tree.
-    pub(super) reform: Option<&'a Reform>,
+    pub(super) reform: Option<&'m Reform>,
     pub(super) rule: RuleId,
     pub(super) runs: Vec<Run>,
+    pub(super) scope: BodyScope,
     /// The owner and row span of each carried run formed over a reorder
     /// rule's seating, empty for a walk over the whole tree.
-    pub(super) seated: &'a [(TextRange, TextRange)],
-    pub(super) source: &'a Source,
+    pub(super) seated: &'m [(TextRange, TextRange)],
+    pub(super) source: &'src Source,
     /// The statement the walk is inside, the scope a keyword or
     /// parameter run forms over, the module ahead of any.
     pub(super) stmt: TextRange,
     pub(super) stranding: Stranding,
-    pub(super) values: FxHashMap<TextSize, (&'a Expr, AnyNodeRef<'a>)>,
+    pub(super) values: FxHashMap<TextSize, (&'src Expr, AnyNodeRef<'src>)>,
     /// The owner and range of each body whose statement runs a completion
     /// formed afresh. The table drops every carried run over one of these
     /// bodies.
     pub(super) whole: Vec<(TextRange, TextRange)>,
 }
 
-impl<'a> ReserveVisitor<'a> {
+impl<'src> ReserveVisitor<'src, '_> {
     /// Records `value` under the start of its paren-aware range against
     /// `parent`.
-    fn note(&mut self, value: &'a Expr, parent: AnyNodeRef<'a>) {
+    fn note(&mut self, value: &'src Expr, parent: AnyNodeRef<'src>) {
         let start = self.source.paren_aware_range(value.into(), parent).start();
         self.values.insert(start, (value, parent));
     }
 
     /// Notes the value `assigned_value` reads off each statement of
     /// `body` against that statement.
-    fn note_values(&mut self, body: &'a [Stmt]) {
+    fn note_values(&mut self, body: &'src [Stmt]) {
         for stmt in body {
             if let Some(value) = assigned_value(stmt) {
                 self.note(value, stmt.into());
@@ -66,13 +67,13 @@ impl<'a> ReserveVisitor<'a> {
     /// extends its run.
     fn record_statements(
         &mut self,
-        body: &'a [Stmt],
+        body: &'src [Stmt],
         owner: TextRange,
         seating: Option<&[(usize, bool)]>,
     ) {
         let measure = self.measure;
-        let joins = |stmt: &'a Stmt| measure.joins(stmt);
-        let rows: Vec<(&'a Stmt, bool)> = seating.map_or_else(
+        let joins = |stmt: &'src Stmt| measure.joins(stmt);
+        let rows: Vec<(&'src Stmt, bool)> = seating.map_or_else(
             || self.source.adjacent_rows(body).collect(),
             |rows| {
                 rows.iter()
@@ -103,20 +104,20 @@ impl<'a> ReserveVisitor<'a> {
     }
 }
 
-impl<'a> Visitor<'a> for ReserveVisitor<'a> {
+impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
     /// Forms `body`'s statement runs over the whole body, or over the
     /// slices a completion names, and descends into every statement or
     /// into those its windows reach. A completion forms afresh every run
     /// of a body a reorder rule seats now or seated when the table was
     /// carried.
-    fn visit_body(&mut self, body: &'a [Stmt]) {
+    fn visit_body(&mut self, body: &'src [Stmt]) {
         let owner = self.stmt;
         let Some(range) = body.first().zip(body.last()).map(|(first, last)| {
             TextRange::new(self.source.text().line_start(first.start()), last.end())
         }) else {
             return;
         };
-        let seating = self.measure.seating(body);
+        let seating = self.measure.seating(body, self.scope);
         let seated = seating.is_some()
             || self
                 .seated
@@ -145,7 +146,7 @@ impl<'a> Visitor<'a> for ReserveVisitor<'a> {
         }
     }
 
-    fn visit_expr(&mut self, expr: &'a Expr) {
+    fn visit_expr(&mut self, expr: &'src Expr) {
         if let Expr::Call(call) = expr {
             self.runs.extend(runs(
                 equal_targets::keyword_groups(self.source, self.rule, call, true, self.stranding),
@@ -162,30 +163,37 @@ impl<'a> Visitor<'a> for ReserveVisitor<'a> {
     }
 
     /// Leaves a replacement field unwalked.
-    fn visit_interpolated_string_element(&mut self, _: &'a InterpolatedStringElement) {}
+    fn visit_interpolated_string_element(&mut self, _: &'src InterpolatedStringElement) {}
 
-    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+    fn visit_stmt(&mut self, stmt: &'src Stmt) {
         let outer = std::mem::replace(&mut self.stmt, stmt.range());
-        if let Stmt::FunctionDef(def) = stmt {
-            self.runs.extend(runs(
-                equal_targets::parameter_groups(
-                    self.source,
-                    self.rule,
-                    &def.parameters,
-                    self.stranding,
-                ),
-                true,
-                stmt.range(),
-                false,
-                false,
-            ));
-            for param in def.parameters.iter_non_variadic_params() {
-                if let Some(default) = param.default.as_deref() {
-                    self.note(default, param.into());
+        let outer_scope = self.scope;
+        match stmt {
+            Stmt::ClassDef(_) => self.scope = BodyScope::Class,
+            Stmt::FunctionDef(def) => {
+                self.scope = BodyScope::Function;
+                self.runs.extend(runs(
+                    equal_targets::parameter_groups(
+                        self.source,
+                        self.rule,
+                        &def.parameters,
+                        self.stranding,
+                    ),
+                    true,
+                    stmt.range(),
+                    false,
+                    false,
+                ));
+                for param in def.parameters.iter_non_variadic_params() {
+                    if let Some(default) = param.default.as_deref() {
+                        self.note(default, param.into());
+                    }
                 }
             }
+            _ => {}
         }
         walk::walk_stmt(self, stmt);
+        self.scope = outer_scope;
         self.stmt = outer;
     }
 }

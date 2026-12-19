@@ -33,12 +33,21 @@ pub(super) fn covering(
     source: &Source,
     replaced: impl Iterator<Item = TextRange>,
 ) -> Vec<TextRange> {
+    let body = &source.ast().body;
     merged_spans(
         replaced
-            .map(|range| {
-                let window =
-                    covering_window(source, range).unwrap_or_else(|| sibling_run(source, range));
-                through_the_gap(source, window)
+            .map(|range| match covering_window(source, range) {
+                Some(window) => {
+                    let top = body
+                        .binary_search_by_key(&window.start(), Ranged::start)
+                        .is_ok_and(|slot| body[slot].range() == window);
+                    if top {
+                        extend_through_gap(source, window)
+                    } else {
+                        window
+                    }
+                }
+                None => extend_through_gap(source, sibling_run(source, range)),
             })
             .collect(),
     )
@@ -63,7 +72,9 @@ pub(super) fn is_code(kind: TokenKind) -> bool {
 /// statements.
 pub(super) fn module_level(source: &Source, held: TextRange) -> bool {
     let body = &source.ast().body;
-    body.iter().any(|stmt| stmt.range() == held) || covering_window(source, held).is_none()
+    body.binary_search_by_key(&held.start(), Ranged::start)
+        .is_ok_and(|slot| body[slot].range() == held)
+        || covering_window(source, held).is_none()
 }
 
 /// The levels `tokens`, a window's own, open on balance, each `Indent`
@@ -106,12 +117,8 @@ fn sibling_run(source: &Source, range: TextRange) -> TextRange {
 }
 
 /// `window` run on to the next module-body sibling's start, or the
-/// module's end, where it is a module-body window, and left as it is
-/// where it is a statement nested in one.
-fn through_the_gap(source: &Source, window: TextRange) -> TextRange {
-    if !module_level(source, window) {
-        return window;
-    }
+/// module's end.
+fn extend_through_gap(source: &Source, window: TextRange) -> TextRange {
     let body = &source.ast().body;
     let next = body.partition_point(|stmt| stmt.start() < window.end());
     let end = body
