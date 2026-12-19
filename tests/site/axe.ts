@@ -1,7 +1,7 @@
 import axe                                      from 'axe-core'
 import { clampRgb, converter, wcagContrast } from 'culori'
 import { JSDOM }                                from 'jsdom'
-import type { Locator, Page }                   from 'playwright'
+import type { BrowserContext, Locator, Page }   from 'playwright'
 
 import { LEVELS } from '../../site/.vitepress/lib/identity/roles'
 
@@ -16,6 +16,14 @@ interface Ground {
   pixels  : [string, string][]
 }
 
+interface GroundProbe {
+  at       : number
+  batchable: boolean
+  ink      : string
+  lines    : LineBox[]
+  opacity  : number
+}
+
 type LineBox = Pick<DOMRectReadOnly, 'height' | 'width' | 'x' | 'y'>
 
 interface Reach {
@@ -26,6 +34,8 @@ interface Reach {
 export const AXE_TIMEOUT_MS = 15_000
 const BARE                  = 'data-ground-bare'
 const GROUND                = 'data-ground'
+const MAX_FULL_PAGE_HEIGHT  = 16_000
+const TILE_HEIGHT           = 12_000
 const UNDER                 = 'data-ground-under'
 // The `incomplete` reasons `axe-core` 4.14 gives for a lone character or a glyph
 // outside the Basic Multilingual Plane, which reads as decoration where
@@ -37,6 +47,7 @@ const GROUND_REASONS = [
   'bgGradient', 'bgImage', 'bgOverlap', 'elmPartiallyObscured', 'elmPartiallyObscuring', 'fgAlpha',
   'imgNode', 'outsideViewport', 'pseudoContent', ...GLYPH_REASONS
 ]
+const prepared       = new WeakSet<BrowserContext>()
 const rgb            = converter('rgb')
 // SC 1.4.3 Contrast (Minimum), https://www.w3.org/TR/WCAG22/#contrast-minimum
 const textFloor      = Object.fromEntries(LEVELS).text
@@ -171,13 +182,147 @@ async function underInk(
   return [...colors.values()]
 }
 
+// Decodes one pair of shown and bare captures in the page and returns, for each
+// batched item, the distinct colors the bare capture holds at pixels the drawn
+// capture differs on inside its text line boxes.
+async function underInkBatch(
+  { bare, groups, shown } : { bare: string, groups: LineBox[][], shown: string }
+): Promise<[string, string][][]> {
+  const color  = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
+  const decode = async (png: string) => {
+    const bitmap  = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]))
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
+    context.drawImage(bitmap, 0, 0)
+    return context.getImageData(0, 0, bitmap.width, bitmap.height)
+  }
+  const [ground, drawn] = await Promise.all([decode(bare), decode(shown)])
+  return groups.map(lines => {
+    const colors = new Map<string, [string, string]>()
+    for (const { height, width, x, y } of lines) {
+      const top    = Math.max(0, Math.round(y))
+      const left   = Math.max(0, Math.round(x))
+      const bottom = Math.min(ground.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
+      const right  = Math.min(ground.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
+      for (let row = top; row < bottom; row++) {
+        for (let column = left; column < right; column++) {
+          const at    = (row * ground.width + column) * 4
+          const inked = ground.data.subarray(at, at + 3).some((channel, index) => channel !== drawn.data[at + index])
+          if (!inked) continue
+          const shade = color(ground, at)
+          colors.set(shade, [shade, shade])
+        }
+      }
+    }
+    return [...colors.values()]
+  })
+}
+
+// Collects document-space text line boxes, computed ink color, ancestor
+// opacity, and batch eligibility for every `[data-ground]` element in one
+// page evaluation.
+function probeGrounds(
+  page  : Page,
+  count : number
+): Promise<{ docHeight: number, docWidth: number, items: GroundProbe[] }> {
+  return page.evaluate(({ marker, total }) => {
+    const measure  = new OffscreenCanvas(1, 1).getContext('2d')!
+    const range    = document.createRange()
+    const sx       = window.scrollX
+    const sy       = window.scrollY
+    const scrolled = sx !== 0 || sy !== 0
+    const docWidth = document.documentElement.scrollWidth
+    const docHeight = document.documentElement.scrollHeight
+    const items: GroundProbe[] = []
+    for (let at = 0; at < total; at++) {
+      const node = document.querySelector(`[${marker}="${at}"]`)
+      if (!node) continue
+      const style = getComputedStyle(node)
+      const texts = [...node.childNodes]
+        .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
+      measure.font = style.font
+      const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure
+        .measureText(texts[0]?.textContent ?? '')
+      const above = ascent / (ascent + descent)
+      const rects = texts.flatMap(text => {
+        range.selectNodeContents(text)
+        return [...range.getClientRects()].map(({ height, width, x, y }) =>
+          ({ height: height * above, width, x, y }))
+      })
+      let alpha     = 1
+      let batchable = rects.length > 0
+      for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+        const ancestorStyle = getComputedStyle(ancestor)
+        alpha *= Number(ancestorStyle.opacity)
+        if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) {
+          batchable = false
+        }
+        if (ancestor === document.documentElement || ancestor === document.body) continue
+        if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) batchable = false
+        if (!batchable) continue
+        const clips = [ancestorStyle.overflowX, ancestorStyle.overflowY]
+          .some(value => value !== 'visible')
+        if (!clips) continue
+        const box = ancestor.getBoundingClientRect()
+        if (rects.some(r => r.x < box.left || r.y < box.top
+          || r.x + r.width > box.right || r.y + r.height > box.bottom)) {
+          batchable = false
+        }
+      }
+      const lines = rects.map(({ height, width, x, y }) => ({ height, width, x: x + sx, y: y + sy }))
+      if (lines.some(box => box.x < 0 || box.y < 0 || box.x + box.width > docWidth
+        || box.y + box.height > docHeight)) {
+        batchable = false
+      }
+      items.push({
+        at,
+        batchable : batchable && alpha === 1,
+        ink       : node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
+        lines,
+        opacity   : alpha
+      })
+    }
+    return { docHeight, docWidth, items }
+  }, { marker: GROUND, total: count })
+}
+
+// Captures one tight clipped band of the page once as drawn and once with every
+// element in `batch` transparent, returning each item's `Ground`.
+async function captureBand(
+  page      : Page,
+  batch     : GroundProbe[],
+  docWidth  : number,
+  docHeight : number
+): Promise<Map<number, Ground>> {
+  const allBoxes = batch.flatMap(item => item.lines)
+  const minX     = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
+  const minY     = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.y))))
+  const maxX     = Math.min(docWidth, Math.ceil(Math.max(...allBoxes.map(box => box.x + box.width))))
+  const maxY     = Math.min(docHeight, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
+  const clip     = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
+  const options  = { animations: 'disabled' as const, clip, fullPage: true, scale: 'css' as const }
+  const indices  = batch.map(item => item.at)
+  const shown    = (await page.screenshot(options)).toString('base64')
+  await page.evaluate(({ bare, ground, list }) => {
+    for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.setAttribute(bare, '')
+  }, { bare: BARE, ground: GROUND, list: indices })
+  const bare = (await page.screenshot(options)).toString('base64')
+  await page.evaluate(({ bare: marker, ground, list }) => {
+    for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.removeAttribute(marker)
+  }, { bare: BARE, ground: GROUND, list: indices })
+  const groups = batch.map(item =>
+    item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })))
+  const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
+  return new Map(batch.map((item, idx) =>
+    [item.at, { ink: item.ink, opacity: item.opacity, pixels: pixels[idx]! }]))
+}
+
 // Runs `axe-core` over the page, or over the elements the Playwright selector
 // `scope` matches, limited to the rules `runOnly` names where it names any. A
 // text whose contrast `axe-core` leaves unresolved, a glyph `aria-hidden` hides
 // aside, fails unless every color the page renders under its ink holds the text
 // floor `LEVELS` declares against it, the failure naming the lowest ratio.
 export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {}): Promise<Finding[]> {
-  await page.addScriptTag({ content: axe.source })
+  if (!prepared.has(page.context())) await page.addScriptTag({ content: axe.source })
   const options = {
     glyphs  : GLYPH_REASONS,
     marker  : GROUND,
@@ -199,10 +344,42 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
       unresolved : targets(grounds)
     }
   }, options)
-  if (unresolved.length > 0) await page.addStyleTag({ content: CAPTURE_STYLES })
+  if (unresolved.length === 0) return findings
+  await page.addStyleTag({ content: CAPTURE_STYLES })
+  const { docHeight, docWidth, items } = await probeGrounds(page, unresolved.length)
+  const grounds = new Map<number, Ground>()
+  const opaque  = items.filter(item => item.batchable)
+  if (opaque.length >= 2) {
+    const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
+    const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
+    if (maxY - minY <= MAX_FULL_PAGE_HEIGHT) {
+      for (const [at, ground] of await captureBand(page, opaque, docWidth, docHeight)) {
+        grounds.set(at, ground)
+      }
+    }
+    else {
+      const tiles = new Map<number, GroundProbe[]>()
+      for (const item of opaque) {
+        const top    = Math.min(...item.lines.map(box => box.y))
+        const bottom = Math.max(...item.lines.map(box => box.y + box.height))
+        const tile   = Math.floor(top / TILE_HEIGHT)
+        if (Math.floor(Math.max(top, bottom - 1) / TILE_HEIGHT) !== tile) continue
+        const list = tiles.get(tile) ?? []
+        list.push(item)
+        tiles.set(tile, list)
+      }
+      for (const batch of tiles.values()) {
+        if (batch.length < 2) continue
+        for (const [at, ground] of await captureBand(page, batch, docWidth, docHeight)) {
+          grounds.set(at, ground)
+        }
+      }
+    }
+  }
   const failed: string[] = []
   for (const [at, target] of unresolved.entries()) {
-    const ratio = lowestContrast(await groundOf(page.locator(`[${GROUND}="${at}"]`)))
+    const ground = grounds.get(at) ?? await groundOf(page.locator(`[${GROUND}="${at}"]`))
+    const ratio  = lowestContrast(ground)
     if (ratio < textFloor) failed.push(`${target} at ${ratio.toFixed(2)}:1`)
   }
   return failed.length > 0 ? [...findings, { id: 'color-contrast', targets: failed }] : findings
@@ -223,6 +400,13 @@ export async function expectAccessible(
   // Copies the violations out of the JSDOM realm axe runs in, whose array
   // prototype differs from this realm's and fails a strict compare.
   expect([...run.violations].filter(v => !ignore.includes(v.id))).toStrictEqual([])
+}
+
+// Installs `axe-core` once on `context` so pages opened in it skip injecting
+// the source per audit.
+export async function prepareAxe(context: BrowserContext): Promise<void> {
+  await context.addInitScript(axe.source)
+  prepared.add(context)
 }
 
 export function rendersAccessibly(html: () => string): void {

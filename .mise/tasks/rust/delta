@@ -5,8 +5,18 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/corpus.bash"
 source "$MISE_PROJECT_ROOT/.mise/lib/delta.bash"
 
-head_bin=$(built_binary)
-corpus_build
+if [[ "${PROSE_DELTA_PROFILE:-profiling}" = probe ]]; then
+  head_bin=$(
+    probe_build \
+      --bins \
+      --message-format json-render-diagnostics \
+      --profile probe \
+      | jq --arg name prose -er 'select(.target.name == $name).executable // empty'
+  )
+else
+  head_bin=$(built_binary)
+  corpus_build
+fi
 
 stage="${PROSE_DELTA_STAGE:-$(mktemp -d "${TMPDIR:-/tmp}/prose-delta.XXXXXX")}"
 

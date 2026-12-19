@@ -10,6 +10,24 @@ export const PAGES = fs.globSync('**/*.html', { cwd: path.resolve(import.meta.di
 
 export const WIDE : ViewportSize = { height: 800, width: 1280 }
 
+const MAX_OPEN_TABS = 8
+let openTabs        = 0
+const waiting       : (() => void)[] = []
+
+async function acquireTab(): Promise<void> {
+  if (openTabs < MAX_OPEN_TABS) {
+    openTabs++
+    return
+  }
+  await new Promise<void>(resolve => { waiting.push(resolve) })
+}
+
+function releaseTab(): void {
+  const next = waiting.shift()
+  if (next) next()
+  else openTabs--
+}
+
 // Opens a context on the served bundle that aborts any request to another origin.
 export async function bundleContext(browser: Browser, options: BrowserContextOptions): Promise<BrowserContext> {
   const baseURL = inject('siteUrl')
@@ -20,18 +38,35 @@ export async function bundleContext(browser: Browser, options: BrowserContextOpt
   return context
 }
 
-// Opens the page in the context and returns what `measure` reads from it.
+// Navigates to `file` on the served bundle and waits for the document, Vue
+// hydration, and webfonts to settle without Playwright's fixed `networkidle` lag.
+export async function load(page: Page, file: string): Promise<void> {
+  const target = file.startsWith('/') ? file : `/${file}`
+  await page.goto(target, { waitUntil: 'load' })
+  await page.waitForFunction(() => '__vue_app__' in (document.querySelector('#app') ?? {}))
+  await page.evaluate(() => document.fonts.ready)
+}
+
+// Opens the page in the context, capping concurrent open tabs, and returns what
+// `measure` reads from it.
 export async function open<T>(
   context : BrowserContext,
   file    : string,
   measure : (page: Page) => Promise<T>
 ): Promise<T> {
-  const page = await context.newPage()
+  await acquireTab()
+  let page: Page | undefined
   try {
-    await page.goto(`/${file}`, { waitUntil: 'networkidle' })
+    page = await context.newPage()
+    await load(page, file)
     return await measure(page)
   }
   finally {
-    await page.close()
+    try {
+      await page?.close()
+    }
+    finally {
+      releaseTab()
+    }
   }
 }

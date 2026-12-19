@@ -110,6 +110,7 @@ jobs:
 
       - name : Bake the baseline stage and the mutation set
         env:
+          PROSE_DELTA_PROFILE    : probe
           PROSE_DELTA_STAGE      : &stage-dir ${{ runner.temp }}/stage
           PROSE_SETTLE_MUTATIONS : ${{ steps.mutations.outputs.cache-hit != 'true' && format('{0}/mutations', runner.temp) || '' }}
         run  : mise run rust:bake
@@ -206,12 +207,15 @@ jobs:
 
       - name : Serve or rebake the baseline
         env:
-          RESTORED : ${{ steps.stage.outputs.cache-matched-key }}
-          STAGE    : *stage-dir
+          PROSE_DELTA_PROFILE : probe
+          RESTORED            : ${{ steps.stage.outputs.cache-matched-key }}
+          STAGE               : *stage-dir
         run  : mise run gha:baseline
 
       - name : Format the head at every width against the baseline
-        env  : { PROSE_DELTA_STAGE: *stage-dir }
+        env:
+          PROSE_DELTA_PROFILE : probe
+          PROSE_DELTA_STAGE   : *stage-dir
         run  : mise run rust:delta
 
   imports:

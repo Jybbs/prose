@@ -125,7 +125,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: '' }
+        with : { save: *no-save, shared-key: prose-debug }
 
       - name : Restore the wasm module
         id   : wasm-module
