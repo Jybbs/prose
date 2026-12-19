@@ -55,13 +55,18 @@ export async function open<T>(
   measure : (page: Page) => Promise<T>
 ): Promise<T> {
   await acquireTab()
-  const page = await context.newPage()
+  let page: Page | undefined
   try {
+    page = await context.newPage()
     await load(page, file)
     return await measure(page)
   }
   finally {
-    await page.close()
-    releaseTab()
+    try {
+      await page?.close()
+    }
+    finally {
+      releaseTab()
+    }
   }
 }

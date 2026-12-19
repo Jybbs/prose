@@ -201,8 +201,8 @@ async function underInkBatch(
     for (const { height, width, x, y } of lines) {
       const top    = Math.max(0, Math.round(y))
       const left   = Math.max(0, Math.round(x))
-      const bottom = Math.min(ground.height, Math.round(y + height))
-      const right  = Math.min(ground.width, Math.round(x + width))
+      const bottom = Math.min(ground.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
+      const right  = Math.min(ground.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
           const at    = (row * ground.width + column) * 4
@@ -253,7 +253,7 @@ function probeGrounds(
       for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
         const ancestorStyle = getComputedStyle(ancestor)
         alpha *= Number(ancestorStyle.opacity)
-        if (scrolled && (ancestorStyle.position === 'fixed' || ancestorStyle.position === 'sticky')) {
+        if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) {
           batchable = false
         }
         if (ancestor === document.documentElement || ancestor === document.body) continue
