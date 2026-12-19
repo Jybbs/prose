@@ -8,7 +8,7 @@
 //! run one at a time in the caller's order, each constructed against
 //! the pair's own selection, and every single-rule run over a buffer is
 //! made once per file and shared by each subset whose rule carries the
-//! same settings. Where the later rule's dependency column names the
+//! same settings. Where the later rule's reopening column names the
 //! earlier one, the earlier reruns behind each edit of the later, as a
 //! run's first trip reruns it, so a pair one trip settles passes and a
 //! rerun no column declares still fails. A pair the registry declares independent also runs
@@ -466,7 +466,7 @@ struct Pair {
     /// The fingerprint of `folded`.
     print: String,
     /// Whether a trip reruns the earlier rule once the later one lands
-    /// edits, which [`reruns_of`] reads off the later rule's dependency
+    /// edits, which [`reruns_of`] reads off the later rule's reopening
     /// column.
     reruns: bool,
     rules: [RuleId; 2],

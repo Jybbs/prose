@@ -119,6 +119,9 @@ pub(super) struct MergeRuns {
     /// slot its sort seats first, in step with `runs` and empty where the
     /// runs are the imports as written.
     pub(super) heads: Vec<(usize, usize)>,
+    /// The body indices in the order the banding seats them, empty where
+    /// the runs are the imports as written.
+    pub(super) order: Vec<usize>,
     pub(super) runs: Vec<Vec<usize>>,
     /// The seat the banding gives each slot of the body, empty where the
     /// runs are the imports as written.
@@ -152,13 +155,15 @@ impl MergeRuns {
                     .into_iter()
                     .map(|band| (band.slots, (band.head, band.sorted_head)))
                     .unzip();
+                let seats = slot_positions(&order);
                 Self {
                     banded: true,
                     blocks: OnceCell::from(blocks),
                     carries,
                     heads,
+                    order,
                     runs,
-                    seats: slot_positions(&order),
+                    seats,
                 }
             }
             None => Self {
@@ -166,6 +171,7 @@ impl MergeRuns {
                 blocks: OnceCell::new(),
                 carries: Vec::new(),
                 heads: Vec::new(),
+                order: Vec::new(),
                 runs,
                 seats: Vec::new(),
             },
