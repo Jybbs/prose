@@ -24,4 +24,5 @@ fi
 rm -rf "$stage"
 
 git worktree add -q "$tree" "$parent"
+mise -C "$tree" install
 PROSE_DELTA_BASELINE="$tree" PROSE_DELTA_STAGE="$stage" mise run rust:bake

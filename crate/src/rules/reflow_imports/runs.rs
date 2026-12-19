@@ -20,6 +20,7 @@ use crate::{
             prune_import_statements, stands_alone,
         },
         orderer::member_blocks,
+        slots::slot_positions,
     },
     rules::{
         RuleId,
@@ -119,6 +120,9 @@ pub(super) struct MergeRuns {
     /// runs are the imports as written.
     pub(super) heads: Vec<(usize, usize)>,
     pub(super) runs: Vec<Vec<usize>>,
+    /// The seat the banding gives each slot of the body, empty where the
+    /// runs are the imports as written.
+    seats: Vec<usize>,
 }
 
 impl MergeRuns {
@@ -142,7 +146,7 @@ impl MergeRuns {
                 blocks,
                 carries,
                 imports,
-                ..
+                order,
             }) => {
                 let (runs, heads) = imports
                     .into_iter()
@@ -154,6 +158,7 @@ impl MergeRuns {
                     carries,
                     heads,
                     runs,
+                    seats: slot_positions(&order),
                 }
             }
             None => Self {
@@ -162,6 +167,7 @@ impl MergeRuns {
                 carries: Vec::new(),
                 heads: Vec::new(),
                 runs,
+                seats: Vec::new(),
             },
         }
     }
@@ -179,6 +185,14 @@ impl MergeRuns {
                 .map_or(0, |&last| (last + 2).min(body.len()));
             member_blocks(source, &body[..reach], outer)
         })
+    }
+
+    /// True when the banding seats `slot` between `above` and `below`,
+    /// which then stay apart, and false for runs read as written.
+    pub(super) fn parts(&self, slot: usize, [above, below]: [usize; 2]) -> bool {
+        self.seats
+            .get(slot)
+            .is_some_and(|&seat| (seat > self.seats[above]) != (seat > self.seats[below]))
     }
 }
 

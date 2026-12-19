@@ -1,0 +1,9 @@
+---
+source: tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/composition/call_measured_past_the_colon_pad/input.py
+---
+align-colons@29..65
+reflow-calls@33..34
+reflow-calls@69..70
+strip-trailing-commas@71..72

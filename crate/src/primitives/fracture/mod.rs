@@ -37,6 +37,12 @@ impl Joins {
     pub(crate) fn settled<'s>(&self, source: &'s Source, range: TextRange) -> Cow<'s, str> {
         apply_inline_edits(source, range, &self.0)
     }
+
+    /// The span of each argument list these joins close, its parens
+    /// included, ascending by start.
+    pub(crate) fn ranges(&self) -> impl Iterator<Item = TextRange> {
+        self.0.iter().map(Ranged::range)
+    }
 }
 
 /// The terms a fracture closes under, resolved from configuration.

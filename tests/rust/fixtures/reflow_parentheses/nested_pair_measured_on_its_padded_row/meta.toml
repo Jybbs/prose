@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "A Nested Pair Is Measured on the Row Its Padding Shifts"
+
+description = '''
+`value = (` opens a pair whose doubled interior lands on the `value` row once the pass joins it, and [[align-equals]] pads that row so its `=` lines up with `second_name = beta`. **The rule measures the nested pair at the column the padded row leaves it**, rather than at the column it holds in the source, so the full pipeline settles the doubled pair to `(alpha or gamma_value_name) or (0 or alpha)` on its first run.
+'''
