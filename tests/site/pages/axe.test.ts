@@ -5,8 +5,8 @@ import { seedUrl }            from '../../../site/.vitepress/lib/sandbox/session
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
 import type { Scheme }        from '../../../site/.vitepress/lib/shared/palette'
 
-import { audit }        from '../axe'
-import type { Finding } from '../axe'
+import { audit, prepareAxe } from '../axe'
+import type { Finding }      from '../axe'
 
 import { bundleContext, OPEN_CARD, open, PAGES, WIDE } from './bundle'
 
@@ -71,6 +71,16 @@ const FALLBACK = [
     fails : true,
     html  : `<div style="opacity: .9">${onGradient('color: #000')}${onGradient('color: #767676')}</div>`,
     text  : 'gray after black under one fade'
+  },
+  {
+    fails : false,
+    html  : `${onGradient('color: #767676')}${onGradient('color: #000')}`,
+    text  : 'multiple opaque elements at or above the floor'
+  },
+  {
+    fails : true,
+    html  : `${onGradient('color: #000')}${onGradient('color: #777')}`,
+    text  : 'one failing opaque element batched beside a passing one'
   }
 ]
 
@@ -164,7 +174,11 @@ let contexts : Record<Scheme, Promise<BrowserContext>>
 
 beforeAll(async () => {
   browser  = await chromium.launch({ args: ['--mute-audio'] })
-  contexts = perScheme(colorScheme => bundleContext(browser, { colorScheme, viewport: WIDE }))
+  contexts = perScheme(async colorScheme => {
+    const context = await bundleContext(browser, { colorScheme, viewport: WIDE })
+    await prepareAxe(context)
+    return context
+  })
 })
 
 afterAll(() => browser.close())
