@@ -168,6 +168,85 @@ def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
     )
 
 
+def test_brief_declares_no_pyyaml_dependency():
+    """
+    Asserts that `gha:brief` keeps `pyyaml` out of its PEP 723 metadata,
+    since PyPI ships no Python 3.15 wheel for it.
+    """
+    script = (ROOT / ".mise/tasks/gha/brief.py").read_text(encoding="utf-8")
+    assert "pyyaml" not in script.lower()
+
+
+def test_corpus_bake_and_delta_use_probe():
+    """
+    Asserts that `corpus.yml` passes `PROSE_DELTA_PROFILE=probe` into its
+    `bake` and `delta` steps so they reuse the `prose-probe-workspace`
+    cache.
+    """
+    corpus = load(".github/workflows/corpus.yml")["jobs"]
+    bake   = {step["name"]: step for step in corpus["bake"]["steps"]}
+    delta  = {step["name"]: step for step in corpus["delta"]["steps"]}
+    assert bake["Bake the baseline stage and the mutation set"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+    assert delta["Serve or rebake the baseline"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+    assert delta["Format the head at every width against the baseline"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+
+
+def test_corpus_jobs_matches_pyyaml_on_the_corpus_workflow(
+    task: Callable[[str], ModuleType]
+):
+    """
+    Pins that the standard-library parser in `gha:brief` reads the exact
+    same job names and `gate.needs` list from `corpus.yml` as `pyyaml`.
+    """
+    workflow      = (ROOT / ".github/workflows/corpus.yml").read_text(encoding="utf-8")
+    parsed        = safe_load(workflow)["jobs"]
+    names, needed = task("gha/brief").corpus_jobs(workflow)
+
+    assert needed == parsed["gate"]["needs"]
+    assert {job: names[job] for job in needed} == {
+        job: parsed[job]["name"] for job in needed
+    }
+
+
+def test_corpus_jobs_reads_block_needs_and_quoted_names(
+    task: Callable[[str], ModuleType]
+):
+    """
+    Pins that `corpus_jobs` handles block-style `needs` lists, quoted job
+    names, YAML anchors, and trailing comments.
+    """
+    sample = (
+        "jobs:\n"
+        "  alpha:\n"
+        "    name : &a 'Alpha Job'\n"
+        "  beta:\n"
+        '    name : "Beta Job"\n'
+        "  gamma:\n"
+        "    name : Gamma # note\n"
+        "  gate:\n"
+        "    name : Brief\n"
+        "    needs:\n"
+        "      - alpha\n"
+        "      - 'beta'\n"
+        "      - gamma\n"
+    )
+    names, needed = task("gha/brief").corpus_jobs(sample)
+
+    assert names == {
+        "alpha" : "Alpha Job",
+        "beta"  : "Beta Job",
+        "gamma" : "Gamma",
+        "gate"  : "Brief"
+    }
+    assert needed == ["alpha", "beta", "gamma"]
+
+
 def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     """
     Asserts that a run whose every row passed exits 0 on the live preview.
@@ -217,6 +296,41 @@ def test_no_ci_row_runs_the_debug_build():
     """
     matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
     assert "rust:build" not in {row["task"] for row in matrix["include"]}
+
+
+def test_press_and_module_restore_mbx_caches():
+    """
+    Asserts that `deploy.yml` `press` restores `prose-debug` without saving
+    and `module.yml` `module` restores and saves `prose-wasm`.
+    """
+    press  = {step["name"]: step for step in JOBS["press"]["steps"]}
+    module = {
+        step["name"]: step
+        for step in load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
+    }
+    assert press["Provision Cargo"]["with"] == {
+        "save"       : "false",
+        "shared-key" : "prose-debug"
+    }
+    assert module["Provision Cargo"]["with"] == {"shared-key": "prose-wasm"}
+
+
+def test_provision_cargo_isolates_warm_and_readonly_keys():
+    """
+    Asserts that `provision-cargo` isolates `save == 'false'` cache keys
+    from the `warm-` keys `restore-keys` searches and uses `target` mode.
+    """
+    steps = {
+        step["name"]: step
+        for step in load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
+    }
+    mbx = steps["Restore the mbx cache"]
+    assert "env" not in mbx
+    assert mbx["with"]["github-cache-mode"] == "target"
+    assert "'ro-' || 'warm-'" in mbx["with"]["cache-key"]
+    assert "mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-" in mbx["with"][
+        "restore-keys"
+    ]
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -440,3 +554,36 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
     """
     assert "sdist" not in RELEASE["validate"]["needs"]
     assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
+
+
+@mark.usefixtures("gate")
+def test_the_corpus_summary_renders_every_needed_job_and_skips_gating_delta(
+    capsys      : CaptureFixture[str],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that `Summary().corpus()` renders every job in `corpus.yml`'s
+    `gate.needs` in order and exits 0 when `delta` fails while every other
+    non-skipped job succeeds.
+    """
+    needs = {
+        job: {
+            "result": (
+                "failure" if job == "delta"
+                else "skipped" if job == "bake"
+                else "success"
+            )
+        }
+        for job in load(".github/workflows/corpus.yml")["jobs"]["gate"]["needs"]
+    }
+    monkeypatch.setenv("NEEDS", dumps(needs))
+
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().corpus()
+
+    output = capsys.readouterr().out
+    assert stopped.value.code == 0
+    assert "| 🥧 Bake | ➖ |" in output
+    assert "| 🦋 Delta | ❌ |" in output
+    assert "| Subsets | ✅ |" in output
