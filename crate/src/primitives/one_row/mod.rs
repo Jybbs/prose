@@ -111,16 +111,6 @@ impl<'a> Settings<'a> {
         settled.min(condensed)
     }
 
-    /// True where a later rule reopens `expr` whatever its shape. That
-    /// happens where `expr` holds a dict past `max_dict_entries`, or a
-    /// call past `max_args` that `reflow-calls` can name, outside any
-    /// replacement field.
-    fn reopens(&self, source: &Source, expr: &Expr) -> bool {
-        any_over_expr_within(expr, Interpolations::Skip, |e| {
-            self.reopens_itself(source, e)
-        })
-    }
-
     /// True where a later rule reopens `expr` itself, the test
     /// [`Self::reopens`] applies to the expression it reads and each one
     /// beneath it.
@@ -231,6 +221,12 @@ impl<'a> Settings<'a> {
     /// these settings carry.
     pub(crate) fn closes(&self) -> bool {
         self.rejoin.closes()
+    }
+
+    /// The joins `reflow-calls` makes on every fractured argument list
+    /// beneath `expr`, read off the rejoin terms these settings carry.
+    pub(crate) fn joins(&self, source: &Source, expr: &Expr) -> fracture::Joins {
+        self.rejoin.joins(source, expr)
     }
 
     /// `expr`'s one-row form rebuilt at the canonical spacing, whatever
@@ -383,6 +379,16 @@ impl<'a> Settings<'a> {
         } else {
             self.fitted(source, expr, parent, column, tail)
         }
+    }
+
+    /// True where a later rule reopens `expr` whatever its shape. That
+    /// happens where `expr` holds a dict past `max_dict_entries`, or a
+    /// call past `max_args` that `reflow-calls` can name, outside any
+    /// replacement field.
+    pub(crate) fn reopens(&self, source: &Source, expr: &Expr) -> bool {
+        any_over_expr_within(expr, Interpolations::Skip, |e| {
+            self.reopens_itself(source, e)
+        })
     }
 
     /// `expr`'s one-row form measured from `column` across `tail`

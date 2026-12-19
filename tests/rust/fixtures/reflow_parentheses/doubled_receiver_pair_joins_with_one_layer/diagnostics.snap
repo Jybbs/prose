@@ -1,0 +1,11 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/reflow_parentheses/doubled_receiver_pair_joins_with_one_layer/input.py
+---
+reflow-collections@57..89
+reflow-collections@9..41
+reflow-parentheses@14..15
+reflow-parentheses@39..40
+reflow-parentheses@62..63
+reflow-parentheses@87..88

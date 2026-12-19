@@ -41,8 +41,8 @@ use crate::{
         },
     },
     rules::{
-        Rule, RuleId, alphabetize_siblings::Reorders, prefer_fstring::PreferFstring,
-        reflow_signatures,
+        Rule, RuleId, align_colons::AlignColons, alphabetize_siblings::Reorders,
+        prefer_fstring::PreferFstring, reflow_signatures,
     },
     source::Source,
 };
@@ -81,6 +81,7 @@ pub(crate) enum Reach<'a> {
 /// of the walk's two seatings a read takes and changes no walk.
 #[derive(Clone, Debug)]
 pub(crate) struct ReflowCalls {
+    colons: Option<AlignColons>,
     fstrings: PreferFstring,
     one_row: one_row::Settings<'static>,
     reorders: Reorders,
@@ -92,7 +93,8 @@ pub(crate) struct ReflowCalls {
 
 impl PartialEq for ReflowCalls {
     fn eq(&self, other: &Self) -> bool {
-        self.fstrings == other.fstrings
+        self.colons == other.colons
+            && self.fstrings == other.fstrings
             && self.one_row == other.one_row
             && self.reorders == other.reorders
             && self.reservations == other.reservations
@@ -110,6 +112,11 @@ impl ReflowCalls {
 
     pub(crate) fn from_config(config: &Config) -> Self {
         Self {
+            colons: config
+                .rules
+                .align_colons
+                .enabled
+                .then(|| AlignColons::from_config(config)),
             fstrings: config.fstrings(),
             one_row: config.one_row_settings(),
             reorders: config.reorders(),
@@ -146,7 +153,13 @@ impl ReflowCalls {
         let reservations = reserve::Lazy::new(source, &self.reservations);
         let rewrites = source.fstring_rewrites(self.fstrings);
         let stranded = source.stranded_padding(self.stranding);
-        let padding = padding::beside(&stranded, &rewrites);
+        let colons = self
+            .colons
+            .as_ref()
+            .map(|colons| source.dict_colon_padding(colons))
+            .unwrap_or_default();
+        let padded = padding::beside(&stranded, &colons);
+        let padding = padding::beside(&padded, &rewrites);
         let held = self
             .signatures
             .over(source, &targets, &padding, &rewrites)
@@ -452,8 +465,9 @@ impl Seating {
 /// columns the rows of a call opening on the region's first row move
 /// by in place of `line_shift`, and `opening` the argument lists the
 /// walk wrote there. `padding` is every edit
-/// `strip-stranded-padding` emits over the source merged with the
-/// forecast `prefer-fstring` rewrites, `held` the start of
+/// `strip-stranded-padding` emits over the source merged with the edits
+/// `align-colons` writes inside dict literals and the forecast
+/// `prefer-fstring` rewrites, `held` the start of
 /// each parameter list `reflow-signatures` lays out one per line,
 /// `layout` the layout a collapsible construct takes where the walk
 /// reaches it, unset where `reflow-collections` walks the text later in
@@ -639,6 +653,24 @@ mod tests {
         };
         let text = applied(&config, &source);
         assert_eq!(text.contains(".format(\n"), explodes, "{text}");
+    }
+
+    #[rstest]
+    #[case::align_colons_on(true)]
+    #[case::align_colons_off(false)]
+    fn a_dict_value_call_measures_past_the_colon_pad_only_while_align_colons_runs(
+        #[case] aligns: bool,
+    ) {
+        let src = "d = {\n    \"key_one_abcdefghi\": f(1),  # a\n    \"key_two_abcdefghi\": f(2),  # b\n}\n";
+        let mut config = Config {
+            code_line_length: NonZeroUsize::new(30),
+            ..Config::default()
+        };
+        config.rules.align_colons.enabled = aligns;
+
+        let text = applied(&config, &parse(src));
+
+        assert_eq!(text.contains("f(\n"), aligns, "{text}");
     }
 
     #[rstest]

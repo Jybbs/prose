@@ -4,8 +4,10 @@
 //! shortening rules settle its row, and the spans an in-place shed
 //! removes.
 
+use std::iter::successors;
+
 use ruff_diagnostics::Edit;
-use ruff_python_ast::Expr;
+use ruff_python_ast::{Expr, token::TokenKind};
 use ruff_python_trivia::PythonWhitespace;
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -18,15 +20,16 @@ use crate::{
     primitives::{
         comparison::narrowing_edits_within,
         edit::{apply_inline_edits, insert_edit},
+        fracture::outermost,
         inline::{
             display_width, run_closes_to_a_space, settled_head_column, settled_slice_width,
-            settled_width, soft_wrap_runs,
+            settled_width, soft_wrap_runs, spans_rows,
         },
         layout::{is_layoutable, item_indent},
         slots::starting_within,
         splice::edits_preserve_tree,
-        tokens::string_run_breaks,
-        walk::{Interpolations, any_over_expr_within},
+        tokens::{is_closer, is_opener, string_run_breaks, tokens_within},
+        walk::{Interpolations, any_over_expr_within, filter_map_within_expr},
     },
     source::Source,
 };
@@ -55,15 +58,72 @@ impl Shedder<'_> {
     /// The column the text through `range` reaches once the edits
     /// emitted so far apply and the padding table settles the row it
     /// closes on, `range` opening at the row or the logical line the
-    /// measure reads from. Text those edits leave on the row the source
-    /// writes it on starts from the column `align-equals` shifts that row
-    /// to.
+    /// measure reads from. Text those edits leave on a row starts from
+    /// the column `align-equals` shifts that row to, read at the
+    /// [`Self::landing`] of `range`'s end.
     fn column_through(&self, range: TextRange) -> usize {
         let placed = apply_inline_edits(self.source, range, &self.edits);
         let column = settled_head_column(self.source, self.padding, &placed, range.end(), 0);
-        self.reservations
-            .table()
-            .column_under(self.source, &self.edits, range.end(), column)
+        self.reservations.table().column_under(
+            self.source,
+            &self.edits,
+            self.landing(range.end()),
+            column,
+        )
+    }
+
+    /// The text `candidate`'s fold leaves its interior as: its
+    /// [`fold_edits`] and [`narrowing_edits_within`], with each pair
+    /// inside it taking its [`Candidate::collapsed_removals`], the edits
+    /// [`Self::shed`] makes inside an open fold. `None` where a break
+    /// inside the interior sits within a bracket other than an empty or
+    /// fractured argument list `reflow-calls` closes or a pair carrying a
+    /// candidate, whose joining a later rule decides.
+    fn folded_form(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<String> {
+        let inner = candidate.inner;
+        let nested: Vec<&Candidate> =
+            starting_within(candidates, inner, |other| other.pair.start())
+                .filter(|other| inner.contains_range(other.pair))
+                .collect();
+        let mut arguments = filter_map_within_expr(candidate.expr, Interpolations::Skip, |expr| {
+            expr.as_call_expr()
+                .filter(|call| self.one_row.closes() && call.arguments.is_empty())
+                .map(|call| call.arguments.start())
+        });
+        arguments.extend(
+            self.one_row
+                .joins(self.source, candidate.expr)
+                .ranges()
+                .map(|range| range.start()),
+        );
+        let mut open = Vec::new();
+        let joinable = tokens_within(self.source, inner).all(|token| {
+            if is_opener(token.kind()) {
+                open.push(token.start());
+            } else if is_closer(token.kind()) {
+                open.pop();
+            }
+            token.kind() != TokenKind::NonLogicalNewline
+                || open.last().is_some_and(|&opener| {
+                    arguments.contains(&opener)
+                        || nested.iter().any(|other| other.opening().contains(opener))
+                })
+        });
+        if !joinable {
+            return None;
+        }
+        let mut edits = fold_edits(self.source, inner);
+        edits.extend(narrowing_edits_within(
+            self.source,
+            candidate.expr,
+            self.padding,
+        ));
+        edits.extend(
+            nested
+                .into_iter()
+                .flat_map(|other| other.collapsed_removals(self.source)),
+        );
+        Some(apply_inline_edits(self.source, inner, &outermost(edits)).into_owned())
     }
 
     /// The columns `candidate`'s joined interior takes, widened by the
@@ -75,17 +135,30 @@ impl Shedder<'_> {
     fn joined_width(&self, candidate: &Candidate, candidates: &[Candidate]) -> Option<usize> {
         let Some(bare) = candidate.bare.as_ref() else {
             let expr = candidate.expr;
-            return (self.one_row.closes() && matches!(expr, Expr::Call(_)))
+            if !matches!(expr, Expr::Call(_)) {
+                return None;
+            }
+            let settled = |form: &str| {
+                settled_width(
+                    self.source,
+                    self.padding,
+                    candidate.inner,
+                    display_width(form) + candidate.flush.spaces(),
+                )
+            };
+            let condensed = self
+                .one_row
+                .closes()
                 .then(|| self.one_row.condensed(self.source, expr, expr.into()))
-                .flatten()
-                .map(|form| {
-                    settled_width(
-                        self.source,
-                        self.padding,
-                        candidate.inner,
-                        display_width(&form) + candidate.flush.spaces(),
-                    ) - shed_columns(candidate.inner, candidates)
-                });
+                .flatten();
+            return match condensed {
+                Some(form) => Some(settled(&form) - shed_columns(candidate.inner, candidates)),
+                None if !self.one_row.reopens(self.source, expr) => self
+                    .folded_form(candidate, candidates)
+                    .filter(|form| !spans_rows(form))
+                    .map(|form| settled(&form)),
+                None => None,
+            };
         };
         let narrowed: usize = if candidate.sheds {
             narrowing_edits_within(self.source, candidate.expr, self.padding)
@@ -134,24 +207,85 @@ impl Shedder<'_> {
         column.saturating_sub(shift)
     }
 
+    /// The offset on the source row that `offset` lands on once the edits
+    /// emitted so far apply: the start of each edit joining the break
+    /// ahead of its row, followed back row by row, else `offset` itself.
+    fn landing(&self, offset: TextSize) -> TextSize {
+        successors(Some(offset), |&at| {
+            let row = self.source.text().line_start(at);
+            self.edits
+                .iter()
+                .find(|edit| {
+                    edit.start() < row
+                        && row <= edit.end()
+                        && !edit.content().is_some_and(|text| text.contains('\n'))
+                })
+                .map(Ranged::start)
+        })
+        .last()
+        .unwrap_or(offset)
+    }
+
     /// The columns `pair`'s own row carries past its closing paren once
     /// the padding table settles it, narrowed by the parentheses
     /// this pass sheds along that stretch. The measure closes at the
-    /// opening paren of the first later pair on the row that breaks.
+    /// opening paren of the first later pair on the row that breaks, and
+    /// otherwise runs on through a fractured argument list the row ends
+    /// inside, read as `reflow-calls` joins it, or through the outermost
+    /// construct opening on the row that `reflow-collections` rejoins, read
+    /// as its one-row form, to the end of the row its closing paren sits on.
     fn tail_width(&self, pair: TextRange, candidates: &[Candidate]) -> usize {
         let mut tail = self.source.row_tail(pair.end());
+        let mut width = None;
         if let Some(later) = starting_within(candidates, tail, |other| other.pair.start())
             .find(|later| self.breaks(later, candidates))
         {
             tail = TextRange::new(tail.start(), later.pair.start() + TextSize::of('('));
+        } else if let Some(outer) = candidates
+            .iter()
+            .find(|outer| outer.inner.contains_range(pair))
+        {
+            let joins = self.one_row.joins(self.source, outer.expr);
+            if let Some(range) = joins.ranges().find(|range| range.contains(tail.end())) {
+                tail = tail.cover(self.source.row_tail(range.end()));
+                width = Some(display_width(joins.settled(self.source, tail).trim_end()));
+            } else if let Some((range, form)) = self.rejoined_within(outer.expr, tail) {
+                let head = TextRange::new(tail.start(), range.start());
+                let rest = self.source.row_tail(range.end());
+                let row = [self.source.slice(head), &form, self.source.slice(rest)].concat();
+                tail = tail.cover(rest);
+                width = Some(display_width(row.trim_end()));
+            }
         }
         settled_width(
             self.source,
             self.padding,
             tail,
-            self.source.tail_width(tail),
+            width.unwrap_or_else(|| self.source.tail_width(tail)),
         )
         .saturating_sub(shed_columns(tail, candidates))
+    }
+
+    /// The span and one-row form of the outermost construct inside `expr`
+    /// that opens within `tail` and spans past its end, where
+    /// `reflow-collections` rejoins it onto its row. `None` where that
+    /// rule is off or rejoins none.
+    fn rejoined_within(&self, expr: &Expr, tail: TextRange) -> Option<(TextRange, String)> {
+        if !self.one_row.joins_literals() {
+            return None;
+        }
+        filter_map_within_expr(expr, Interpolations::Skip, |inner| {
+            let range = inner.range();
+            if !tail.contains(range.start()) || range.end() <= tail.end() {
+                return None;
+            }
+            let column = self.column_at(range.start());
+            self.one_row
+                .rejoined(self.source, inner, inner.into(), column, 0)
+                .map(|form| (range, form.into_owned()))
+        })
+        .into_iter()
+        .min_by_key(|(range, _)| range.start())
     }
 
     /// True when joining `candidate` leaves its line inside the budget
@@ -302,7 +436,7 @@ impl Shedder<'_> {
     /// outside any enclosing bracket takes once its boundary break loses
     /// the paren that licensed it.
     pub(super) fn shed_in_place_edits(&self, candidate: &Candidate) -> Option<[Edit; 2]> {
-        let Candidate { inner, pair, .. } = *candidate;
+        let pair = candidate.pair;
         let text = self.source.text();
         let after = &text[pair.start().to_usize() + 1..];
         let trailing = after.text_len() - after.trim_whitespace_start().text_len();
@@ -314,9 +448,7 @@ impl Shedder<'_> {
             let leading = before.text_len() - before.trim_whitespace_end().text_len();
             open = TextRange::new(open.start() - leading, open.end());
         }
-        let removals = candidate
-            .flush
-            .flanking(open, TextRange::new(inner.end(), pair.end()));
+        let removals = candidate.flush.flanking(open, candidate.closing());
         let mut landed = self.in_place.clone();
         for removal in &removals {
             insert_edit(&mut landed, removal.clone());
