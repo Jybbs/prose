@@ -330,14 +330,19 @@ pub(super) fn shedding_inside<'c, 'src>(
 /// True where removing a parenthesis pair around `expr` inside `parent`
 /// is guaranteed to break syntax, alter operator precedence or
 /// associativity, or collapse boolean grouping.
-fn cannot_shed(expr: &Expr, parent: AnyNodeRef) -> bool {
+fn cannot_shed(source: &Source, expr: &Expr, parent: AnyNodeRef) -> bool {
     let inner_prec = OperatorPrecedence::from(expr);
     match parent {
         AnyNodeRef::ExprAttribute(attr) if expr.range() == attr.value.range() => {
             inner_prec < OperatorPrecedence::CallAttribute
                 || matches!(
                     expr,
-                    Expr::NumberLiteral(number) if matches!(number.value, Number::Int(_))
+                    Expr::NumberLiteral(number)
+                        if matches!(number.value, Number::Int(_))
+                            && !matches!(
+                                source.slice(expr.range()).as_bytes().get(..2),
+                                Some(b"0x" | b"0X" | b"0b" | b"0B" | b"0o" | b"0O")
+                            )
                 )
         }
         AnyNodeRef::ExprAwait(_) => inner_prec < OperatorPrecedence::Await,
@@ -430,7 +435,7 @@ fn written_candidate<'src>(
         return None;
     }
     let flush = Flush::of(source, pair);
-    let sheds = !cannot_shed(expr, parent) && {
+    let sheds = !cannot_shed(source, expr, parent) && {
         let probe = flush.padded(bare.as_deref().unwrap_or_else(|| source.slice(inner)));
         splice_preserves_tree(source, pair, &probe)
     };
@@ -598,6 +603,9 @@ mod tests {
 
     #[rstest]
     #[case("x = (1).bit_length()\n", false)]
+    #[case("x = (0x1).bit_length()\n", true)]
+    #[case("x = (0b1).bit_length()\n", true)]
+    #[case("x = (0o1).bit_length()\n", true)]
     #[case("x = (a + b).foo\n", false)]
     #[case("x = (a + b)[0]\n", false)]
     #[case("x = (a + b)()\n", false)]

@@ -1819,4 +1819,22 @@ mod tests {
         assert_eq!(groups.len(), PAIRED_DICT_CALLS);
         assert!(elapsed < PAIRED_DICT_CALLS_BOUND, "{elapsed:?}");
     }
+
+    #[test]
+    fn widening_dict_comprehension_in_condition_settles_in_one_pass() {
+        let src = "if (cond_1 and cond_2 and dict(a=1, b=2, c=3, d=4, e=5, f=6, g=7, h=8, i=9, j=10)):\n    pass\n";
+        let pipeline = Pipeline::with_filters(
+            &Config::default(),
+            &[ReflowParentheses::SLUG, SimplifyComprehensions::SLUG],
+            &[],
+        )
+        .trips(1);
+        let once = pipeline
+            .format_once(parse(src))
+            .expect("the first trip formats");
+        let twice = pipeline
+            .format_once(parse(once.text()))
+            .expect("the second trip formats");
+        assert_eq!(once.text(), twice.text());
+    }
 }

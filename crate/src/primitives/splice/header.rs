@@ -30,8 +30,8 @@ pub(super) fn header_preserved(
     match stmt {
         Stmt::ClassDef(class) => {
             let body = class.body.first()?;
-            let (header, stub) = header_and_stub(source, class.start(), body.start(), range)?;
             let indent = line_indent(source, class.start())?;
+            let (header, stub) = header_and_stub(source, class.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -46,8 +46,9 @@ pub(super) fn header_preserved(
         }
         Stmt::For(for_stmt) => {
             let body = for_stmt.body.first()?;
-            let (header, stub) = header_and_stub(source, for_stmt.start(), body.start(), range)?;
             let indent = line_indent(source, for_stmt.start())?;
+            let (header, stub) =
+                header_and_stub(source, for_stmt.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -62,8 +63,8 @@ pub(super) fn header_preserved(
         }
         Stmt::FunctionDef(func) => {
             let body = func.body.first()?;
-            let (header, stub) = header_and_stub(source, func.start(), body.start(), range)?;
             let indent = line_indent(source, func.start())?;
+            let (header, stub) = header_and_stub(source, func.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -80,10 +81,10 @@ pub(super) fn header_preserved(
         }
         Stmt::If(if_stmt) => {
             if let Some(body) = if_stmt.body.first()
+                && let Some(indent) = line_indent(source, if_stmt.start())
                 && let Some((header, stub)) =
-                    header_and_stub(source, if_stmt.start(), body.start(), range)
+                    header_and_stub(source, if_stmt.start(), body.start(), range, indent)
             {
-                let indent = line_indent(source, if_stmt.start())?;
                 let spliced = splice(header)?;
                 let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
                 return Some(matches!(
@@ -99,8 +100,9 @@ pub(super) fn header_preserved(
                 .iter()
                 .find(|clause| clause.test.is_some() && clause.range().contains_range(range))?;
             let body = clause.body.first()?;
-            let (header, stub) = header_and_stub(source, clause.start(), body.start(), range)?;
             let indent = line_indent(source, clause.start())?;
+            let (header, stub) =
+                header_and_stub(source, clause.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("if 1: pass\n{indent}{spliced}{stub}"));
             Some(matches!(
@@ -120,8 +122,8 @@ pub(super) fn header_preserved(
             if let Some(header) = header_span(source, match_stmt.start(), first_case.start(), range)
             {
                 let indent = line_indent(source, match_stmt.start())?;
-                let case_indent =
-                    line_indent(source, first_case.start()).filter(|s| !s.is_empty())?;
+                let case_indent = line_indent(source, first_case.start())
+                    .filter(|s| s.len() > indent.len() && s.starts_with(indent))?;
                 let spliced = splice(header)?;
                 let parsed =
                     parse_at_indent(indent, &format!("{spliced}\n{case_indent}case _: pass"));
@@ -139,9 +141,11 @@ pub(super) fn header_preserved(
                 .iter()
                 .find(|case| case.range().contains_range(range))?;
             let body = case.body.first()?;
-            let (header, stub) = header_and_stub(source, case.start(), body.start(), range)?;
             let stmt_indent = line_indent(source, match_stmt.start())?;
-            let case_indent = line_indent(source, case.start()).filter(|s| !s.is_empty())?;
+            let case_indent = line_indent(source, case.start())
+                .filter(|s| s.len() > stmt_indent.len() && s.starts_with(stmt_indent))?;
+            let (header, stub) =
+                header_and_stub(source, case.start(), body.start(), range, case_indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(
                 stmt_indent,
@@ -166,8 +170,9 @@ pub(super) fn header_preserved(
                 inner.range().contains_range(range).then_some(inner)
             })?;
             let body = handler.body.first()?;
-            let (header, stub) = header_and_stub(source, handler.start(), body.start(), range)?;
             let indent = line_indent(source, handler.start())?;
+            let (header, stub) =
+                header_and_stub(source, handler.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("try: pass\n{indent}{spliced}{stub}"));
             Some(matches!(
@@ -191,8 +196,9 @@ pub(super) fn header_preserved(
         }
         Stmt::While(while_stmt) => {
             let body = while_stmt.body.first()?;
-            let (header, stub) = header_and_stub(source, while_stmt.start(), body.start(), range)?;
             let indent = line_indent(source, while_stmt.start())?;
+            let (header, stub) =
+                header_and_stub(source, while_stmt.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -206,8 +212,9 @@ pub(super) fn header_preserved(
         }
         Stmt::With(with_stmt) => {
             let body = with_stmt.body.first()?;
-            let (header, stub) = header_and_stub(source, with_stmt.start(), body.start(), range)?;
             let indent = line_indent(source, with_stmt.start())?;
+            let (header, stub) =
+                header_and_stub(source, with_stmt.start(), body.start(), range, indent)?;
             let spliced = splice(header)?;
             let parsed = parse_at_indent(indent, &format!("{spliced}{stub}"));
             Some(matches!(
@@ -246,20 +253,23 @@ fn decorators_equal(left: &[Decorator], right: &[Decorator]) -> bool {
 }
 
 /// The header range `[header_start, colon.end()]` and its `pass` stub
-/// suffix for a compound clause whose first body statement begins at
-/// `body_start`, or `None` when `range` does not end before the colon
-/// or the body's indentation cannot be read.
+/// suffix for a compound clause at `indent` whose first body statement
+/// begins at `body_start`, or `None` when `range` does not end before
+/// the colon or the body's indentation is not strictly deeper than
+/// `indent` (for example after a backslash line continuation).
 fn header_and_stub(
     source: &Source,
     header_start: TextSize,
     body_start: TextSize,
     range: TextRange,
+    indent: &str,
 ) -> Option<(TextRange, String)> {
     let header = header_span(source, header_start, body_start, range)?;
     let stub = if source.same_line(header.end(), body_start) {
         " pass".to_owned()
     } else {
-        let body_indent = line_indent(source, body_start).filter(|s| !s.is_empty())?;
+        let body_indent = line_indent(source, body_start)
+            .filter(|s| s.len() > indent.len() && s.starts_with(indent))?;
         format!("\n{body_indent}pass")
     };
     Some((header, stub))

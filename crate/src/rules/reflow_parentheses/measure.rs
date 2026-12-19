@@ -453,7 +453,10 @@ impl Shedder<'_, '_, '_> {
             let row_start = self.source.text().line_start(candidate.pair.start());
             let tail = self.source.row_tail(candidate.pair.end());
             let full_row = self.source.slice(TextRange::new(row_start, tail.end()));
-            if memchr(b'%', full_row.as_bytes()).is_none() && !full_row.contains("format") {
+            if memchr(b'%', full_row.as_bytes()).is_none()
+                && !full_row.contains("format")
+                && (!self.rule.simplifies_comprehensions || !full_row.contains("dict"))
+            {
                 let prefix = self.source.logical_line_start(candidate.pair.start());
                 let raw_col = display_width(
                     self.source

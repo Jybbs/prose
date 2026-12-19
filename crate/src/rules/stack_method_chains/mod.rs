@@ -430,7 +430,7 @@ impl<'a> ParentedProbe<'a> for Breaker<'a> {
         if self.cap.is_none_or(|cap| links <= cap) && !self.source.contains_line_break(range) {
             let logical_start = self.source.logical_line_start(range.start());
             let has_equals = memchr(b'=', self.source.slice(logical_start).as_bytes()).is_some();
-            let expr_width = display_width(self.source.slice(expr.range()));
+            let range_width = display_width(self.source.slice(range));
             let arg_depth = ancestors
                 .iter()
                 .filter(|node| matches!(node, AnyNodeRef::Arguments(_)))
@@ -443,7 +443,7 @@ impl<'a> ParentedProbe<'a> for Breaker<'a> {
                 } else {
                     self.source.column_of(range.start())
                 };
-                if column + expr_width <= self.code_line_length {
+                if column + range_width <= self.code_line_length {
                     return TraversalSignal::Traverse;
                 }
             } else if !has_equals {
@@ -455,11 +455,8 @@ impl<'a> ParentedProbe<'a> for Breaker<'a> {
                     let line_end = self.source.text().line_end(range.end());
                     let tail =
                         display_width(self.source.slice(TextRange::new(range.end(), line_end)));
-                    let max_col = self
-                        .source
-                        .column_of(range.start())
-                        .max(self.source.line_indent_width(range.start()) + 4 * arg_depth);
-                    if max_col + expr_width + tail < self.code_line_length {
+                    let max_col = self.source.column_of(range.start()) + 4 * arg_depth;
+                    if max_col + range_width + tail < self.code_line_length {
                         return TraversalSignal::Traverse;
                     }
                 }
@@ -498,4 +495,28 @@ fn outermost_chain<'a>(
         return None;
     }
     Chain::of(source, expr, rewrites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pipeline::Pipeline, testing::parse};
+
+    #[test]
+    fn parenthesized_chain_inside_call_argument_settles_in_one_pass() {
+        let src = "f(x + (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b().c()))\n";
+        let pipeline = Pipeline::with_filters(
+            &Config::default(),
+            &[StackMethodChains::SLUG, ReflowCalls::SLUG],
+            &[],
+        )
+        .trips(1);
+        let once = pipeline
+            .format_once(parse(src))
+            .expect("the first trip formats");
+        let twice = pipeline
+            .format_once(parse(once.text()))
+            .expect("the second trip formats");
+        assert_eq!(once.text(), twice.text());
+    }
 }
