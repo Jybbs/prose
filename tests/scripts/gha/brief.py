@@ -168,6 +168,26 @@ def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
     )
 
 
+def test_corpus_bake_and_delta_use_probe():
+    """
+    Asserts that `corpus.yml` passes `PROSE_DELTA_PROFILE=probe` into its
+    `bake` and `delta` steps so they reuse the `prose-probe-workspace`
+    cache.
+    """
+    corpus = load(".github/workflows/corpus.yml")["jobs"]
+    bake   = {step["name"]: step for step in corpus["bake"]["steps"]}
+    delta  = {step["name"]: step for step in corpus["delta"]["steps"]}
+    assert bake["Bake the baseline stage and the mutation set"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+    assert delta["Serve or rebake the baseline"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+    assert delta["Format the head at every width against the baseline"]["env"][
+        "PROSE_DELTA_PROFILE"
+    ] == "probe"
+
+
 def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     """
     Asserts that a run whose every row passed exits 0 on the live preview.
@@ -217,6 +237,41 @@ def test_no_ci_row_runs_the_debug_build():
     """
     matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
     assert "rust:build" not in {row["task"] for row in matrix["include"]}
+
+
+def test_press_and_module_restore_mbx_caches():
+    """
+    Asserts that `deploy.yml` `press` restores `prose-debug` without saving
+    and `module.yml` `module` restores and saves `prose-wasm`.
+    """
+    press  = {step["name"]: step for step in JOBS["press"]["steps"]}
+    module = {
+        step["name"]: step
+        for step in load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
+    }
+    assert press["Provision Cargo"]["with"] == {
+        "save"       : "false",
+        "shared-key" : "prose-debug"
+    }
+    assert module["Provision Cargo"]["with"] == {"shared-key": "prose-wasm"}
+
+
+def test_provision_cargo_isolates_warm_and_readonly_keys():
+    """
+    Asserts that `provision-cargo` isolates `save == 'false'` cache keys
+    from the `warm-` keys `restore-keys` searches and uses `target` mode.
+    """
+    steps = {
+        step["name"]: step
+        for step in load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
+    }
+    mbx = steps["Restore the mbx cache"]
+    assert "env" not in mbx
+    assert mbx["with"]["github-cache-mode"] == "target"
+    assert "'ro-' || 'warm-'" in mbx["with"]["cache-key"]
+    assert "mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-" in mbx["with"][
+        "restore-keys"
+    ]
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])

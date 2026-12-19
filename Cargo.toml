@@ -64,6 +64,9 @@ overflow-checks  = true
 panic            = "unwind"
 strip            = "none"
 
+[profile.probe.package]
+prose = { codegen-units = 32, opt-level = 2 }
+
 [profile.profiling]
 debug    = "full"
 inherits = "release"
