@@ -61,7 +61,7 @@ describe('readRenderGraph', () => {
     write('entry.ts', "import { mid } from './lib/mid'\nexport const entry = mid\n")
     write(
       'lib/mid.ts',
-      "import { formatHex } from 'culori'\nimport { leaf } from './leaf'\n" + 'export const mid = formatHex(leaf)\n'
+      "import { formatHex } from 'culori'\nimport { leaf } from './leaf'\nexport const mid = formatHex(leaf)\n"
     )
     write('lib/leaf.ts', "export const leaf = '#ffffff'\n")
     const before = await readRenderGraph(tmpDir)

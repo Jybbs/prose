@@ -1,8 +1,8 @@
-import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
 import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
 
+import { connect } from '../browser'
 import { bundleContext, OPEN_CARD, open, WIDE } from './bundle'
 
 const TOML = 'code-line-length = 88\n\n[rules.align-equals]\nmax-shfit = 4\n\n[rules.align-colons]\nmax-shfit = 4\n'
@@ -31,9 +31,9 @@ const cardGap = async (page: Page) => {
 
 let browser: Browser
 beforeAll(async () => {
-  browser = await chromium.launch({ args: ['--mute-audio'] })
+  browser = await connect('chromium')
 })
-afterAll(() => browser.close())
+afterAll(() => browser?.close())
 
 describe('flag cards under touch', () => {
   let context: BrowserContext

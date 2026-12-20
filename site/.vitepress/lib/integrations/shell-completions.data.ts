@@ -35,7 +35,7 @@ const SOURCES: readonly ShellCompletionSource[] = [
 use prose-completions`,
     language: 'shellscript',
     name: 'Elvish',
-    note: 'The `use` line goes in `~/.config/elvish/rc.elv` to register the completions ' + 'on shell start.',
+    note: 'The `use` line goes in `~/.config/elvish/rc.elv` to register the completions on shell start.',
     slug: 'elvish'
   },
   {
@@ -43,8 +43,7 @@ use prose-completions`,
     code: `prose completions fish > ~/.config/fish/completions/prose.fish`,
     language: 'fish',
     name: 'Fish',
-    note:
-      'Fish picks up completions in `~/.config/fish/completions/` on the next shell ' + 'start, no `source` required.',
+    note: 'Fish picks up completions in `~/.config/fish/completions/` on the next shell start, no `source` required.',
     slug: 'fish'
   },
   {

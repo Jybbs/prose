@@ -11,12 +11,19 @@ on:
       - .github/workflows/module.yml
       - .mise/config.toml
       - .mise/mise.lock
+      - .mise/lib/browsers.bash
       - .mise/lib/wasm.bash
       - .mise/tasks/wasm/pack
       - Cargo.lock
       - Cargo.toml
       - crate/Cargo.toml
       - crate/src/**
+      - site/.vitepress/patches/*
+      - site/.vitepress/vitest.config.ts
+      - site/bun.lock
+      - site/bunfig.toml
+      - site/package.json
+      - tests/site/wasm/**
       - wasm/**
 
   workflow_dispatch:
@@ -43,7 +50,7 @@ jobs:
       - name : Provision Cargo
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
         uses : $/.github/actions/provision-cargo
-        with : { shared-key: prose-wasm }
+        with : { shared-key: prose-wasm, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node }
 
       - name : Build the wasm module
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}

@@ -33,10 +33,10 @@ export default defineConfig({
       project: ['.vitepress/**/*.{ts,tsx,mjs}', '**/*.md'],
       typescript: { config: ['.vitepress/tsconfig.json'] },
       vitest: { config: ['.vitepress/vitest.config.ts'] },
-      ignoreDependencies: ['@fontsource/fraunces', '@fontsource/jetbrains-mono', '@fontsource/lora', 'oxlint']
+      ignoreDependencies: ['@fontsource/fraunces', '@fontsource/jetbrains-mono', '@fontsource/lora', 'oxfmt', 'oxlint']
     },
     '../tests/site': {
-      ignoreUnresolved: ['./pkg/prose_wasm.js'],
+      ignoreUnresolved: ['#wasm/web/prose_wasm.js', '#wasm/panic/prose_wasm.js'],
       project: ['**/*.{ts,tsx,mjs}'],
       typescript: { config: ['../../site/.vitepress/tsconfig.json'] },
       vitest: { config: ['../../site/.vitepress/vitest.config.ts'] }

@@ -87,6 +87,7 @@ export default defineConfig({
   server: { fs: { allow: [ROOT] } },
   test: {
     dir: TESTS,
+    fsModuleCachePath: paths.cacheDirFrom(ROOT, 'vitest'),
     environment: 'node',
     expect: { requireAssertions: true },
     forceRerunTriggers: [...configDefaults.forceRerunTriggers, ...RERUN_TRIGGERS],
@@ -143,6 +144,7 @@ export default defineConfig({
       },
 
       {
+        resolve: { alias: { '#wasm': process.env.PROSE_WASM_STAGE ?? paths.cacheDirFrom(ROOT, 'wasm') } },
         test: {
           include: ['wasm/**/*.test.ts'],
           name: 'wasm',

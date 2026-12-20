@@ -47,7 +47,7 @@ export const DIRECTIVES: readonly DirectiveSource[] = [
   },
   {
     blurb: 'Yapf alias for `# fmt: off`.',
-    effect: 'Alias for `# fmt: off`, recognized so a project moving from yapf keeps its ' + 'markers.',
+    effect: 'Alias for `# fmt: off`, recognized so a project moving from yapf keeps its markers.',
     example: '# yapf: disable\nkeep_this_block_exactly_as_written = (1,2,3)\n# yapf: enable',
     form: '# yapf: disable',
     id: 'yapf-disable',
@@ -72,7 +72,7 @@ export const DIRECTIVES: readonly DirectiveSource[] = [
       'or closing bracket line of a dict literal, `__all__`, or `__slots__`, the ' +
       'marker holds the entries, and on the `class` line or the closing `:` line of a ' +
       'class header, it holds the statements of the body.',
-    example: 'config = {  # prose: keep\n    "stage_one"   : True,\n    "stage_two"   : ' + 'False,\n}',
+    example: 'config = {  # prose: keep\n    "stage_one"   : True,\n    "stage_two"   : False,\n}',
     form: '# prose: keep',
     id: 'prose-keep',
     scope: 'construct'
@@ -107,7 +107,7 @@ export const DIRECTIVES: readonly DirectiveSource[] = [
   },
   {
     blurb: 'Silence every lint on the line.',
-    effect: 'Every lint skips the line. Add `[<rule>, ...]` to narrow it to the named ' + 'rules.',
+    effect: 'Every lint skips the line. Add `[<rule>, ...]` to narrow it to the named rules.',
     example: 'helper = build_helper()  # prose: ignore',
     form: '# prose: ignore',
     id: 'prose-ignore',
@@ -115,7 +115,7 @@ export const DIRECTIVES: readonly DirectiveSource[] = [
   },
   {
     blurb: 'Silence the listed lints on the line.',
-    effect: 'Only the listed lints skip the line. Two bracketed directives on one line ' + 'combine their rule slugs.',
+    effect: 'Only the listed lints skip the line. Two bracketed directives on one line combine their rule slugs.',
     example: 'TIMEOUT = 30  # prose: ignore[reassigned-constants, inlinable-bindings]',
     form: '# prose: ignore[<rule>, ...]',
     id: 'prose-ignore-rules',

@@ -10,6 +10,7 @@ from json            import dumps
 from pathlib         import Path
 from pytest          import MonkeyPatch, fixture, raises
 from subprocess      import CompletedProcess, run
+from sys             import executable
 from types           import ModuleType
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -43,6 +44,12 @@ def audited(
     sets and a config carrying its `AUDIT_IGNORE`, then returns a function
     running `lock:audit` against them.
     """
+    stand_in(
+        "uv",
+        '[ "$1" = audit ] || exec "$PYTHON" "$3"\n'
+        '[ "$*" = "audit --locked --project crate" ]\n'
+    )
+    monkeypatch.setenv("PYTHON", executable)
     stand_in("mise", MISE)
     stand_in("bun", BUN)
     stand_in("gh", GH)

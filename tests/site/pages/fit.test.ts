@@ -1,9 +1,9 @@
-import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page, ViewportSize } from 'playwright'
 
 import { audit } from '../axe'
 import type { Finding } from '../axe'
 
+import { connect } from '../browser'
 import { bundleContext, open, PAGES, WIDE } from './bundle'
 
 interface Layout {
@@ -83,7 +83,7 @@ let browser: Browser
 let contexts: Record<'narrow' | 'overflowing' | 'wide', BrowserContext>
 
 beforeAll(async () => {
-  browser = await chromium.launch({ args: ['--mute-audio'] })
+  browser = await connect('chromium')
   const [narrow, overflowing, wide] = await Promise.all([
     bundleContext(browser, { viewport: NARROW }),
     bundleContext(browser, { viewport: OVERFLOWING }),
@@ -92,7 +92,7 @@ beforeAll(async () => {
   contexts = { narrow, overflowing, wide }
 })
 
-afterAll(() => browser.close())
+afterAll(() => browser?.close())
 
 const surveys = new Map<string, Promise<Survey>>()
 

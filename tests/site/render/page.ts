@@ -1,10 +1,10 @@
 import { converter } from 'culori'
-import { chromium, webkit } from 'playwright'
 import { inject, test as base } from 'vitest'
 
-import type { Browser, BrowserContext, BrowserContextOptions, LaunchOptions, Locator, Page } from 'playwright'
+import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page } from 'playwright'
 
 import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
+import { connect, type Engine } from '../browser'
 
 interface Visit {
   engine?: Engine
@@ -13,14 +13,7 @@ interface Visit {
   width?: number
 }
 
-export const ENGINES = { chromium, webkit }
-
-// Mutes Chromium through `--mute-audio`, a switch of Chromium alone.
-const LAUNCH: Record<Engine, LaunchOptions> = { chromium: { args: ['--mute-audio'] }, webkit: {} }
-
 export const PAGE_WIDTH = 1440
-
-export type Engine = keyof typeof ENGINES
 
 const COLOR = /\b(?:color|lab|lch|oklab|oklch|rgba?)\([^)]*\)/g
 
@@ -40,17 +33,17 @@ export async function pointAt(target: Locator): Promise<void> {
   await settle(target.page())
 }
 
-// Launches each engine's browser once per test file, on the first visit that
+// Connects each test file to the run's shared engines, on the first visit that
 // opens a page in it. Each `visit` opens its route in a new context at the given engine,
 // motion preference, color scheme, and viewport width, and resolves once the
 // page's root has hydrated.
 export const renderTest = base
   .extend('browsers', { scope: 'file' }, ({}, { onCleanup }) => {
-    const launched = {} as Partial<Record<Engine, Promise<Browser>>>
+    const connected = {} as Partial<Record<Engine, Promise<Browser>>>
     onCleanup(async () => {
-      await Promise.all(Object.values(launched).map(async browser => (await browser).close()))
+      await Promise.all(Object.values(connected).map(async browser => (await browser).close()))
     })
-    return (engine: Engine): Promise<Browser> => (launched[engine] ??= ENGINES[engine].launch(LAUNCH[engine]))
+    return (engine: Engine): Promise<Browser> => (connected[engine] ??= connect(engine))
   })
   .extend('visit', ({ browsers }, { onCleanup }) => {
     const contexts = [] as BrowserContext[]

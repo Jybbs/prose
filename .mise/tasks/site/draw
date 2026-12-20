@@ -6,4 +6,4 @@
 #MISE outputs     = ["public/readme/*.svg"]
 #MISE sources     = ["@group:site", "!public/readme/*"]
 
-bun .vitepress/lib/readme/cards.ts
+bun --no-orphans .vitepress/lib/readme/cards.ts

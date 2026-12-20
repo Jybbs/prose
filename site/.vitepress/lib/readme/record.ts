@@ -59,8 +59,9 @@ const SCALE = RECORDING.out / CLIP_WIDTH
 // is written.
 async function recordSandbox(outDir: string, vitepressDir: string): Promise<void> {
   const server = await preview({ appType: 'mpa', configFile: false, logLevel: 'silent', root: vitepressDir })
-  const browser = await chromium.launch({ args: ['--mute-audio'] })
+  let browser: Browser | undefined
   try {
+    browser = await chromium.launch({ args: ['--mute-audio'] })
     const hash = shareLink.HASH_PREFIX + (await shareLink.encodeShare({ configToml: '', source: SOURCE }))
     const url = `${server.resolvedUrls!.local[0]!}sandbox/${hash}`
     const decoder = await browser.newPage()
@@ -71,8 +72,7 @@ async function recordSandbox(outDir: string, vitepressDir: string): Promise<void
       fs.writeFileSync(path.join(outDir, `sandbox-${scheme}.gif`), await encodeFrames(decoder, scratch.path, rows))
     }
   } finally {
-    await browser.close()
-    await server.close()
+    await Promise.all([browser?.close(), server.close()])
   }
 }
 

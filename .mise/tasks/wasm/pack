@@ -1,20 +1,31 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "pack"
-#MISE description = "Build `prose_wasm` under `wasm-release`, then emit its web module into `site/public/wasm` and optimize it"
-#MISE outputs     = ["site/public/wasm/*"]
+#MISE depends     = ["site:bake"]
+#MISE description = "Smoke-test the optimized module and bindings before replacing the published directory"
+#MISE outputs     = [
+#MISE   "site/public/wasm/prose_wasm.d.ts",
+#MISE   "site/public/wasm/prose_wasm.js",
+#MISE   "site/public/wasm/prose_wasm_bg.wasm",
+#MISE   "site/public/wasm/prose_wasm_bg.wasm.d.ts"
+#MISE ]
 #MISE sources     = ["@group:wasm"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/wasm.bash"
 
 out=site/public/wasm
-target=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
-trap 'rm -rf "$out"' ERR
+mkdir -p .cache/wasm
+stage=$(mktemp -d "$PWD/.cache/wasm/pack.XXXXXX")
+cleanup() {
+  if [[ -d $stage/previous && ! -e $out ]]; then
+    mv "$stage/previous" "$out" || return 1
+  fi
+  rm -rf "$stage"
+}
+trap cleanup EXIT
 
-wasm_cargo build
-
-wasm-bindgen \
-  --experimental-reset-state-function \
-  --out-dir "$out" \
-  --target web \
-  "$target/wasm32-unknown-unknown/wasm-release/prose_wasm.wasm"
-wasm-opt -O --output "$out/prose_wasm_bg.wasm" "$out/prose_wasm_bg.wasm"
+wasm_bind "$stage/web"
+wasm_smoke "$stage"
+if [[ -e $out ]]; then
+  mv "$out" "$stage/previous"
+fi
+mv "$stage/web" "$out"

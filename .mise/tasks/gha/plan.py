@@ -29,10 +29,9 @@ Lines land in `$GITHUB_OUTPUT` when it is set, stdout otherwise.
 """
 
 from fnmatch    import fnmatch
-from json       import dumps
+from json       import dumps, loads as from_json
 from os         import environ
 from pathlib    import Path
-from re         import MULTILINE, finditer
 from subprocess import check_output, run
 from sys        import argv
 from tomllib    import loads
@@ -44,14 +43,10 @@ def badges() -> dict[str, tuple[str, str]]:
     Maps each family to its badge and label, read off `FAMILY_META` in the
     docs site's shared registry.
     """
-    entry = (
-        r"^\s*(?P<family>\w+)\s*:\s*"
-        r"\{ badge: '(?P<badge>[^']+)', label: '(?P<label>[^']+)'"
-    )
-    path = Path("site/.vitepress/lib/shared/registries.ts")
+    path = Path("site/.vitepress/lib/shared/families.json")
     return {
-        match["family"]: (match["badge"], match["label"])
-        for match in finditer(entry, path.read_text(encoding="utf-8"), MULTILINE)
+        family: (entry["badge"], entry["label"])
+        for family, entry in from_json(path.read_text(encoding="utf-8")).items()
     }
 
 

@@ -1,16 +1,17 @@
 #!/usr/bin/env -S uv run --script
-# MISE description="Fail on an advisory against a pinned tool or a site package"
+# MISE description="Audit pinned tools and the Python and site lockfiles"
 # /// script
 # requires-python = ">=3.11"
 # ///
 """
-Fails on an advisory against a tool `.mise/config.toml` pins, which `mise
-audit` looks up in OSV.dev, or against a package `site/bun.lock` resolves,
-which `bun audit` reads from the npm advisory database, whose patched
-release `gh api` reads from the GitHub advisory record. A tool from a
-reader's global mise config stays out, since each pinned tool is named to
-`mise audit` as an argument. A tool `mise audit` lists as unchecked fails
-too, naming the tool and its version.
+Runs uv audit against the locked Python project, then checks for an advisory
+against a tool `.mise/config.toml` pins, which `mise audit` looks up in
+OSV.dev, or against a package `site/bun.lock` resolves, which `bun audit`
+reads from the npm advisory database, whose patched release `gh api` reads
+from the GitHub advisory record. A tool from a reader's global mise config
+stays out, since each pinned tool is named to `mise audit` as an argument.
+A tool `mise audit` lists as unchecked fails too, naming the tool and its
+version.
 
 The `AUDIT_IGNORE` variable of `.mise/config.toml` sets advisories aside,
 one `<id> <reason>` line each, where the id is an advisory's identifier or
@@ -22,6 +23,7 @@ fails with the entry to delete and the release to lift to.
 from collections.abc import Iterator
 from dataclasses     import dataclass
 from json            import loads
+from os              import environ
 from pathlib         import Path
 from subprocess      import run
 from tomllib         import loads as from_toml
@@ -89,9 +91,10 @@ def ignored() -> dict[str, str]:
 
 def main():
     """
-    Audits the pinned tools and the site's packages and exits 1 with each
-    failure on its own line.
+    Audits the Python lock, pinned tools and site packages and exits 1 with
+    each failure on its own line.
     """
+    run(["uv", "audit", "--locked", "--project", "crate"], check=True)
     tools, unchecked = tool_findings(pinned())
     lines            = list(failures(tools + package_findings(), ignored(), unchecked))
     if lines:
@@ -99,12 +102,16 @@ def main():
     print("No advisory against a pinned tool or a site package")
 
 
-def output(command: list[str], cwd: str = ".") -> dict:
+def output(command: list[str], cwd: str = ".", *, project: bool = False) -> dict:
     """
     Runs `command`, whose exit status reports the advisories it finds, and
     returns the JSON it prints, stopping on output that is not JSON.
     """
-    finished = run(command, capture_output=True, cwd=cwd, text=True)
+    env = environ.copy()
+    # A CI job installs a subset but the advisory check covers every pin.
+    if project:
+        env.pop("MISE_ENABLE_TOOLS", None)
+    finished = run(command, capture_output=True, cwd=cwd, env=env, text=True)
     try:
         return loads(finished.stdout)
     except ValueError:
@@ -145,7 +152,7 @@ def pinned() -> list[str]:
     """
     Returns each `tool@version` the project config pins.
     """
-    listed = output(["mise", "ls", "--local", "--json"])
+    listed = output(["mise", "ls", "--local", "--json"], project=True)
     return [f"{tool}@{entries[0]['version']}" for tool, entries in listed.items()]
 
 
@@ -154,7 +161,7 @@ def tool_findings(tools: list[str]) -> tuple[list[Finding], list[str]]:
     Looks up `tools` through `mise audit`, returning its advisories and the
     tools it lists as unchecked.
     """
-    report = output(["mise", "audit", "--json", *tools])
+    report = output(["mise", "audit", "--json", *tools], project=True)
     found  = [
         Finding(
             ids     = (item["id"], *item["aliases"]),

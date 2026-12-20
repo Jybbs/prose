@@ -1,7 +1,7 @@
 import type { Page } from 'playwright'
 
-import { ENGINES, renderTest } from './page'
-import type { Engine } from './page'
+import { ENGINES, type Engine } from '../browser'
+import { renderTest } from './page'
 
 interface Frame {
   at: number

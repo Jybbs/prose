@@ -60,9 +60,7 @@ export function ruleLinkPlugin(
         )
       }
       const display = primitives.get(slug)!.name
-      return (
-        `<a class="${BODY_LINK_CLASS}" href="${primitiveRoute(slug)}">` + `<strong><code>${display}</code></strong></a>`
-      )
+      return `<a class="${BODY_LINK_CLASS}" href="${primitiveRoute(slug)}"><strong><code>${display}</code></strong></a>`
     }
   }
 }

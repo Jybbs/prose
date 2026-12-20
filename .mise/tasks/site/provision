@@ -15,7 +15,10 @@ if [[ -f $mirrors ]]; then
   sudo sed -i '/\.ec2\.archive\.ubuntu\.com/s/priority:1$/priority:4/' "$mirrors"
 fi
 
-playwright install --only-shell "${browsers[@]}"
+source "$MISE_PROJECT_ROOT/.mise/lib/browsers.bash"
+install_browsers "${browsers[@]}"
+
+[[ $OSTYPE == linux* ]] || exit 0
 
 if report=$(playwright install-deps --dry-run "${browsers[@]}"); then
   exit 0

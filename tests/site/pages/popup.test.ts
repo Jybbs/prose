@@ -1,6 +1,6 @@
-import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
+import { connect } from '../browser'
 import { bundleContext, load, OPEN_CARD } from './bundle'
 
 // The page global that resolves once the pointer's link is back under it after an Escape.
@@ -13,10 +13,10 @@ const activeRole = (page: Page) => page.evaluate(() => document.activeElement?.g
 let browser: Browser
 
 beforeAll(async () => {
-  browser = await chromium.launch({ args: ['--mute-audio'] })
+  browser = await connect('chromium')
 })
 
-afterAll(() => browser.close())
+afterAll(() => browser?.close())
 
 describe('the cards under touch emulation at a phone width', () => {
   let context: BrowserContext

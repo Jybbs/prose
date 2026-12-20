@@ -15,6 +15,22 @@ describe('Cascade', () => {
     expect(cascade.value('--ground')).toStrictEqual({ dark: '#000', light: '#fff' })
   })
 
+  it('rejects a cycle along the active reference chain', () => {
+    const loop = Cascade.read([':root { --a: var(--b); --b: var(--a); --self: var(--self); }'])
+    expect(() => loop.value('--a')).toThrow('Cyclic CSS reference --a -> --b -> --a')
+    expect(() => loop.value('--self')).toThrow('Cyclic CSS reference --self -> --self')
+  })
+
+  it('rejects a missing closing parenthesis even with nested functions', () => {
+    expect(() => cascade.resolve('var(--missing, rgb(0,0,0)', 'dark')).toThrow('Unterminated CSS reference')
+  })
+
+  it('allows sibling references and nested fallbacks with commas', () => {
+    expect(cascade.resolve('var(--ground) var(--ground) var(--x, var(--x, rgb(1,2,3)))', 'light')).toBe(
+      '#fff #fff rgb(1,2,3)'
+    )
+  })
+
   it('reads a theme block in both schemes', () => {
     expect(cascade.value('--accent')).toStrictEqual({ dark: '#8a80cb', light: '#8a80cb' })
   })

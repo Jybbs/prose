@@ -1,3 +1,5 @@
+import families from './families.json' with { type: 'json' }
+
 export const FAMILY_ORDER = ['alignment', 'docs', 'formatting', 'layout', 'lint', 'ordering'] as const
 
 export type RuleFamily = (typeof FAMILY_ORDER)[number]
@@ -9,14 +11,7 @@ interface FamilyMeta {
   warmth: 'cool' | 'warm'
 }
 
-export const FAMILY_META: Record<RuleFamily, FamilyMeta> = {
-  alignment: { badge: '🪜', label: 'Alignment', warmth: 'warm' },
-  docs: { badge: '📰', label: 'Docs', warmth: 'cool' },
-  formatting: { badge: '🪶', label: 'Formatting', warmth: 'warm' },
-  layout: { badge: '🧺', label: 'Layout', warmth: 'cool' },
-  lint: { badge: '🧶', label: 'Lint', warmth: 'warm' },
-  ordering: { badge: '🪉', label: 'Ordering', warmth: 'cool' }
-}
+export const FAMILY_META = families as Record<RuleFamily, FamilyMeta>
 
 export const GLOSSARY_FAMILY_META: Record<GlossaryFamily, Pick<FamilyMeta, 'badge' | 'label'>> = {
   ...FAMILY_META,

@@ -264,7 +264,7 @@ export const glossary: Record<string, GlossaryEntry> = {
   },
 
   'code-line-length': {
-    definition: '`code-line-length` is the top-level config key setting the line budget for ' + 'code.',
+    definition: '`code-line-length` is the top-level config key setting the line budget for code.',
     families: ['cli', 'formatting'],
     href: '/reference/configuration#top-level-keys'
   },
@@ -341,7 +341,7 @@ export const glossary: Record<string, GlossaryEntry> = {
 
   'docstring-line-length': {
     definition:
-      '`docstring-line-length` is the top-level config key setting the line budget ' + 'for prose inside a docstring.',
+      '`docstring-line-length` is the top-level config key setting the line budget for prose inside a docstring.',
     families: ['cli', 'docs'],
     href: '/reference/configuration#top-level-keys'
   },
@@ -714,7 +714,7 @@ export const glossary: Record<string, GlossaryEntry> = {
   },
 
   ruff_python_parser: {
-    definition: '`ruff_python_parser` is the Astral parser crate that builds the tree inside ' + 'each `Source`.',
+    definition: '`ruff_python_parser` is the Astral parser crate that builds the tree inside each `Source`.',
     families: ['engine']
   },
 

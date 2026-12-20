@@ -1,4 +1,3 @@
-import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
 import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
@@ -8,6 +7,7 @@ import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 import { audit, prepareAxe } from '../axe'
 import type { Finding } from '../axe'
 
+import { connect } from '../browser'
 import { bundleContext, OPEN_CARD, open, PAGES, WIDE } from './bundle'
 
 interface State {
@@ -177,7 +177,7 @@ let browser: Browser
 let contexts: Record<Scheme, Promise<BrowserContext>>
 
 beforeAll(async () => {
-  browser = await chromium.launch({ args: ['--mute-audio'] })
+  browser = await connect('chromium')
   contexts = perScheme(async colorScheme => {
     const context = await bundleContext(browser, { colorScheme, viewport: WIDE })
     await prepareAxe(context)
@@ -185,7 +185,7 @@ beforeAll(async () => {
   })
 })
 
-afterAll(() => browser.close())
+afterAll(() => browser?.close())
 
 const audits = new Map<string, Record<Scheme, Promise<Finding[]>>>()
 

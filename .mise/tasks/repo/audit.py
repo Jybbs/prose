@@ -525,25 +525,17 @@ def families() -> dict[str, tuple[str, str | None]]:
     its page. A family without a badge, a hue, or a rule-index page fails
     the audit.
     """
-    registries = "site/.vitepress/lib/shared/registries.ts"
-    meta       = extract(
-        message = f"no FAMILY_META registry in {registries}",
-        pattern = r"(?ms)^export const FAMILY_META\b.*?\{(.*?)^\}",
-        text    = read(registries)
-    )
-    palette = read("site/.vitepress/lib/shared/palette.ts")
-    hues    = dict(
+    registries = "site/.vitepress/lib/shared/families.json"
+    meta       = json_loads(read(registries))
+    palette    = read("site/.vitepress/lib/shared/palette.ts")
+    hues       = dict(
         findall(r"^\s*'?([\w-]+)'?\s*:\s*'#([0-9a-f]{6})'", palette, MULTILINE)
     )
     tints = dict(findall(r"^\s*(\w+)\s*:\s*PALETTE\.(\w+)", palette, MULTILINE))
 
     sited = {}
-    for family, entry in findall(r"^\s*['\"]?([\w-]+)['\"]?\s*:(.*)$", meta, MULTILINE):
-        emoji = extract(
-            message = f"no badge on the {family} entry of FAMILY_META",
-            pattern = r"badge\s*:\s*['\"]([^'\"]+)['\"]",
-            text    = entry
-        )
+    for family, entry in meta.items():
+        emoji = entry["badge"]
         if tints.get(family) not in hues:
             fail(f"FAMILIES in palette.ts gives the {family} family no palette hue")
         if not (page := Path(f"site/pages/rules/{family}/index.md")).exists():
@@ -1349,7 +1341,8 @@ def reader_folders() -> set[str]:
                 read(Path(task["file"]).relative_to(Path.cwd()))
             )
         ),
-        *(sub(r"/[^/]*[*?\[].*", "", output) for output in task_outputs())
+        *(sub(r"/[^/]*[*?\[].*", "", output) for output in task_outputs()),
+        *(Path(output).parent.as_posix() for output in task_outputs())
     }
 
 

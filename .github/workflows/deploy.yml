@@ -27,9 +27,11 @@ on:
       - corpus/**
       - crate/**
       - harness/**
+      - hk.pkl
       - site/**
       - tests/rust/**
       - tests/site/**
+      - unify/**
       - wasm/**
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -52,9 +54,11 @@ on:
       - corpus/**
       - crate/**
       - harness/**
+      - hk.pkl
       - site/**
       - tests/rust/**
       - tests/site/**
+      - unify/**
       - wasm/**
 
   workflow_dispatch:
@@ -76,17 +80,26 @@ jobs:
       matrix:
         include:
           - task       : lock:check
+            tools      : uv rust mr-boxington bun python
             name       : 🪵 Lockfile
           - task       : repo:audit
+            tools      : uv python aqua:jqlang/jq
             name       : 🪷 Audit
           - task       : site:typecheck
+            tools      : uv bun node
             name       : 🪡 Typecheck
+          - task       : repo:style
+            tools      : uv bun node hk taplo
+            name       : 🧵 Style
           - task       : site:lint
+            tools      : uv bun node
             name       : 🧶 Lint
           - task       : site:upload
+            tools      : uv rust mr-boxington bun node github:codecov/codecov-cli
             name       : ☂️ Coverage
             shared-key : prose-debug
           - task       : site:cruft
+            tools      : uv bun node
             name       : 🧹 Cruft
 
     steps:
@@ -100,6 +113,7 @@ jobs:
         with:
           save       : &no-save 'false'
           shared-key : ${{ matrix.shared-key }}
+          tools      : ${{ matrix.tools }}
 
       - name : mise run ${{ matrix.task }}
         env:
@@ -125,7 +139,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: prose-debug }
+        with : { save: *no-save, shared-key: prose-debug, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node aqua:lycheeverse/lychee }
 
       - name : Restore the wasm module
         id   : wasm-module

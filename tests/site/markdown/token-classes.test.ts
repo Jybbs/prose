@@ -2,6 +2,7 @@ import { addClassToHast, type ShikiTransformer, type ShikiTransformerContext } f
 
 import { codeHighlighter } from '../../../site/.vitepress/lib/markdown/highlighter'
 import { TokenClasses } from '../../../site/.vitepress/lib/markdown/token-classes'
+import { wholeLineTokens } from '../../../site/.vitepress/lib/markdown/whole-line-tokens'
 import { SHIKI_COLOR_REPLACEMENTS, SHIKI_THEMES } from '../../../site/.vitepress/lib/shared/constants'
 
 type Element = Parameters<NonNullable<ShikiTransformer['span']>>[0]
@@ -31,7 +32,7 @@ describe('TokenClasses', () => {
       defaultColor: false,
       lang: 'python',
       themes: SHIKI_THEMES,
-      transformers: [classes.transformer()]
+      transformers: [wholeLineTokens, classes.transformer()]
     })
     expect(html).not.toMatch(/<span style=/)
     const names = new Set(html.matchAll(/\bs[dl]-[\da-z-]+/g).map(([name]) => name))

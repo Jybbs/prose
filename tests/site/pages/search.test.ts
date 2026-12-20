@@ -1,4 +1,3 @@
-import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
@@ -6,13 +5,14 @@ import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 
 import { audit } from '../axe'
 
+import { connect } from '../browser'
 import { bundleContext, open, WIDE } from './bundle'
 
 let browser: Browser
 beforeAll(async () => {
-  browser = await chromium.launch({ args: ['--mute-audio'] })
+  browser = await connect('chromium')
 })
-afterAll(() => browser.close())
+afterAll(() => browser?.close())
 
 const AUDITS = [
   ['align', '.VPLocalSearchBox'],
