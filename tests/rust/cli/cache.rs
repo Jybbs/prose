@@ -16,7 +16,12 @@ fn cache_evicts_back_under_its_cap_once_a_run_ends() {
     let (dir, path) = fixture("a.py", UNALIGNED);
     write_pyproject(dir.path(), "[tool.prose.cache]\nmax-size-mib = 1\n");
     let (mut cmd, cache_dir) = prose_isolated();
-    pad_with_entries(cache_dir.path());
+    prose_with_cache(cache_dir.path())
+        .args(["cache", "info"])
+        .assert()
+        .success();
+    let generation = generation(cache_dir.path());
+    pad_with_entries(&generation);
 
     cmd.current_dir(dir.path())
         .arg("check")
@@ -24,7 +29,7 @@ fn cache_evicts_back_under_its_cap_once_a_run_ends() {
         .assert()
         .code(1);
 
-    assert!(cache_bytes(cache_dir.path()) <= 1024 * 1024);
+    assert!(cache_bytes(&generation) <= 1024 * 1024);
 }
 
 #[rstest]
@@ -228,12 +233,7 @@ fn cache_write_back_storing_nothing_leaves_an_over_cap_directory_alone() {
         .arg(&path)
         .assert()
         .code(1);
-    let generation = fs_err::read_dir(cache_dir.path())
-        .expect("read_dir")
-        .flatten()
-        .find(|entry| entry.path().is_dir())
-        .expect("a generation directory")
-        .path();
+    let generation = generation(cache_dir.path());
     pad_with_entries(&generation);
     let padded = cache_bytes(&generation);
     fs_err::write(&path, ALIGNS).expect("restores the unformatted bytes");
@@ -349,6 +349,60 @@ fn assert_warm_run_matches_cold(paths: &[&Path]) -> String {
 
     assert_eq!(cold.get_output().stdout, warm.get_output().stdout);
     stdout_utf8(&warm).to_owned()
+}
+
+fn generation(store: &Path) -> std::path::PathBuf {
+    fs_err::read_dir(store)
+        .expect("read_dir")
+        .flatten()
+        .find(|entry| entry.path().is_dir())
+        .expect("a generation directory")
+        .path()
+}
+
+#[test]
+fn concurrent_formatters_share_one_ledger_through_rotation() {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let ledger = generation(cache.path()).join("own-output");
+    fs_err::write(&ledger, vec![0; 1 << 20]).expect("oversized ledger");
+    let dir = tempdir().expect("dir");
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let path = dir.path().join(format!("module{worker}.py"));
+            fs_err::write(&path, UNALIGNED).expect("write input");
+            let mut cmd = prose_with_cache(cache.path());
+            scope.spawn(move || {
+                cmd.args(["format"]).arg(path).assert().success();
+            });
+        }
+    });
+    let bytes = fs_err::read(&ledger).expect("read ledger");
+    assert_eq!(bytes.len(), 4 * 32);
+    assert_eq!(
+        bytes
+            .chunks_exact(32)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_write_back_does_not_mark_or_cache_unwritten_bytes() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let (_dir, path) = fixture("readonly.py", UNALIGNED);
+    fs_err::set_permissions(&path, Permissions::from_mode(0o444)).expect("read-only");
+    let (mut cmd, cache) = prose_isolated();
+    cmd.arg("format").arg(&path).assert().code(4);
+    assert_eq!(fs_err::read_to_string(&path).expect("original"), UNALIGNED);
+    assert!(!generation(cache.path()).join("own-output").exists());
+    let info = prose_with_cache(cache.path())
+        .args(["cache", "info"])
+        .assert()
+        .success();
+    assert_stdout_has(&info, "entries: 0");
 }
 
 /// Sums the bytes of every file in `dir`, the measure the cache's size

@@ -3,18 +3,16 @@
 //! blocks drained to the stream in that order as each lands.
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
 };
 
-use rayon::iter::{
-    IndexedParallelIterator, IntoParallelIterator, ParallelBridge, ParallelIterator,
-};
+use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use ruff_python_ast::PySourceType;
-use rustc_hash::FxHashMap;
 
 use super::{FileOutcome, Pass, process::failed};
 use crate::{
@@ -82,83 +80,80 @@ pub(super) fn stream_paths<F, W>(
     mut write: W,
 ) -> anyhow::Result<Vec<FileOutcome>>
 where
-    F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)> + Send + Sync,
+    F: Fn(&Path, PySourceType, &AtomicBool) -> anyhow::Result<(FileOutcome, Vec<u8>)> + Send + Sync,
     W: FnMut(&[u8]) -> anyhow::Result<()>,
 {
-    let mut walk = walker::walk(paths);
+    let mut walk = walker::walk(paths).peekable();
     let Some(first) = walk.next() else {
         return Ok(Vec::new());
     };
-    let Some(second) = walk.next() else {
-        let mut outcomes = Vec::new();
-        if let Some((outcome, block)) = landed(&handle, &first, pass)? {
+    let stopped = AtomicBool::new(false);
+    let mut outcomes = Vec::new();
+    let mut emit = |result: Landed| -> anyhow::Result<()> {
+        if let Some((outcome, block)) = result? {
             write(&block)?;
             outcomes.push(outcome);
         }
-        return Ok(outcomes);
+        Ok(())
     };
-    let (sender, receiver) = mpsc::channel();
-    let mut outcomes = Vec::new();
-    let mut drained = Ok(());
-    let handle = &handle;
-    // The producer takes a thread of its own, because a rayon scope
-    // holds its closure to `Send` and `write` borrows the caller's
-    // stream. It bridges the walk onto the pool from there while this
-    // thread drains, and drops the sender once the walk is spent.
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            [first, second]
-                .into_iter()
-                .chain(walk)
-                .enumerate()
-                .par_bridge()
-                .for_each_with(sender, |sender, (slot, entry)| {
-                    sender.send((slot, landed(handle, &entry, pass))).ok();
-                });
-        });
-        drained = drain_in_order(&receiver, &mut outcomes, &mut write);
-    });
-    drained.map(|()| outcomes)
-}
+    let serial = walk.peek().is_none() || rayon::current_thread_index().is_some();
+    let mut entries = std::iter::once(first).chain(walk);
+    if serial {
+        for entry in entries {
+            emit(landed(&handle, &entry, pass, &stopped))?;
+        }
+        return Ok(outcomes);
+    }
 
-/// Writes each landed block through `write` in slot order, holding a
-/// block that arrives ahead of its predecessors until they land.
-/// Returns once every sender has dropped, or at the first `Err` that a
-/// landed entry carries or that `write` returns.
-fn drain_in_order<W>(
-    receiver: &mpsc::Receiver<(usize, Landed)>,
-    outcomes: &mut Vec<FileOutcome>,
-    write: &mut W,
-) -> anyhow::Result<()>
-where
-    W: FnMut(&[u8]) -> anyhow::Result<()>,
-{
-    let mut held: FxHashMap<usize, Landed> = FxHashMap::default();
-    let mut next = 0;
-    for (slot, landed) in receiver {
-        held.insert(slot, landed);
-        while let Some(landed) = held.remove(&next) {
-            next += 1;
-            if let Some((outcome, block)) = landed? {
-                write(&block)?;
-                outcomes.push(outcome);
+    // One slot per scheduled file, released only by the ordered writer.
+    // No pool thread waits for another worker to make room in a queue.
+    let handle = &handle;
+    let stopped = &stopped;
+    rayon::in_place_scope_fifo(|scope| -> anyhow::Result<()> {
+        let window = rayon::current_num_threads() * 2;
+        let mut pending = VecDeque::with_capacity(window);
+        loop {
+            while pending.len() < window && !stopped.load(Ordering::Acquire) {
+                let Some(entry) = entries.next() else { break };
+                let (sender, receiver) = mpsc::sync_channel(1);
+                pending.push_back(receiver);
+                scope.spawn_fifo(move |_| {
+                    if !stopped.load(Ordering::Acquire)
+                        && sender.send(landed(handle, &entry, pass, stopped)).is_err()
+                    {
+                        stopped.store(true, Ordering::Release);
+                    }
+                });
+            }
+            let Some(next) = pending.pop_front() else {
+                break;
+            };
+            if let Err(error) = next.recv().map_err(anyhow::Error::from).and_then(&mut emit) {
+                stopped.store(true, Ordering::Release);
+                return Err(error);
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })?;
+    Ok(outcomes)
 }
 
 /// Runs `handle` over the file one walk entry names. A rejected path or
 /// a walk error lands as a failure beside an empty block without reaching
 /// `handle`, and a passed-over symlink lands `None` after a note on
 /// stderr.
-fn landed<F>(handle: &F, entry: &Result<Found, ignore::Error>, pass: Pass) -> Landed
+fn landed<F>(
+    handle: &F,
+    entry: &Result<Found, ignore::Error>,
+    pass: Pass,
+    stopped: &AtomicBool,
+) -> Landed
 where
-    F: Fn(&Path, PySourceType) -> anyhow::Result<(FileOutcome, Vec<u8>)>,
+    F: Fn(&Path, PySourceType, &AtomicBool) -> anyhow::Result<(FileOutcome, Vec<u8>)>,
 {
     let failed = |outcome| Ok(Some((outcome, Vec::new())));
     match entry {
-        Ok(Found::Formattable(path, source_type)) => handle(path, *source_type).map(Some),
+        Ok(Found::Formattable(path, source_type)) => handle(path, *source_type, stopped).map(Some),
         Ok(Found::PassedLink(path)) => {
             passed_link(path);
             Ok(None)
@@ -242,28 +237,47 @@ mod tests {
     }
 
     #[test]
-    fn drain_in_order_writes_blocks_landing_last_first_in_slot_order() {
-        let (sender, receiver) = mpsc::channel();
-        for slot in (0..4usize).rev() {
-            let block = slot.to_string().into_bytes();
-            sender
-                .send((
-                    slot,
-                    Ok(Some((FileOutcome::Failed(ExitStatus::Clean), block))),
+    fn a_slow_first_slot_bounds_work_and_a_broken_pipe_stops_the_walk() {
+        let dir = TempDir::new().expect("tempdir");
+        let window = rayon::current_num_threads() * 2;
+        let paths: Vec<_> = (0..window * 3)
+            .map(|n| {
+                let file = dir.path().join(format!("{n}.py"));
+                fs_err::write(&file, "").expect("seed");
+                file
+            })
+            .collect();
+        let started = AtomicUsize::new(0);
+        let later_slot = std::sync::OnceLock::new();
+        let result = stream_paths(
+            &paths,
+            CHECK,
+            |path, _, _| {
+                started.fetch_add(1, Ordering::Relaxed);
+                if path != paths[0] {
+                    let _ = later_slot.set(());
+                } else if rayon::current_num_threads() > 1 {
+                    later_slot.wait();
+                }
+                Ok((
+                    FileOutcome::Failed(ExitStatus::Clean),
+                    path.file_name().expect("name").as_encoded_bytes().to_vec(),
                 ))
-                .expect("queues the block");
-        }
-        drop(sender);
-        let (mut outcomes, mut written) = (Vec::new(), Vec::new());
-
-        drain_in_order(&receiver, &mut outcomes, &mut |block: &[u8]| {
-            written.push(String::from_utf8(block.to_vec()).expect("the block is UTF-8"));
-            Ok(())
-        })
-        .expect("the queue drains");
-
-        assert_eq!(written, ["0", "1", "2", "3"]);
-        assert_eq!(outcomes.len(), 4);
+            },
+            |block| {
+                assert_eq!(block, b"0.py");
+                Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into())
+            },
+        );
+        assert_eq!(
+            result
+                .expect_err("writer failed")
+                .downcast::<std::io::Error>()
+                .expect("I/O error")
+                .kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        assert!(started.load(Ordering::Relaxed) <= window);
     }
 
     #[test]
@@ -313,7 +327,7 @@ mod tests {
         let outcomes = stream_paths(
             &script_and_module(&dir),
             CHECK,
-            |_, _| Ok((FileOutcome::Failed(ExitStatus::Clean), b"block".to_vec())),
+            |_, _, _| Ok((FileOutcome::Failed(ExitStatus::Clean), b"block".to_vec())),
             |block| {
                 written.push(block.to_vec());
                 Ok(())
@@ -343,7 +357,7 @@ mod tests {
         let outcomes = stream_paths(
             &[dir.path().to_path_buf()],
             CHECK,
-            |_, _| Ok((FileOutcome::Failed(ExitStatus::Clean), Vec::new())),
+            |_, _, _| Ok((FileOutcome::Failed(ExitStatus::Clean), Vec::new())),
             |_| {
                 blocks += 1;
                 Ok(())
@@ -363,7 +377,7 @@ mod tests {
         let result = stream_paths(
             &[dir.path().to_path_buf()],
             CHECK,
-            |_, _| Ok((FileOutcome::Failed(ExitStatus::Clean), b"block".to_vec())),
+            |_, _, _| Ok((FileOutcome::Failed(ExitStatus::Clean), b"block".to_vec())),
             |_| Err(anyhow::anyhow!("the writer declined")),
         );
 
@@ -382,7 +396,7 @@ mod tests {
         let outcomes = stream_paths(
             &[dir.path().to_path_buf()],
             CHECK,
-            |path, _| {
+            |path, _, _| {
                 Ok((
                     FileOutcome::Failed(ExitStatus::Clean),
                     path.display().to_string().into_bytes(),
@@ -508,7 +522,7 @@ mod tests {
         stream_paths(
             &[dir.path().to_path_buf()],
             CHECK,
-            |_, _| {
+            |_, _, _| {
                 inside_rayon.store(rayon::current_thread_index().is_some(), Ordering::Relaxed);
                 Ok((FileOutcome::Failed(ExitStatus::Clean), Vec::new()))
             },

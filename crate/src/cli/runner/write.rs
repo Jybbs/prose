@@ -2,53 +2,94 @@
 //! renamed over the target with its mode kept.
 
 use std::{
-    io::{self, Write},
-    path::Path,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
 };
 
+use same_file::Handle;
 use tempfile::NamedTempFile;
 
-use super::FileOutcome;
-use super::process::failed;
-use crate::{cache::Rewrite, cli::exit_status::ExitStatus};
-
-pub(super) fn apply_rewrite(path: &Path, outcome: FileOutcome) -> FileOutcome {
-    let FileOutcome::Done {
-        rewrite: Rewrite::Changed(kind),
-        ..
-    } = &outcome
-    else {
-        return outcome;
-    };
-    if let Err(e) = write_atomic(path, kind.written()) {
-        return failed(ExitStatus::ConfigError, e);
-    }
-    outcome
+/// Keep the original open so a replacement cannot reuse its file ID.
+/// The bytes here are the raw input, including a notebook's JSON.
+pub(super) struct Original {
+    handle: Handle,
+    bytes: Vec<u8>,
+    target: PathBuf,
 }
 
-/// Replaces `path`'s contents with `contents` through a temporary file
-/// renamed over the target, leaving the original intact where a write
-/// fails partway. `path` resolves through a symlink first, leaving the
-/// link in place and rewriting what it points at. Opening the target
-/// beforehand runs the permission check a direct write makes, and the
-/// temporary takes the target's mode. Creating that temporary needs
-/// write permission on the containing directory.
-fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
-    let target = fs_err::canonicalize(path)?;
-    let permissions = fs_err::OpenOptions::new()
-        .write(true)
-        .open(&target)?
-        .metadata()?
-        .permissions();
-    let mut temp = NamedTempFile::new_in(target.parent().unwrap_or(&target))?;
-    temp.write_all(contents.as_bytes())?;
-    temp.as_file().set_permissions(permissions)?;
-    temp.persist(&target).map_err(|e| e.error)?;
-    Ok(())
+impl Original {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
+        let target = fs_err::canonicalize(path)?;
+        let mut file = fs_err::File::open(&target)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(Self {
+            handle: Handle::from_file(file.into_file())?,
+            bytes,
+            target,
+        })
+    }
+
+    pub(super) fn input(path: &Path, write_back: bool) -> io::Result<(Vec<u8>, Option<Self>)> {
+        if write_back {
+            let original = Self::read(path)?;
+            Ok((original.bytes.clone(), Some(original)))
+        } else {
+            Ok((fs_err::read(path)?, None))
+        }
+    }
+
+    pub(super) fn write_atomic(&self, path: &Path, contents: &str) -> io::Result<()> {
+        let conflict = || {
+            io::Error::other(format!(
+                "{} changed during formatting, refusing to overwrite it",
+                path.display()
+            ))
+        };
+        let mut temp = NamedTempFile::new_in(self.target.parent().unwrap_or(&self.target))?;
+        temp.write_all(contents.as_bytes())?;
+        let file = fs_err::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.target)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => conflict(),
+                _ => error,
+            })?;
+        let mut current = Handle::from_file(file.into_file())?;
+        if current != self.handle {
+            return Err(conflict());
+        }
+        // Serialize competing formatters on the original inode. An editor
+        // can save either in place or by replacing the path altogether.
+        current.as_file().try_lock().map_err(|_| conflict())?;
+        let permissions = current.as_file().metadata()?.permissions();
+        if permissions.readonly() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is read-only", path.display()),
+            ));
+        }
+        temp.as_file().set_permissions(permissions)?;
+        let mut bytes = Vec::with_capacity(self.bytes.len());
+        current
+            .as_file_mut()
+            .take(self.bytes.len() as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes != self.bytes
+            || fs_err::canonicalize(path).as_ref().ok() != Some(&self.target)
+            || Handle::from_path(&self.target).as_ref().ok() != Some(&self.handle)
+        {
+            return Err(conflict());
+        }
+        temp.persist(&self.target).map_err(|e| e.error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::assert_matches;
 
     use tempfile::TempDir;
@@ -65,7 +106,9 @@ mod tests {
         fs_err::write(&file, "x = 1\n").expect("seeds the file");
         fs_err::set_permissions(dir.path(), Permissions::from_mode(0o500)).expect("seals the dir");
 
-        let result = write_atomic(&file, "y = 2\n");
+        let result = Original::read(&file)
+            .expect("original")
+            .write_atomic(&file, "y = 2\n");
 
         fs_err::set_permissions(dir.path(), Permissions::from_mode(0o700))
             .expect("reopens the dir");
@@ -83,7 +126,10 @@ mod tests {
         fs_err::write(&file, "x = 1\n").expect("seeds the file");
         fs_err::set_permissions(&file, Permissions::from_mode(0o755)).expect("sets the mode");
 
-        write_atomic(&file, "y = 2\n").expect("writes the file");
+        Original::read(&file)
+            .expect("original")
+            .write_atomic(&file, "y = 2\n")
+            .expect("writes the file");
 
         let mode = fs_err::metadata(&file)
             .expect("metadata")
@@ -102,9 +148,56 @@ mod tests {
         fs_err::write(&target, "x = 1\n").expect("seeds the target");
         std::os::unix::fs::symlink(&target, &link).expect("links to the target");
 
-        write_atomic(&link, "y = 2\n").expect("writes the file");
+        Original::read(&link)
+            .expect("original")
+            .write_atomic(&link, "y = 2\n")
+            .expect("writes the file");
 
         assert!(link.is_symlink());
         assert_eq!(fs_err::read_to_string(&target).expect("reads"), "y = 2\n");
+    }
+
+    #[test]
+    fn intervening_edits_and_identical_replacements_both_conflict() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("input.ipynb");
+        for replace in [true, false] {
+            fs_err::write(&path, "original").expect("seed");
+            let original = Original::read(&path).expect("read");
+            if replace {
+                let mut next = NamedTempFile::new_in(dir.path()).expect("new");
+                next.write_all(b"original").expect("copy");
+                next.persist(&path).expect("editor save");
+            } else {
+                fs_err::write(&path, "editor!!").expect("editor save");
+            }
+            let err = original
+                .write_atomic(&path, "formatter")
+                .expect_err("conflict");
+            assert!(err.to_string().contains("changed during formatting"));
+            assert_eq!(
+                fs_err::read_to_string(&path).expect("read"),
+                if replace { "original" } else { "editor!!" }
+            );
+            assert_eq!(fs_err::read_dir(dir.path()).expect("dir").count(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retargeted_link_does_not_overwrite_either_file() {
+        let dir = TempDir::new().expect("tempdir");
+        let [one, two, link] = ["one.py", "two.py", "link.py"].map(|name| dir.path().join(name));
+        for file in [&one, &two] {
+            fs_err::write(file, "before").expect("seed");
+        }
+        std::os::unix::fs::symlink(&one, &link).expect("link");
+        let original = Original::read(&link).expect("read");
+        fs_err::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink(&two, &link).expect("link");
+        assert!(original.write_atomic(&link, "after").is_err());
+        for file in [&one, &two] {
+            assert_eq!(fs_err::read(file).expect("read"), b"before");
+        }
     }
 }

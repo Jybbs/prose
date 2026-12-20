@@ -1244,6 +1244,8 @@ dependencies = [
  "ruff_source_file",
  "ruff_text_size",
  "rustc-hash",
+ "rustix",
+ "same-file",
  "schemars",
  "serde",
  "serde-sarif",

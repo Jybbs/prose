@@ -75,6 +75,8 @@ native  = [
     "dep:mimalloc",
     "dep:postcard",
     "dep:rayon",
+    "dep:rustix",
+    "dep:same-file",
     "dep:serde-sarif",
     "dep:similar",
     "dep:tempfile",
@@ -117,6 +119,7 @@ ruff_python_trivia  = { workspace = true }
 ruff_source_file    = { workspace = true, features = ["serde"] }
 ruff_text_size      = { workspace = true, features = ["serde"] }
 rustc-hash          = { workspace = true }
+same-file           = { version = "1.0.6", optional = true }
 schemars            = "1.2.3"
 serde               = { workspace = true }
 serde-sarif         = { version = "0.8.0", optional = true }
@@ -129,6 +132,9 @@ textwrap            = { version = "0.16.4", default-features = false, features =
 thiserror           = "2.0.21"
 toml                = { workspace = true }
 unicode-width       = "0.2.3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.5", features = ["fs"], optional = true }
 
 [dev-dependencies]
 assert_cmd            = "2.2.2"

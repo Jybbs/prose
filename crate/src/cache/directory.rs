@@ -1,0 +1,213 @@
+//! Operations on immediate cache children. On Unix every lookup and
+//! mutation is relative to an open directory, even if its name changes.
+
+use std::{
+    fs::{File, Metadata},
+    hash::{BuildHasher, RandomState},
+    io,
+    path::{Path, PathBuf},
+};
+
+#[cfg(unix)]
+use rustix::fs::{self, AtFlags, Mode, OFlags};
+
+#[derive(Debug)]
+pub(super) struct Directory {
+    #[cfg(unix)]
+    handle: File,
+    pub(super) path: PathBuf,
+}
+
+impl Directory {
+    pub(super) fn open(path: PathBuf) -> io::Result<Self> {
+        check_directory(&path)?;
+        #[cfg(unix)]
+        let handle = fs::open(&path, DIRECTORY, Mode::empty())?.into();
+        Ok(Self {
+            #[cfg(unix)]
+            handle,
+            path,
+        })
+    }
+
+    pub(super) fn child(&self, name: &str) -> io::Result<Self> {
+        let path = self.path.join(name);
+        #[cfg(unix)]
+        {
+            let handle = fs::openat(&self.handle, name, DIRECTORY, Mode::empty())?.into();
+            Ok(Self { handle, path })
+        }
+        #[cfg(not(unix))]
+        {
+            Self::open(path)
+        }
+    }
+
+    pub(super) fn create_dir(&self, name: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        return Ok(fs::mkdirat(&self.handle, name, Mode::RWXU)?);
+        #[cfg(not(unix))]
+        fs_err::create_dir(self.path.join(name))
+    }
+
+    pub(super) fn remove_dir(&self, name: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        return Ok(fs::unlinkat(&self.handle, name, AtFlags::REMOVEDIR)?);
+        #[cfg(not(unix))]
+        fs_err::remove_dir(self.path.join(name))
+    }
+
+    pub(super) fn metadata(&self) -> io::Result<Metadata> {
+        #[cfg(unix)]
+        return self.handle.metadata();
+        #[cfg(not(unix))]
+        check_directory(&self.path)
+    }
+
+    pub(super) fn names(&self) -> io::Result<Vec<String>> {
+        #[cfg(unix)]
+        {
+            let mut names = Vec::new();
+            for entry in fs::Dir::read_from(&self.handle)? {
+                let entry = entry?;
+                let name = entry.file_name().to_bytes();
+                if name != b"." && name != b".." {
+                    names.push(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+            Ok(names)
+        }
+        #[cfg(not(unix))]
+        {
+            check_directory(&self.path)?;
+            fs_err::read_dir(&self.path)?
+                .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+                .collect()
+        }
+    }
+
+    pub(super) fn file(&self, name: &str) -> io::Result<File> {
+        self.open_file(name, false, false)
+    }
+
+    pub(super) fn create(&self, name: &str) -> io::Result<File> {
+        self.open_file(name, true, false)
+    }
+
+    pub(super) fn append(&self, name: &str) -> io::Result<File> {
+        self.open_file(name, false, true)
+    }
+
+    fn open_file(&self, name: &str, create: bool, append: bool) -> io::Result<File> {
+        #[cfg(unix)]
+        let file = {
+            let flags = if create {
+                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY
+            } else if append {
+                OFlags::APPEND | OFlags::WRONLY
+            } else {
+                OFlags::RDONLY
+            };
+            File::from(fs::openat(
+                &self.handle,
+                name,
+                flags | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::RUSR | Mode::WUSR,
+            )?)
+        };
+        #[cfg(not(unix))]
+        let file = {
+            check_directory(&self.path)?;
+            let mut options = std::fs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            options
+                .read(!create)
+                .write(create)
+                .append(append)
+                .create_new(create)
+                .open(self.path.join(name))?
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || linked(&meta) {
+            return Err(io::Error::other("expected a regular cache file"));
+        }
+        Ok(file)
+    }
+
+    pub(super) fn remove(&self, name: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        return Ok(fs::unlinkat(&self.handle, name, AtFlags::empty())?);
+        #[cfg(not(unix))]
+        fs_err::remove_file(self.path.join(name))
+    }
+
+    /// Publish only completed files. An existing child must itself be
+    /// an ordinary file, including when it occupies a valid key's name.
+    pub(super) fn replace(
+        &self,
+        name: &str,
+        write: impl FnOnce(File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let nonce = RandomState::new().hash_one(name);
+        let temp = format!(".prose-{nonce:016x}.tmp");
+        let file = self.create(&temp)?;
+        let result = write(file).and_then(|()| self.rename(&temp, name));
+        if result.is_err() {
+            let _ = self.remove(&temp);
+        }
+        result
+    }
+
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        if let Err(error) = self.file(to)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+        #[cfg(unix)]
+        return Ok(fs::renameat(&self.handle, from, &self.handle, to)?);
+        #[cfg(not(unix))]
+        fs_err::rename(self.path.join(from), self.path.join(to))
+    }
+}
+
+#[cfg(unix)]
+const DIRECTORY: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOFOLLOW);
+
+fn linked(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.is_file() && meta.nlink() != 1 {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.is_symlink()
+}
+
+pub(super) fn check_directory(path: &Path) -> io::Result<Metadata> {
+    let meta = fs_err::symlink_metadata(path)?;
+    if !meta.is_dir() || linked(&meta) {
+        return Err(io::Error::other(format!(
+            "unsafe cache directory: {}",
+            path.display()
+        )));
+    }
+    Ok(meta)
+}

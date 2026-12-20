@@ -8,7 +8,7 @@ description: "Covers the per-user cache, the `[cache]` keys, the `--no-cache` fl
 
 The cache is on by default, with the `[cache]` table tuning it, `--no-cache` bypassing it for one run, and `prose cache clean` emptying it.
 
-A `prose format` run that rewrites a file stores no entry under the key of the bytes it replaces, because the rewrite changes them. When the run settled, it stores an entry under the rewrite-anchored key of the bytes it wrote, so that file's next `prose format` hits as well. Where the last trip landed no edit (*excluding a trip whose edits cancel out*), a settled plain `prose format` also stores that unchanged entry under the as-written key of the landed bytes, whether the run rewrote the file or left it unchanged, so a following `prose check` hits the cache without running the pipeline again. A run with a `json`, `sarif`, or `github` output format stores no settled-output entry, and neither does one that hit the trip cap, reported an unstable output, wrote a notebook, or wrote syntax the configured `target-version` refuses. A file the run leaves unchanged also gets its rewrite-anchored entry, which is why a second `prose format` over an already-formatted tree hits on every file. The rewriting run records the key of the bytes it wrote in the generation's ledger, so a later `prose format` run whose eighth pass still edits those bytes raises the [**unstable-output**](/reference/cli#unstable-output) notice and names the rules editing them.
+A `prose format` run that rewrites a file stores no entry under the key of the bytes it replaces, because the rewrite changes them. When the run settled, it stores an entry under the rewrite-anchored key of the bytes it wrote, so that file's next `prose format` hits as well. Where the last trip landed no edit (*excluding a trip whose edits cancel out*), a settled plain `prose format` also stores that unchanged entry under the as-written key of the landed bytes, whether the run rewrote the file or left it unchanged, so a following `prose check` hits the cache without running the pipeline again. A run with a `json`, `sarif`, or `github` output format stores no settled-output entry, and neither does one that hit the trip cap, reported an unstable output, wrote a notebook, or wrote syntax the configured `target-version` refuses. A file the run leaves unchanged also gets its rewrite-anchored entry, which is why a second `prose format` over an already-formatted tree hits on every file. Immediately before replacing a file, *Prose* checks that the path still names the same file and that its bytes still match the input. If either changed, the run reports a conflict and leaves the editor's save in place. After a successful module rewrite, *Prose* records the key of the bytes it wrote in the generation's ledger, so a later `prose format` run whose eighth pass still edits those bytes raises the [**unstable-output**](/reference/cli#unstable-output) notice and names the rules editing them.
 
 ## Location
 
@@ -20,9 +20,15 @@ The cache lives per user, at a path that depends on the platform:
 | macOS | `~/Library/Caches/prose` |
 | Windows | `%LOCALAPPDATA%\prose` |
 
-Each entry is one file named by the 64-character lowercase hex form of its key, stored in `postcard` for small size and fast deserialization, inside a generation subdirectory named by a digest of the *Prose* version and the private entry-format version. One `ls` a level down shows the layout, and the [**LRU Eviction**](/architecture/cache#lru-eviction) section of the `Cache` Type page covers when an older generation is deleted.
+Each entry is one file named by the 64-character lowercase hex form of its key, stored in `postcard` for small size and fast deserialization, inside a generation subdirectory named `prose-` followed by 16 lowercase hex digits derived from the *Prose* version and the private entry-format version. One `ls` a level down shows the layout, and the [**LRU Eviction**](/architecture/cache#lru-eviction) section of the `Cache` Type page covers when an older generation is deleted.
 
-`PROSE_CACHE_DIR` overrides the platform default and is used exactly as given, with no subdirectory appended, so a CI runner or a test harness can pin the cache to a known path whatever the runner's home directory looks like. The platform default comes from the [`dirs`](https://docs.rs/dirs) crate, which reads `XDG_CACHE_HOME` on Linux.
+`PROSE_CACHE_DIR` selects the directory that holds the generations. Choose a real directory you control. *Prose* rejects a symlink, your home directory and the filesystem root. A formatting or checking run warns and continues without caching if it cannot open the cache.
+
+### Ownership and Migration
+
+*Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup requires both a recognized generation name and a valid marker. It leaves links, unknown files and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place.
+
+Older releases left unmarked directories or loose entries. A new release starts with a cold cache and builds its own generation as you work. To reclaim old space, stop older *Prose* processes and review the old files before removing only those you can identify as disposable. Leave uncertain files in place. Never add a marker by hand or run an older release's cleanup against a shared directory. If a generation name is already in use without a valid marker, choose a fresh directory with `PROSE_CACHE_DIR`.
 
 ## Configuration
 
@@ -50,7 +56,7 @@ prose format --no-cache src/
 
 ## `prose cache clean`
 
-`prose cache clean` deletes every entry, along with any `.tmp` file an interrupted insert left, and prints the bytes freed and the number of entries deleted.
+`prose cache clean` removes keyed files, the `own-output` ledger and temporary files named `.prose-<16 lowercase hex digits>.tmp` in owned generations. It prints the number of files removed and the bytes freed.
 
 ```bash
 $ prose cache clean
@@ -61,7 +67,7 @@ It exits `0` on success and `4` on a permission or filesystem failure, with the 
 
 ## `prose cache compact`
 
-`prose cache compact` runs the eviction pass immediately, evicting entries from a cache past its `[cache] max-size-mib` or `max-entries` cap and printing the bytes and entries it removed. Eviction otherwise runs only at the end of a run over paths that wrote an entry, so a project that lowers a cap sees the new cap take effect only after the next such run, or after `compact`.
+`prose cache compact` runs the eviction pass immediately, evicting entries from a cache past its `[cache] max-size-mib` or `max-entries` cap and printing the bytes and entries it removed. Eviction otherwise runs at the end of a run over paths that wrote an entry, even if writing or flushing the output failed, so a project that lowers a cap sees the new cap take effect only after the next such run, or after `compact`.
 
 ```bash
 $ prose cache compact
