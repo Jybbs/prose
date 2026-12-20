@@ -34,7 +34,19 @@ pub(super) fn handle_request(
             // unused, the rewrite reading the `[tool.prose]` config alone.
             let uri = &params.text_document.uri;
             let doc = documents.get(uri);
-            let config = doc.map(|doc| configs.resolve(uri, &doc.text));
+            let config = match doc.map(|doc| configs.resolve(uri, &doc.text)).transpose() {
+                Ok(config) => config,
+                Err(error) => {
+                    return send(
+                        connection,
+                        Message::Response(Response::new_err(
+                            id,
+                            ErrorCode::RequestFailed as i32,
+                            format!("{error:#}"),
+                        )),
+                    );
+                }
+            };
             let Formatted { edits, settled } =
                 doc.zip(config.as_ref())
                     .map_or_else(Formatted::default, |(doc, config)| {

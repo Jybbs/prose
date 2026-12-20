@@ -89,9 +89,14 @@ fn publish(
 ) -> anyhow::Result<()> {
     let doc = documents.get(uri);
     let diagnostics = doc
-        .map(|doc| {
-            let config = configs.resolve(uri, &doc.text);
-            analysis::diagnostics(&doc.text, source_type_of(uri), encoding, &config)
+        .map(|doc| match configs.resolve(uri, &doc.text) {
+            Ok(config) => analysis::diagnostics(&doc.text, source_type_of(uri), encoding, &config),
+            Err(error) => vec![lsp_types::Diagnostic {
+                message: format!("{error:#}"),
+                severity: Some(lsp_types::DiagnosticSeverity::ERROR),
+                source: Some("prose".to_owned()),
+                ..Default::default()
+            }],
         })
         .unwrap_or_default();
     let params = PublishDiagnosticsParams {
