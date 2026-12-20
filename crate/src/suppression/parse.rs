@@ -18,6 +18,12 @@ pub(super) struct Directives {
     pub(super) skip: Option<Named>,
 }
 
+impl Directives {
+    pub(super) fn any(&self) -> bool {
+        self.ignore.is_some() || self.region.is_some() || self.skip.is_some()
+    }
+}
+
 /// Each `#` chunk of `comment`, its range within the comment with its
 /// trailing whitespace left out, beside whether it is a skip directive.
 /// A `#` opening nothing but whitespace joins the chunk after it, so
@@ -89,8 +95,7 @@ pub(crate) fn is_pragma_comment(comment: &str) -> bool {
 
 /// True when `comment` is a recognized format or lint directive.
 pub(crate) fn is_directive_comment(comment: &str) -> bool {
-    let found = directives(comment);
-    found.ignore.is_some() || found.region.is_some() || found.skip.is_some()
+    directives(comment).any()
 }
 
 /// True when a `#` chunk of `comment` reads `prose: keep`, the marker

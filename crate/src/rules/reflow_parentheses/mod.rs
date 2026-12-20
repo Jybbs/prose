@@ -26,6 +26,7 @@ use std::{
 };
 
 use ruff_diagnostics::{Edit, SourceMap};
+use ruff_source_file::UniversalNewlines;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -263,20 +264,13 @@ impl ReflowSpanningParentheses {
         let Some(landed) = source.edited(padded) else {
             return pairs;
         };
-        let row = |source: &Source, group: &[Edit]| {
-            group.first().map(|edit| {
-                source.text()[..edit.start().to_usize()]
-                    .matches('\n')
-                    .count()
-            })
-        };
-        let kept: FxHashSet<Option<usize>> = prepared_groups(&self.pairs, &landed)
-            .iter()
-            .map(|group| row(&landed, group))
-            .collect();
+        let padded = prepared_groups(&self.pairs, &landed);
+        let kept: FxHashSet<_> = group_rows(landed.text(), &padded).into_iter().collect();
+        let rows = group_rows(source.text(), &pairs);
         pairs
             .into_iter()
-            .filter(|group| kept.contains(&row(source, group)))
+            .zip(rows)
+            .filter_map(|(group, row)| kept.contains(&row).then_some(group))
             .collect()
     }
 
@@ -320,6 +314,32 @@ impl ReflowSpanningParentheses {
             span,
         )]
     }
+}
+
+/// Resolve each first edit in one forward pass over the physical
+/// lines. The groups may arrive out of order, and this comparison
+/// alone need not initialize the source file's line index.
+fn group_rows(text: &str, groups: &[Vec<Edit>]) -> Vec<Option<usize>> {
+    let mut starts: Vec<_> = groups
+        .iter()
+        .enumerate()
+        .filter_map(|(i, group)| group.first().map(|edit| (edit.start(), i)))
+        .collect();
+    starts.sort_unstable();
+    let mut ends = text
+        .universal_newlines()
+        .filter(|line| line.line_ending().is_some())
+        .map(|line| line.full_end())
+        .peekable();
+    let mut rows = vec![None; groups.len()];
+    let mut row = 0;
+    for (start, i) in starts {
+        while ends.next_if(|&end| end <= start).is_some() {
+            row += 1;
+        }
+        rows[i] = Some(row);
+    }
+    rows
 }
 
 impl Rule for ReflowSpanningParentheses {
@@ -790,6 +810,29 @@ mod tests {
             } else {
                 second.apply(&parse(src))
             }
+        );
+    }
+
+    #[rstest]
+    #[case("\n")]
+    #[case("\r\n")]
+    #[case("\r")]
+    fn padded_pairs_match_by_physical_row(#[case] newline: &str) {
+        let text = format!("α{newline}bc{newline}d{newline}");
+        let at = |needle: &str| {
+            let start = TextSize::try_from(text.find(needle).expect("needle")).expect("offset");
+            Edit::insertion(" ".to_owned(), start)
+        };
+        let groups = vec![
+            vec![at("d")],
+            vec![at("α"), at("c")],
+            vec![],
+            vec![at("c")],
+            vec![at("b")],
+        ];
+        assert_eq!(
+            group_rows(&text, &groups),
+            [Some(2), Some(0), None, Some(1), Some(1)]
         );
     }
 

@@ -454,3 +454,38 @@ fn whitespace_tolerant_canonical_and_compact_forms_parse_identically(#[case] rul
     );
     assert!(canonical_map.is_lint_suppressed_at(line(0), rule));
 }
+
+#[test]
+fn indexed_queries_match_the_original_nested_and_adjacent_directives() {
+    let text = concat!(
+        "a = (\n",
+        "    1  # prose: skip[align-equals]\n",
+        "    + 2\n",
+        ")  # prose: skip[alphabetize-siblings]\n",
+        "b = 3  # prose: skip[alphabetize-siblings]\n",
+        "# prose: off\n",
+        "c = 4\n",
+        "# prose: on\n",
+        "d = 5  # prose: skip[unknown-rule]\n",
+    );
+    let source = parse(text);
+    let map = source.suppression_map();
+    let close = text.find("# prose: on").expect("close") as u32;
+    for start in 0..text.len() as u32 {
+        for end in [start, start + 1, text.len() as u32] {
+            let query = range(start, end);
+            let skips = || {
+                map.skips()
+                    .iter()
+                    .filter(|(span, _)| span.ordering(query).is_eq())
+            };
+            assert_eq!(map.skipped(query), skips().next().is_some());
+            for rule in [AlignEquals::SLUG, AlphabetizeSiblings::SLUG] {
+                let expected = map.intersects(query)
+                    || query.contains(close.into())
+                    || skips().any(|(_, skip)| skip.named.entry.matches(rule));
+                assert_eq!(map.pins(query, rule), expected, "{query:?}");
+            }
+        }
+    }
+}

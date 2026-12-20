@@ -24,7 +24,7 @@ use crate::{
     primitives::{range::overlaps, reserve::Weave, slots::item_covering, splice::enclosing_window},
     rules::RuleId,
     source::Source,
-    suppression::{SuppressionMap, has_directive_comment},
+    suppression::{SuppressionMap, is_directive_comment},
 };
 
 /// The splice plan for a rule's edits: either a direct range-shift over
@@ -579,7 +579,7 @@ fn spliced_comments(
         for token in &window.fresh {
             if token.kind() == TokenKind::Comment {
                 let range = token.range();
-                if !any_fresh_directive && has_directive_comment(&text[range]) {
+                if !any_fresh_directive && is_directive_comment(&text[range]) {
                     any_fresh_directive = true;
                 }
                 out.push(range);

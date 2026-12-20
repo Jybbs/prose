@@ -11,12 +11,12 @@
 //! shortcut lets the pipeline skip rule execution entirely when an
 //! unmatched off precedes every statement.
 
-use itertools::Itertools;
 use ruff_notebook::CellOffsets;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_trivia::{CommentLinePosition, CommentRanges, SuppressionKind};
 use ruff_source_file::{LineRanges, OneIndexed, SourceFile};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
+use rustc_hash::FxHashMap;
 
 use crate::{
     primitives::range::{merged_spans, overlaps},
@@ -35,19 +35,16 @@ pub(crate) use parse::{is_directive_comment, is_keep_marker, is_pragma_comment};
 /// suppresses and every `# prose: ignore` directive with the line it
 /// sits on. An off region suppresses rewrites and lint diagnostics
 /// alike, whereas a skip span suppresses rewrites alone and leaves lints
-/// to the `ignore` directives. `closes` holds the line start of each
-/// `# prose: on` that closes a region, and `listed` the position in
-/// `skips` of each skip naming its rules. Span queries run in O(log n)
-/// against `spans` and `skip_spans`, O(n) against the listed skips,
-/// every skip for `skipped`, and `closes`, and O(log n) per line
-/// against `ignores`.
+/// to the ignore directives. The original directives stay in source
+/// order for auditing. Disjoint indexes answer overlap queries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SuppressionMap {
     closes: Vec<TextSize>,
     file_suppressed: bool,
     has_directive_comments: bool,
     ignores: Vec<(OneIndexed, Directive)>,
-    listed: Vec<usize>,
+    listed: FxHashMap<RuleId, Vec<TextRange>>,
+    all_skips: Vec<TextRange>,
     skip_spans: Vec<TextRange>,
     skips: Vec<(TextRange, Directive)>,
     spans: Vec<TextRange>,
@@ -76,9 +73,7 @@ impl SuppressionMap {
         for range in comments {
             let comment = &source_text[range];
             let found = directives(comment);
-            if found.region.is_some() || found.skip.is_some() || found.ignore.is_some() {
-                has_directive_comments = true;
-            }
+            has_directive_comments |= found.any();
             if let Some(kind) = found.region
                 && CommentLinePosition::for_range(range, source_text).is_own_line()
             {
@@ -122,7 +117,8 @@ impl SuppressionMap {
             file_suppressed,
             has_directive_comments,
             ignores,
-            listed: Vec::new(),
+            listed: FxHashMap::default(),
+            all_skips: Vec::new(),
             skip_spans: Vec::new(),
             skips,
             spans: merged_spans(spans),
@@ -132,11 +128,17 @@ impl SuppressionMap {
 
     /// This map with `listed` and `skip_spans` derived from its skips.
     fn indexed(mut self) -> Self {
-        self.listed = self
-            .skips
-            .iter()
-            .positions(|(_, skip)| matches!(skip.named.entry, RuleEntry::Specific(_)))
-            .collect();
+        self.all_skips = skip_index(self.skips.iter().map(|(span, _)| *span).collect());
+        for (span, skip) in &self.skips {
+            if let RuleEntry::Specific(rules) = &skip.named.entry {
+                for rule in rules {
+                    self.listed.entry(*rule).or_default().push(*span);
+                }
+            }
+        }
+        for spans in self.listed.values_mut() {
+            *spans = skip_index(std::mem::take(spans));
+        }
         self.skip_spans = merged_spans(
             self.skips
                 .iter()
@@ -209,16 +211,17 @@ impl SuppressionMap {
     /// region.
     pub(crate) fn pins<R: Ranged>(&self, ranged: R, rule: RuleId) -> bool {
         let range = ranged.range();
-        self.suppresses(range, rule) || self.closes.iter().any(|&close| range.contains(close))
+        self.suppresses(range, rule)
+            || self
+                .closes
+                .get(self.closes.partition_point(|&close| close < range.start()))
+                .is_some_and(|&close| range.contains(close))
     }
 
     /// Returns `true` when the span of a skip directive, whatever rules
     /// it names, overlaps `ranged`.
     pub(crate) fn skipped<R: Ranged>(&self, ranged: R) -> bool {
-        let range = ranged.range();
-        self.skips
-            .iter()
-            .any(|(span, _)| span.ordering(range).is_eq())
+        overlaps(ranged.range(), &self.all_skips)
     }
 
     /// Every skip directive beside the span it suppresses, in source
@@ -234,18 +237,26 @@ impl SuppressionMap {
         let range = ranged.range();
         overlaps(range, &self.spans)
             || overlaps(range, &self.skip_spans)
-            || self.listed.iter().any(|&index| {
-                let (span, skip) = &self.skips[index];
-                span.ordering(range).is_eq() && skip.named.entry.matches(rule)
-            })
+            || self
+                .listed
+                .get(&rule)
+                .is_some_and(|spans| overlaps(range, spans))
     }
 }
 
-/// True where `comment` parses as any suppression directive, whether
-/// region, skip, or ignore.
-pub(crate) fn has_directive_comment(comment: &str) -> bool {
-    let found = directives(comment);
-    found.region.is_some() || found.skip.is_some() || found.ignore.is_some()
+/// Logical-line skips can enclose earlier physical-line skips. Merge
+/// overlaps but keep adjacent spans separate so an empty query at
+/// their shared boundary still misses both.
+fn skip_index(mut spans: Vec<TextRange>) -> Vec<TextRange> {
+    spans.sort_unstable_by_key(Ranged::start);
+    spans.dedup_by(|next, prev| {
+        let overlaps = next.start() < prev.end();
+        if overlaps {
+            *prev = prev.cover(*next);
+        }
+        overlaps
+    });
+    spans
 }
 
 /// The offset an unmatched `# prose: off` opened at `start` closes at,

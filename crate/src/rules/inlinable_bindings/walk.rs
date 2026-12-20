@@ -8,7 +8,11 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{TextRange, TextSize};
 
-use super::{effects::Effects, guards::guarded_regions, *};
+use super::{
+    effects::{Effects, Regions},
+    guards::guarded_regions,
+    *,
+};
 use crate::primitives::{inline::rows_within, walk::any_over_stmts};
 
 pub(super) struct Visitor<'a> {
@@ -25,8 +29,7 @@ impl Visitor<'_> {
         &self,
         binding: BindingId,
         effects: &Effects,
-        guards: &[TextRange],
-        scope: &Stmt,
+        guards: &Regions<()>,
     ) -> Option<Diagnostic> {
         if !matches!(
             self.analysis.binding_kinds(binding),
@@ -45,15 +48,11 @@ impl Visitor<'_> {
             return None;
         }
         let write = self.analysis.first_write_offset(binding);
-        if guards
-            .iter()
-            .any(|guard| guard.contains(read) != guard.contains(write))
-        {
+        if guards.innermost(read) != guards.innermost(write) {
             return None;
         }
         let (range, value) = self.replacement(binding, write)?;
-        let rebinds = self.analysis.writes_of_names_read_within(scope, range);
-        if effects.between(range, read, rebinds) || self.overflows(read, name, &value) {
+        if effects.between(range, read) || self.overflows(read, name, &value) {
             return None;
         }
         Some(Diagnostic::lint(
@@ -69,10 +68,10 @@ impl Visitor<'_> {
         if body_uses_scope_modifier(body) {
             return;
         }
-        let effects = Effects::read(body);
-        let guards = guarded_regions(body);
+        let effects = Effects::read(stmt, self.analysis);
+        let guards = Regions::from(guarded_regions(body));
         for binding in self.analysis.bindings_in_scope(stmt) {
-            if let Some(diagnostic) = self.candidate(binding, &effects, &guards, stmt) {
+            if let Some(diagnostic) = self.candidate(binding, &effects, &guards) {
                 self.diagnostics.push(diagnostic);
             }
         }
