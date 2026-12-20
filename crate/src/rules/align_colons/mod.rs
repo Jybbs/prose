@@ -11,10 +11,7 @@
 
 use itertools::Itertools;
 use ruff_diagnostics::Edit;
-use ruff_python_ast::{
-    Expr,
-    visitor::{Visitor, walk_expr, walk_stmt},
-};
+use ruff_python_ast::{Expr, helpers::any_over_body};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
@@ -111,37 +108,11 @@ impl Rule for AlignColons {
 /// spanning rows, the only dict shape that can hold edits emitted by
 /// `align-colons`.
 fn has_multiline_dict(source: &Source) -> bool {
-    struct Finder<'a> {
-        found: bool,
-        source: &'a Source,
-    }
-    impl<'a> Visitor<'a> for Finder<'a> {
-        fn visit_expr(&mut self, expr: &'a Expr) {
-            if self.found {
-                return;
-            }
-            if let Expr::Dict(dict) = expr
-                && !dict.items.is_empty()
-                && self.source.contains_line_break(dict.range())
-            {
-                self.found = true;
-                return;
-            }
-            walk_expr(self, expr);
-        }
-
-        fn visit_stmt(&mut self, stmt: &'a ruff_python_ast::Stmt) {
-            if !self.found {
-                walk_stmt(self, stmt);
-            }
-        }
-    }
-    let mut finder = Finder {
-        found: false,
-        source,
-    };
-    finder.visit_body(&source.ast().body);
-    finder.found
+    source.text().contains('{')
+        && any_over_body(
+            &source.ast().body,
+            |expr| matches!(expr, Expr::Dict(dict) if !dict.items.is_empty() && source.contains_line_break(dict.range())),
+        )
 }
 
 /// Walks the `:` contexts, recording the span of each dict whose entries
@@ -202,10 +173,14 @@ mod tests {
     #[test]
     fn dict_padding_skips_dict_free_sources_and_docstrings() {
         let rule = AlignColons::from_config(&Config::default());
-        let no_dicts = parse(
+        assert!(
+            rule.dict_padding(&parse("x: int = 1\nyyy: int = 2\n"))
+                .is_empty()
+        );
+        let single_line = parse(
             "def f(a: int, bbb: str):\n    \"\"\"Doc.\n\n    Args:\n        x: one\n        yy: two\n    \"\"\"\n    return {'k': 1}\n",
         );
-        assert!(rule.dict_padding(&no_dicts).is_empty());
+        assert!(rule.dict_padding(&single_line).is_empty());
 
         let with_dict = parse(
             "def f():\n    \"\"\"Doc.\n\n    Args:\n        x: one\n        yy: two\n    \"\"\"\n    return {\n        'a': 1,\n        'bbb': 2,\n    }\n",

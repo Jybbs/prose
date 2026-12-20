@@ -17,7 +17,6 @@ use ruff_python_ast::{
 };
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use rustc_hash::FxHashMap;
 #[cfg(test)]
 use rustc_hash::FxHashSet;
 
@@ -44,7 +43,7 @@ mod measure;
 mod visit;
 
 use measure::Measure;
-use visit::ReserveVisitor;
+use visit::{ReserveVisitor, Rows};
 
 /// The table a splice carries into the source it produced: the runs
 /// the edit could not reach, moved to where the woven text holds them,
@@ -384,9 +383,6 @@ impl Reservations {
     ) -> ReserveVisitor<'src, 'm> {
         let mut visitor = ReserveVisitor {
             colons: Vec::new(),
-            has_cap: self
-                .settings
-                .is_some_and(|settings| settings.line_length().is_some()),
             measure,
             reform,
             rule: self.rule,
@@ -396,7 +392,6 @@ impl Reservations {
             source,
             stmt: source.module_range(),
             stranding: self.stranding,
-            values: FxHashMap::default(),
             whole: Vec::new(),
         };
         visitor.visit_body(&source.ast().body);
@@ -438,166 +433,88 @@ impl Reservations {
             let start = member.rewritten_value_gap(source)?.end();
             Some((start, source.column_of(start)))
         };
-        let value = |(start, column): (TextSize, usize)| {
-            let &(expr, parent) = visitor.values.get(&start)?;
-            Some((expr, parent, column))
-        };
-        let line_length = settings.line_length();
-        for (index, run) in visitor.runs.iter().enumerate() {
-            let candidate = aligner::is_alignment_candidate(&run.members);
-            if run.candidate && !candidate {
-                continue;
+        let mut seat = |run: usize,
+                        member: aligner::Member,
+                        (start, at): (TextSize, usize),
+                        column: usize,
+                        seated: &mut aligner::Widenings| {
+            let columns = (column + aligner::VALUE_OFFSET).cast_signed() - at.cast_signed();
+            let carried = member.rows_moved_by(source, columns);
+            for row in &carried {
+                seated.seat_row(row.start(), columns);
+                widenings.push((run, (row.start(), TextRange::empty(row.start()), columns)));
             }
-            if !candidate {
+            shifts.extend(
+                std::iter::once(start)
+                    .chain(carried.iter().map(Ranged::start))
+                    .map(|from| Shift {
+                        columns,
+                        run,
+                        span: source.row_tail(from),
+                    }),
+            );
+        };
+        for (index, run) in visitor.runs.iter().enumerate() {
+            let body = matches!(run.rows, Rows::Statements(_));
+            let colon = |member: aligner::Member| {
+                colons.get(&member.line_start).copied().unwrap_or_default()
+            };
+            if !aligner::is_alignment_candidate(&run.members) {
+                // Parameter defaults align only in a shared column.
+                if matches!(run.rows, Rows::Parameters(_)) {
+                    continue;
+                }
                 for &member in &run.members {
-                    let Some((start, at)) = place(member) else {
-                        continue;
-                    };
-                    let shift = if run.body {
-                        colons
-                            .get(&member.line_start)
-                            .map_or(0, |colon| colon.shift)
-                    } else {
-                        0
-                    };
-                    let column = member.baseline
-                        + member.settled_width.saturating_add_signed(shift)
-                        + settings.suffix_len(1);
-                    let columns = (column + aligner::VALUE_OFFSET).cast_signed() - at.cast_signed();
-                    let carried = member.rows_moved_by(source, columns);
-                    for row in &carried {
-                        seated.seat_row(row.start(), columns);
-                        widenings.push((
-                            base + index,
-                            (row.start(), TextRange::empty(row.start()), columns),
-                        ));
+                    if let Some(at) = place(member) {
+                        let shift = if body { colon(member).shift } else { 0 };
+                        let column = member.baseline
+                            + member.settled_width.saturating_add_signed(shift)
+                            + settings.suffix_len(1);
+                        seat(base + index, member, at, column, &mut seated);
                     }
-                    shifts.extend(
-                        std::iter::once(start)
-                            .chain(carried.iter().map(Ranged::start))
-                            .map(|from| Shift {
-                                columns,
-                                run: base + index,
-                                span: source.row_tail(from),
-                            }),
-                    );
                 }
                 continue;
             }
-            let placed: Vec<Option<(TextSize, usize)>> =
-                run.members.iter().map(|&m| place(m)).collect();
-            let columns = if let Some(cap_len) = line_length {
-                let values: Vec<_> = placed.iter().map(|&at| at.and_then(value)).collect();
-                if run.body {
-                    let member_colons: Vec<aligner::Statement> = run
-                        .members
+            let placed: Vec<_> = run.members.iter().copied().map(place).collect();
+            let value = |(start, column)| {
+                let (expr, parent) = run.rows.value(start)?;
+                Some((expr, parent, column))
+            };
+            let columns = if body {
+                let statements: Vec<_> = run.members.iter().copied().map(colon).collect();
+                aligner::breaking_columns(
+                    source,
+                    &run.members,
+                    settings,
+                    &seated,
+                    &statements,
+                    |i, can_overflow| {
+                        placed[i].and_then(value).map_or_else(
+                            Default::default,
+                            |(expr, parent, column)| {
+                                measure.statement_layout(expr, parent, column, can_overflow)
+                            },
+                        )
+                    },
+                )
+            } else {
+                let joined = if settings.has_cap() {
+                    placed
                         .iter()
-                        .map(|member| colons.get(&member.line_start).copied().unwrap_or_default())
-                        .collect();
-                    let widest = run
-                        .members
-                        .iter()
-                        .zip(&member_colons)
-                        .map(|(member, colon)| {
-                            member.settled_width.saturating_add_signed(colon.shift)
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    let widest_op = run
-                        .members
-                        .iter()
-                        .map(|member| member.op_width)
-                        .max()
-                        .unwrap_or(0);
-                    let mut joined = Vec::with_capacity(run.members.len());
-                    let mut statements = Vec::with_capacity(run.members.len());
-                    for ((&found, &member), &colon) in
-                        values.iter().zip(&run.members).zip(&member_colons)
-                    {
-                        let shifted = member.with_settled_width(
-                            member.settled_width.saturating_add_signed(colon.shift),
-                        );
-                        let max_pad = settings.buffer()
-                            + (widest - shifted.settled_width)
-                            + (widest_op - member.op_width);
-                        let (joined_width, row) = match found {
-                            Some((expr, parent, column)) => {
-                                measure.statement_layout(expr, parent, column, |code| {
-                                    aligner::emitted_code_width(
-                                        source,
-                                        shifted,
-                                        settings,
-                                        &seated,
-                                        code,
-                                        colon.shift,
-                                    )
-                                    .is_some_and(|emitted| emitted + max_pad > cap_len)
-                                })
-                            }
-                            None => (None, None),
-                        };
-                        joined.push(joined_width);
-                        statements.push(aligner::Statement {
-                            breaks: row.map(|(breaks, _)| breaks),
-                            holds: colon.holds || row.is_some_and(|(_, inside)| inside),
-                            shift: colon.shift,
-                        });
-                    }
-                    aligner::breaking_columns(
-                        source,
-                        &run.members,
-                        settings,
-                        &seated,
-                        &joined,
-                        &statements,
-                    )
-                } else {
-                    let joined: Vec<Option<usize>> = values
-                        .iter()
-                        .map(|&found| {
-                            let (expr, parent, column) = found?;
+                        .map(|&at| {
+                            let (expr, parent, column) = at.and_then(value)?;
                             measure.joined(expr, parent, column)
                         })
-                        .collect();
-                    aligner::operator_columns(source, &run.members, settings, &seated, &joined)
-                }
-            } else if run.body {
-                let shifted: Vec<aligner::Member> = run
-                    .members
-                    .iter()
-                    .map(|&member| {
-                        let shift = colons
-                            .get(&member.line_start)
-                            .map_or(0, |colon| colon.shift);
-                        member.with_settled_width(member.settled_width.saturating_add_signed(shift))
-                    })
-                    .collect();
-                aligner::operator_columns(source, &shifted, settings, &seated, &[])
-            } else {
-                aligner::operator_columns(source, &run.members, settings, &seated, &[])
-            };
-            for ((&placed, member), column) in placed.iter().zip(&run.members).zip(columns) {
-                let Some((start, at)) = placed else {
-                    continue;
+                        .collect()
+                } else {
+                    Vec::new()
                 };
-                let columns = (column + aligner::VALUE_OFFSET).cast_signed() - at.cast_signed();
-                let carried = member.rows_moved_by(source, columns);
-                for row in &carried {
-                    seated.seat_row(row.start(), columns);
-                    widenings.push((
-                        base + index,
-                        (row.start(), TextRange::empty(row.start()), columns),
-                    ));
+                aligner::operator_columns(source, &run.members, settings, &seated, &joined)
+            };
+            for ((at, &member), column) in placed.into_iter().zip(&run.members).zip(columns) {
+                if let Some(at) = at {
+                    seat(base + index, member, at, column, &mut seated);
                 }
-                shifts.extend(
-                    std::iter::once(start)
-                        .chain(carried.iter().map(Ranged::start))
-                        .map(|from| Shift {
-                            columns,
-                            run: base + index,
-                            span: source.row_tail(from),
-                        }),
-                );
             }
         }
         shifts.sort_unstable_by_key(Ranged::start);
@@ -886,7 +803,7 @@ impl Scope {
     /// own scope where it holds no member.
     fn of(run: &visit::Run) -> Self {
         Self {
-            body: run.body,
+            body: matches!(run.rows, Rows::Statements(_)),
             seated: run.seated,
             span: run
                 .members
@@ -1088,6 +1005,23 @@ mod tests {
     }
 
     #[test]
+    fn columns_align_uncapped_statement_and_keyword_runs() {
+        let reservations = Reservations::new(
+            RuleId::from("align-equals"),
+            Some(aligner::Settings::aligned(MaxShift::default())),
+            &Config::default(),
+        );
+        let text = "a = 1\nbbb = f(\n    x=1,\n    yyy=2,\n)\n";
+        let source = parse(text);
+        let columns = reservations.columns(&source);
+        let landed: Vec<usize> = [4, 12, 21, 32]
+            .iter()
+            .map(|&offset| columns.column_in(&source, TextSize::new(offset)))
+            .collect();
+        assert_eq!(landed, vec![6, 6, 10, 10]);
+    }
+
+    #[test]
     fn columns_break_open_a_hand_wrapped_call_whose_joined_row_overflows_the_column() {
         // Rejoined, `fontlist`'s call reaches 75 columns where it stands
         // and 82 padded to `font_name_title`'s column, past a cap of 80,
@@ -1165,6 +1099,19 @@ mod tests {
     }
 
     #[test]
+    fn columns_buffer_a_single_assignment_and_align_nested_keywords() {
+        let text = "before()\r\nx=outer(inner(\r\n    α=1,\r\n    longer=2,\r\n    a=3, b=4,\r\n))\r\nafter()\r\n";
+        let source = parse(text);
+        let columns = capped(88).equals_reservations().columns(&source);
+        let column = |needle| columns.column_in(&source, crate::testing::at(text, needle).start());
+        assert_eq!(column("outer"), 4);
+        assert_eq!(column("1"), 13);
+        assert_eq!(column("2"), 13);
+        assert_eq!(column("3"), 6);
+        assert_eq!(column("4"), 11);
+    }
+
+    #[test]
     fn columns_count_a_keyword_the_rule_widens_on_the_same_line() {
         // Aligning `x` to `longer` lands its line on 15 columns, inside
         // a cap of 16 until the stacked `k=1` keyword the rule buffers
@@ -1196,6 +1143,32 @@ mod tests {
         // below it and `a`'s value follows `cccc`'s to column 7.
         let text = "a = 1\nb = frob(first,\n         second)\ncccc = 2\n";
         assert_eq!(landed(text, 88, &[4]), vec![7]);
+    }
+
+    #[test]
+    fn columns_find_parenthesized_defaults_across_parameter_kinds() {
+        let source = parse(
+            "def f(\n    a: int = (1),\n    /,\n    b: int = (2),\n    *,\n    c: int = (3),\n): pass\n",
+        );
+        let reservations = capped(88).equals_reservations();
+        reservations.measured(&source, |measure| {
+            let visitor = reservations.collected(&source, measure, None, &[]);
+            let values: Vec<_> = visitor
+                .runs
+                .iter()
+                .flat_map(|run| {
+                    run.members.iter().map(|member| {
+                        let start = member
+                            .rewritten_value_gap(&source)
+                            .expect("default gap")
+                            .end();
+                        let (expr, parent) = run.rows.value(start).expect("default");
+                        source.slice(source.paren_aware_range(expr.into(), parent))
+                    })
+                })
+                .collect();
+            assert_eq!(values, ["(1)", "(2)", "(3)"]);
+        });
     }
 
     #[rstest]
@@ -1406,22 +1379,5 @@ mod tests {
                 .keyword_value_column(indent, name),
             Some(expected),
         );
-    }
-
-    #[test]
-    fn columns_align_uncapped_statement_and_keyword_runs() {
-        let reservations = Reservations::new(
-            RuleId::from("align-equals"),
-            Some(aligner::Settings::aligned(MaxShift::default())),
-            &Config::default(),
-        );
-        let text = "a = 1\nbbb = f(\n    x=1,\n    yyy=2,\n)\n";
-        let source = parse(text);
-        let columns = reservations.columns(&source);
-        let landed: Vec<usize> = [4, 12, 21, 32]
-            .iter()
-            .map(|&offset| columns.column_in(&source, TextSize::new(offset)))
-            .collect();
-        assert_eq!(landed, vec![6, 6, 10, 10]);
     }
 }

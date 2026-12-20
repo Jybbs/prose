@@ -392,6 +392,23 @@ mod tests {
     }
 
     #[rstest]
+    #[case::end("")]
+    #[case::blank_line("\ny = 2\n")]
+    #[case::other_statement("pass\n")]
+    #[case::held("y = 2  # prose: skip\nz = 3\n")]
+    fn line_adjacent_groups_defer_the_join_until_a_row_can_extend(#[case] tail: &str) {
+        let source = parse(&format!("x = f(a,\n      b)\n{tail}"));
+        let groups = line_adjacent_groups(
+            &source,
+            source.adjacent_rows(&source.ast().body),
+            RuleId::from("align-equals"),
+            |_| panic!("no following row needs the multiline width"),
+            |s| s.as_assign_stmt().map(|_| ()),
+        );
+        assert!(!groups.is_empty());
+    }
+
+    #[rstest]
     #[case::closing(false, vec![1, 1])]
     #[case::joined(true, vec![2])]
     fn line_adjacent_groups_extend_a_run_past_a_statement_joins_names(
