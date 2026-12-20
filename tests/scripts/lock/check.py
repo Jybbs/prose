@@ -11,7 +11,7 @@ from subprocess      import CompletedProcess, run
 ROOT  = Path(__file__).resolve().parents[3]
 TASK  = ROOT / ".mise/tasks/lock/check"
 ECHO  = 'printf \'%s %s\\n\' "${0##*/}" "$*"\n'
-STOPS = ECHO + 'test "$*" != "lock --check" || test -z "${STALE:-}"\n'
+STOPS = ECHO + 'test "$*" != "lock --check --json" || test -z "${STALE:-}"\n'
 
 
 @fixture
@@ -50,7 +50,7 @@ def test_lock_check_fails_where_the_mise_lockfile_is_stale(
     finished = checked(stale=True)
 
     assert finished.returncode != 0
-    assert finished.stdout.splitlines()[-1] == "mise lock --check"
+    assert finished.stdout.splitlines()[-1] == "mise lock --check --json"
 
 
 def test_lock_check_reads_every_recorded_platform_through_mise_lock_check(
@@ -66,6 +66,6 @@ def test_lock_check_reads_every_recorded_platform_through_mise_lock_check(
 
     assert finished.returncode == 0
     assert finished.stdout.splitlines() == [
-        "bun install --dry-run --frozen-lockfile", "mise lock --check",
+        "bun install --dry-run --frozen-lockfile", "mise lock --check --json",
         "mise install --dry-run --force --locked", "uv lock --check --project crate"
     ]

@@ -13,7 +13,7 @@
 cargo metadata --format-version 1 --locked > /dev/null
 (
   unset MISE_ENABLE_TOOLS
-  mise lock --check
+  mise lock --check --json
   MISE_LOCKED_SCOPES=project mise install --dry-run --force --locked
 )
 uv lock --check --project crate
