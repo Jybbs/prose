@@ -4,9 +4,11 @@ import { chromium, webkit } from 'playwright'
 import { preview } from 'vite'
 import type { TestProject } from 'vitest/node'
 
+import { chromiumSession } from '../../site/.vitepress/lib/config/chromium.ts'
+
 declare module 'vitest' {
   export interface ProvidedContext {
-    chromium: string
+    chromium: { endpoint: string; cdp: boolean }
     webkit: string
     siteUrl: string
   }
@@ -29,9 +31,16 @@ export default async function serve({ config, vitest }: TestProject): Promise<vo
   }
 
   if (!provided.chromium) {
-    const server = await chromium.launchServer({ args: ['--mute-audio'] })
-    vitest.onClose(() => server.close())
-    vitest.provide('chromium', server.wsEndpoint())
+    if (vitest.projects.some(project => project.name === 'render')) {
+      const server = await chromium.launchServer({ args: ['--mute-audio'] })
+      vitest.onClose(() => server.close())
+      vitest.provide('chromium', { cdp: false, endpoint: server.wsEndpoint() })
+    } else {
+      const server = chromiumSession()
+      vitest.onClose(() => server.close())
+      await server.open('about:blank')
+      vitest.provide('chromium', { cdp: true, endpoint: await server.endpoint() })
+    }
   }
   if (config.name === 'render' && !provided.webkit) {
     const server = await webkit.launchServer()

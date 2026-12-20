@@ -120,6 +120,7 @@ wasm      = [
   "Cargo.toml",
   "crate/Cargo.toml",
   "crate/src/**",
+  "site/.vitepress/lib/config/chromium.ts",
   "site/.vitepress/patches/*",
   "site/.vitepress/vitest.config.ts",
   "site/bun.lock",
@@ -133,6 +134,7 @@ wasm      = [
 locked = true
 
 [tools]
+agent-browser                      = { version = "0.45.1", os = ["linux/x64", "macos/arm64"] }
 "aqua:EmbarkStudios/cargo-deny"    = { version = "0.21.0", os = ["linux", "macos/arm64", "windows"] }
 "aqua:WebAssembly/binaryen"        = { version = "133", os = ["linux/x64", "macos", "windows"] }
 "aqua:cli/cli"                     = "2.106.0"

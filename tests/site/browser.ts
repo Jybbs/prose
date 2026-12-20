@@ -7,5 +7,7 @@ export type Engine = keyof typeof ENGINES
 
 // Closing a connected client disposes only the contexts it created.
 export function connect(engine: Engine): Promise<Browser> {
-  return ENGINES[engine].connect(inject(engine))
+  if (engine === 'webkit') return webkit.connect(inject(engine))
+  const { cdp, endpoint } = inject(engine)
+  return cdp ? chromium.connectOverCDP(endpoint) : chromium.connect(endpoint)
 }

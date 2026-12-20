@@ -89,7 +89,7 @@ jobs:
             name       : 🛶 Wasm
             shared-key : prose-wasm
           - task       : wasm:smoke
-            tools      : uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node
+            tools      : uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
             module     : 'true'
             name       : 🪃 Browser
             shared-key : prose-wasm

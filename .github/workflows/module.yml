@@ -18,6 +18,7 @@ on:
       - Cargo.toml
       - crate/Cargo.toml
       - crate/src/**
+      - site/.vitepress/lib/config/chromium.ts
       - site/.vitepress/patches/*
       - site/.vitepress/vitest.config.ts
       - site/bun.lock
@@ -50,7 +51,7 @@ jobs:
       - name : Provision Cargo
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
         uses : $/.github/actions/provision-cargo
-        with : { shared-key: prose-wasm, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node }
+        with : { shared-key: prose-wasm, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
 
       - name : Build the wasm module
         if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}

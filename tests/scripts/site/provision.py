@@ -17,7 +17,8 @@ def test_installs_only_the_missing_browser_revision(
     """
     workdir(
         {
-            "chrome 1/INSTALLATION_COMPLETE" : "",
+            "chrome 1/INSTALLATION_COMPLETE": "",
+            "chrome 1/chrome-headless-shell-linux64/chrome-headless-shell": "",
             "webkit-1/INSTALLATION_COMPLETE" : "",
             "webkit-2/partial"               : ""
         }
@@ -35,7 +36,8 @@ def test_installs_only_the_missing_browser_revision(
             "bash",
             "-euc",
             'source "$MISE_PROJECT_ROOT/.mise/lib/browsers.bash"\n'
-            "install_browsers chromium webkit"
+            "install_browsers chromium webkit\n"
+            'test -f "$PROSE_CHROMIUM"'
         ],
         capture_output = True,
         check          = True,

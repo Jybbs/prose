@@ -242,7 +242,11 @@ A task script written in Python carries a `.py` suffix, which mise drops from th
 
 After upgrading to `mr-boxington` 2.2.0, run `mise run rust:adopt` in a checkout with an existing Cargo target directory. It keeps eligible build products and leaves a link to the managed target. No global setup is needed.
 
-Bun and uv share their default download caches. Worktrees can share Playwright revisions by linking `.cache/playwright` to the project store. Each checkout keeps its own virtual environment, installed packages, browser contexts, Vitest module cache, reports and site bundle. Run `mise run repo:style` for all tracked TOML and TypeScript or `mise x -- hk check` for the staged files after `mise bake`.
+Bun and uv share their default download caches. Worktrees can share Playwright revisions by linking `.cache/playwright` to the project store. Each checkout keeps its own virtual environment, installed packages, browser contexts, Vitest module cache, reports, and site bundle.
+
+The Chromium-only tasks launch the revision pinned by Playwright through `agent-browser` with audio muted. The WebAssembly smoke tests open their Vitest page directly. The page suites and README recorder connect through the Chrome DevTools Protocol for isolated contexts, input, and frame capture. Runs that include the render suite share one Playwright server each for Chromium and WebKit.
+
+After `mise bake`, run `mise x -- hk check` for staged files or `mise run repo:style` for the whole checkout. Both check for merge conflicts and oversized files, validate TOML with Taplo, and check TypeScript with `oxfmt` and `oxlint`.
 
 ## 🪵 Lifting a Pin
 
@@ -354,6 +358,7 @@ The table lists each row beside the task that runs the same check locally:
 | `🪲 Advisories` | `🪻 CI` | `mise run lock:audit` | `uv audit --locked` checks the Python lockfile. `mise audit` and `bun audit` find no published advisory against a tool `.mise/config.toml` pins or a package `site/bun.lock` resolves, and `mise audit` lists no tool as unchecked unless an `AUDIT_IGNORE` entry names it. The `AUDIT_IGNORE` variable of `.mise/config.toml` sets an advisory aside beside its reason only while it names no patched release, and an ignored advisory that gains one fails the row, naming the entry to delete and the release to lift to |
 | `🪷 Audit` | `🪻 CI`, `🪻 Deploy` | `mise run repo:audit` | Every invariant the docstring at the head of `.mise/tasks/repo/audit.py` lists holds, from cross-config pin parity to the pull-request path filters, and the pytest suite under `tests/scripts` passes |
 | `🧷 Workflows` | `🪻 CI` | `mise run repo:lint` | `zizmor` reports no finding across the workflows and composite actions |
+| `🧵 Style` | `🪻 CI`, `🪻 Deploy` | `mise run repo:style` | All tracked files pass the pre-commit checks |
 | `🪓 Unused` | `🪻 CI` | `mise run rust:unused` | Every dependency resolves the same features under `--workspace --exclude prose_wasm`, `-p prose`, and `-p prose -p prose_harness`, and `cargo-shear` reports no unused or misplaced dependency and no empty or unlinked source file |
 | `🛂 Crates` | `🪻 CI` | `mise run rust:deny` | `cargo-deny` finds no vulnerable or yanked crate, no unmaintained crate a workspace member lists directly, no license outside the allow list, no source but crates.io, no wildcard requirement, and no second version of a crate unless `.cargo/deny.toml` skips it |
 | `📎 Clippy` | `🪻 CI` | `mise run rust:lint` | `clippy` reports nothing across every target or in the build without the `native` feature |

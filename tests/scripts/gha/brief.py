@@ -337,7 +337,7 @@ def test_press_and_module_restore_mbx_caches():
     }
     tools = (
         "rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen "
-        "github:wasm-bindgen/wasm-bindgen bun node"
+        "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
     )
     assert press["Provision Cargo"]["with"] == {
         "save"       : "false",

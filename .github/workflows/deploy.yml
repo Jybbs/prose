@@ -139,7 +139,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: prose-debug, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node aqua:lycheeverse/lychee }
+        with : { save: *no-save, shared-key: prose-debug, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node aqua:lycheeverse/lychee }
 
       - name : Restore the wasm module
         id   : wasm-module
@@ -280,7 +280,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: '', tools: bun node }
+        with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
       - name : Download the site bundle
         uses : *download
@@ -304,7 +304,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: '', tools: bun node }
+        with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
       - name : Download the site bundle
         uses : *download

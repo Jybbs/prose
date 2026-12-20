@@ -1,9 +1,10 @@
 import path from 'node:path'
 
-import { playwright } from '@vitest/browser-playwright'
+import { defineBrowserProvider } from '@vitest/browser'
 import { groupIconVitePlugin } from 'vitepress-plugin-group-icons'
 import { configDefaults, defineConfig } from 'vitest/config'
 
+import { chromiumSession } from './lib/config/chromium.ts'
 import { readFromDiskPlugin } from './lib/config/read-from-disk.ts'
 import { VUE_JSX } from './lib/shared/constants.ts'
 import * as paths from './lib/shared/paths.ts'
@@ -82,6 +83,27 @@ export const RERUN_TRIGGERS = [
   'tests/site/**/fixtures/*/**'
 ].map(glob => path.join(ROOT, glob))
 
+function wasmBrowser() {
+  const session = chromiumSession()
+  return {
+    commands: {
+      __vitest_viewport: (_: unknown, size: { width: number; height: number }) =>
+        session.viewport(size.width, size.height)
+    },
+    provider: defineBrowserProvider({
+      name: 'agent-browser',
+      supportedBrowser: ['chromium'],
+      providerFactory: () => ({
+        name: 'agent-browser',
+        supportsParallelism: false,
+        getCommandsContext: () => ({}),
+        openPage: (_, url) => session.open(url),
+        close: session.close
+      })
+    })
+  }
+}
+
 export default defineConfig({
   cacheDir: paths.viteCacheDir(import.meta.url),
   server: { fs: { allow: [ROOT] } },
@@ -152,7 +174,7 @@ export default defineConfig({
             enabled: true,
             headless: true,
             instances: [{ browser: 'chromium' }],
-            provider: playwright({ launchOptions: { args: ['--mute-audio'] } }),
+            ...wasmBrowser(),
             screenshotFailures: false
           }
         }

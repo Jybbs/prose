@@ -6,6 +6,7 @@ import { type Browser, chromium, type Page } from 'playwright'
 import { preview } from 'vite'
 
 import { LoopEncoder } from './encode'
+import { chromiumSession } from '../config/chromium.ts'
 import * as rulerScale from '../sandbox/ruler-scale'
 import * as shareLink from '../sandbox/share-link'
 import { type Scheme, SCHEMES } from '../shared/palette'
@@ -59,9 +60,11 @@ const SCALE = RECORDING.out / CLIP_WIDTH
 // is written.
 async function recordSandbox(outDir: string, vitepressDir: string): Promise<void> {
   const server = await preview({ appType: 'mpa', configFile: false, logLevel: 'silent', root: vitepressDir })
+  const session = chromiumSession()
   let browser: Browser | undefined
   try {
-    browser = await chromium.launch({ args: ['--mute-audio'] })
+    await session.open('about:blank')
+    browser = await chromium.connectOverCDP(await session.endpoint())
     const hash = shareLink.HASH_PREFIX + (await shareLink.encodeShare({ configToml: '', source: SOURCE }))
     const url = `${server.resolvedUrls!.local[0]!}sandbox/${hash}`
     const decoder = await browser.newPage()
@@ -72,7 +75,11 @@ async function recordSandbox(outDir: string, vitepressDir: string): Promise<void
       fs.writeFileSync(path.join(outDir, `sandbox-${scheme}.gif`), await encodeFrames(decoder, scratch.path, rows))
     }
   } finally {
-    await Promise.all([browser?.close(), server.close()])
+    try {
+      await browser?.close()
+    } finally {
+      await Promise.all([session.close(), server.close()])
+    }
   }
 }
 
@@ -188,12 +195,11 @@ async function dragRuler(page: Page, tick: Tick, ticks: (ms: number) => Promise<
 // keeps.
 async function recordScheme(browser: Browser, outDir: string, scheme: Scheme, url: string): Promise<number> {
   const context = await browser.newContext({
-    colorScheme: scheme,
     deviceScaleFactor: SCALE,
-    reducedMotion: 'no-preference',
     viewport: { height: VIEWPORT_HEIGHT, width: RECORDING.width }
   })
   const page = await context.newPage()
+  await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'no-preference' })
   await page.clock.install({ time: CLOCK_START })
   const cdp = await context.newCDPSession(page)
   await cdp.send('Animation.enable')
