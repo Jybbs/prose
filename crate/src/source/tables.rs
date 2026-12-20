@@ -408,15 +408,14 @@ impl Source {
     /// stranded-padding table for `stranding` whose completed edits are
     /// empty.
     pub(crate) fn has_empty_stranded_padding(&self, stranding: Stranding) -> bool {
-        let held = self
-            .stranded_padding
-            .get()
-            .is_some_and(|held| held.0 == stranding)
-            || self
-                .stranded_carry
-                .get()
-                .is_some_and(|carry| carry.stranding == stranding);
-        held && self.stranded_padding(stranding).is_empty()
+        if let Some(held) = self.stranded_padding.get() {
+            return held.0 == stranding && held.1.is_empty();
+        }
+        self.stranded_carry.get().is_some_and(|carry| {
+            carry.stranding == stranding
+                && carry.edits.is_empty()
+                && self.stranded_padding(stranding).is_empty()
+        })
     }
 
     /// Returns the edits `stranding` emits over this source, completing
@@ -554,6 +553,7 @@ mod tests {
         rules::{
             Rule, line_overflow::LineOverflow, reflow_collections::ReflowCollections,
             shed_super_args::ShedSuperArgs, simplify_comprehensions::SimplifyComprehensions,
+            strip_stranded_padding::StripStrandedPadding,
         },
         testing::{parse, range, woven},
     };
@@ -850,5 +850,33 @@ mod tests {
             stranding.edits(&second).as_slice()
         );
         assert!(second.stranded_padding.get().is_some());
+    }
+
+    #[rstest]
+    #[case::clean("[2]", 0)]
+    #[case::new_padding("[ 2 ]", 2)]
+    fn empty_padding_carry_checks_the_edited_statement_before_applying(
+        #[case] replacement: &str,
+        #[case] groups: usize,
+    ) {
+        let config = Config::default();
+        let source = parse("x = [1]\ny = 3\n");
+        assert!(
+            source
+                .stranded_padding(config.stranded_padding())
+                .is_empty()
+        );
+        let edit = Edit::range_replacement(replacement.to_owned(), range(4, 7));
+        let (text, map) = woven(source.text(), vec![edit]);
+        let splice = source.splice_of(&text, &map).expect("splices");
+        let next = source.spliced(text, &map, splice, RuleId::from("declaring"));
+        assert!(next.stranded_carry.get().is_some());
+        assert!(next.stranded_padding.get().is_none());
+
+        let rule = StripStrandedPadding::from_config(&config);
+        let edits = rule.apply(&next);
+        assert!(next.stranded_padding.get().is_some());
+        assert_eq!(edits.len(), groups);
+        assert_eq!(edits, rule.apply(&parse(next.text())));
     }
 }

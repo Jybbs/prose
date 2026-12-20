@@ -134,7 +134,7 @@ impl Stranding {
     /// of each delimiter padding run it deletes there, or zero where the
     /// rule is off.
     pub(crate) fn stripped_width(self, source: &Source, span: TextRange) -> usize {
-        if !self.enabled || !has_bracket_near(source, span) {
+        if !self.enabled {
             return 0;
         }
         self.stripped_gaps(source, span)

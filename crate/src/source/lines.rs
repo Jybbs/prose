@@ -5,7 +5,7 @@
 use ruff_python_ast::token::TokenKind;
 use ruff_python_trivia::lines_before;
 use ruff_source_file::{
-    LineColumn, LineEnding, LineRanges, OneIndexed, PositionEncoding, SourceLocation,
+    LineColumn, LineEnding, LineRanges, OneIndexed, PositionEncoding, SourceLocation, find_newline,
 };
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
@@ -17,6 +17,18 @@ use crate::primitives::{
 use super::Source;
 
 impl Source {
+    /// Maps the LF inside a CRLF to the preceding CR. Both bytes belong
+    /// to the row they terminate.
+    fn before_crlf(&self, offset: TextSize) -> TextSize {
+        let bytes = self.text().as_bytes();
+        let at = offset.to_usize();
+        if at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r' {
+            offset - TextSize::of('\r')
+        } else {
+            offset
+        }
+    }
+
     /// Pairs each of `items` with whether it opens on the source line
     /// directly below the item before it.
     pub(crate) fn adjacent_rows<'a, T: Ranged>(
@@ -34,13 +46,8 @@ impl Source {
     /// Returns the zero-indexed character column of `offset` on its line.
     pub fn column_of(&self, offset: TextSize) -> usize {
         let text = self.text();
-        let bytes = text.as_bytes();
-        let at = offset.to_usize();
-        let start = if at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r' {
-            text.line_start(offset - TextSize::of('\r'))
-        } else {
-            text.line_start(offset)
-        };
+        // The first line starts past a UTF-8 BOM even at offset zero.
+        let start = text.line_start(self.before_crlf(offset)).min(offset);
         let prefix = &text[TextRange::new(start, offset)];
         if prefix.is_ascii() {
             prefix.len()
@@ -61,13 +68,14 @@ impl Source {
     /// blank line pushes `next_start` two or more lines down and breaks
     /// adjacency.
     pub fn consecutive_lines(&self, prev_end: TextSize, next_start: TextSize) -> bool {
-        let text = self.text();
-        let line_end = text.line_end(prev_end);
-        let next_line = text.full_line_end(prev_end);
-        if next_line == line_end || next_start < next_line {
+        let end = self.before_crlf(next_start);
+        if end <= prev_end {
             return false;
         }
-        next_start <= text.line_end(next_line) || next_start < text.full_line_end(next_line)
+        let gap = self.slice(TextRange::new(prev_end, end));
+        find_newline(gap).is_some_and(|(at, ending)| {
+            find_newline(&gap[at + ending.text_len().to_usize()..]).is_none()
+        })
     }
 
     /// Returns `true` when the source text in `ranged` carries at
@@ -331,6 +339,8 @@ mod tests {
     }
 
     #[rstest]
+    #[case::bom("\u{feff}α = '🦀'\r\n\r\nb = 2")]
+    #[case::mixed("a = 'e\u{301}'\r\nβ = 2\rc = 3\n\r\n")]
     #[case::lf("a = 1\nαβ = 2\n\nc = 3\n")]
     #[case::crlf("a = 1\r\nb = 2\r\n")]
     #[case::cr("a = 1\rb = 2")]
