@@ -192,7 +192,21 @@ const audits = new Map<string, Record<Scheme, Promise<Finding[]>>>()
 // Loads the page once in each scheme, the first test to read it starting both
 // loads, and holds what each load found for that scheme's test.
 const audited = (file: string): Record<Scheme, Promise<Finding[]>> =>
-  audits.getOrInsertComputed(file, () => perScheme(async scheme => open(await contexts[scheme], file, audit)))
+  audits.getOrInsertComputed(file, () =>
+    perScheme(async scheme =>
+      open(await contexts[scheme], file, async page => {
+        await page.waitForFunction(
+          dark => document.documentElement.classList.contains('dark') === dark,
+          scheme === 'dark'
+        )
+        await page.evaluate(async () => {
+          const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition)
+          await Promise.allSettled(transitions.map(transition => transition.finished))
+        })
+        return audit(page)
+      })
+    )
+  )
 
 it('finds the built pages', () => {
   expect(PAGES, 'the sweep reads the bundle `mise run site:press` builds').toContain('reference/kit.html')

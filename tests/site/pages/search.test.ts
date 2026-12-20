@@ -93,6 +93,7 @@ describe('search results', () => {
       const next = await page.locator('a.result').nth(3).getAttribute('href')
       await page.locator('a.result').nth(3).click()
       await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).hash).toBe(next)
+      await page.locator('.VPLocalSearchBox').waitFor({ state: 'detached' })
       await expect(page.locator('.VPLocalSearchBox').count()).resolves.toBe(0)
     })
   })

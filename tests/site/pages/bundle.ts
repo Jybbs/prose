@@ -37,6 +37,10 @@ export async function bundleContext(browser: Browser, options: BrowserContextOpt
   const baseURL = inject('siteUrl')
   const { origin } = new URL(baseURL)
   const context = await browser.newContext({ ...options, baseURL, reducedMotion: 'reduce' })
+  const scheme = options.colorScheme
+  if (scheme === 'dark' || scheme === 'light') {
+    await context.addInitScript(value => localStorage.setItem('vitepress-theme-appearance', value), scheme)
+  }
   await context.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   )

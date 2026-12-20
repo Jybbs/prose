@@ -139,13 +139,18 @@ describe('flag cards under touch', () => {
 
   it('closes the card as the notices under it change', async () => {
     await focusEditor()
-    // The page clock holds the 250 ms format debounce, so the tap lands before
-    // the notices change, and a second past it lets them land.
-    await page.keyboard.type('x')
-    await page.locator(EDITOR).tap({ position: await spot(0) })
-    await expect.poll(label).toBe(first)
-    await page.clock.runFor(1000)
-    await expect.poll(label).toBe(null)
+    // Freeze the clock before editing so the format debounce cannot expire
+    // while the browser dispatches the tap.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    try {
+      await page.keyboard.type('x')
+      await page.locator(EDITOR).tap({ position: await spot(0) })
+      await expect.poll(label).toBe(first)
+      await page.clock.runFor(1000)
+      await expect.poll(label).toBe(null)
+    } finally {
+      await page.clock.resume()
+    }
   })
 
   it('applies a replacement from the card', async () => {
