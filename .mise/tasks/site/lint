@@ -5,7 +5,11 @@
 
 oxlint -c site/.vitepress/.oxlintrc.json site/.vitepress tests/site "$@"
 
-if grep -rnE --exclude-dir=node_modules '(eslint|oxlint)-disable' site/.vitepress tests/site >&2; then
-  echo "site:lint: remove each disable comment above and change the code or .oxlintrc.json" >&2
+if grep -Enr --exclude-dir=dist --exclude-dir=node_modules \
+  '(eslint|oxlint)-disable' site/.vitepress tests/site >&2
+then
+  echo "site:lint: remove the disable comments and fix the source or config" >&2
   exit 1
+else
+  (($? == 1))
 fi
