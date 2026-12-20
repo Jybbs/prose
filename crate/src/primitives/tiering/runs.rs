@@ -2,7 +2,7 @@
 //! through the shared dependency graph once and permuted on every pass
 //! of a fixed-point loop.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use ruff_python_ast::Stmt;
 use ruff_text_size::{Ranged, TextSize};
@@ -12,22 +12,27 @@ use super::{Evaluation, Strands, tiers::tier_levels};
 use crate::primitives::orderer::permute_in_place;
 
 /// One definition run prepared for permutation, holding the tier keys
-/// of its members beside the binder graph a repair reads, both fixed
-/// for the run.
+/// of its members beside the lazy binder graph a repair reads once a
+/// permutation actually moves a slot, both fixed for the run.
 pub(crate) struct DefRun<'a, 'src, K> {
+    anchor_observers: bool,
+    evaluation: Evaluation<'a, 'src>,
+    initial: &'a [usize],
     keys: FxHashMap<TextSize, (usize, K)>,
+    member_names: FxHashMap<TextSize, &'src str>,
     range: Range<usize>,
-    strands: Strands<'a, 'src>,
+    strands: OnceCell<Strands<'a, 'src>>,
 }
 
 impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
     /// Prepares the `member`-selected definitions within `order[range]`,
     /// each tiered past the dependencies its `band` shares or precedes,
-    /// `None` where the run cannot reorder because a name repeats or the
-    /// reference graph carries a cycle.
+    /// `None` where the run cannot reorder because fewer than two
+    /// members exist, a name repeats, or the reference graph carries a
+    /// cycle.
     pub(crate) fn banded<B: Ord>(
         body: &'src [Stmt],
-        order: &[usize],
+        order: &'a [usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         member: impl Fn(&'src Stmt) -> Option<(&'src str, K)>,
@@ -39,13 +44,24 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
             &member,
             band,
         )?;
-        let strands = Strands::of(body, order, &range, evaluation, |stmt| {
-            member(stmt).map(|(name, _)| name)
-        });
+        if keys.len() < 2 {
+            return None;
+        }
+        let member_names = order[range.clone()]
+            .iter()
+            .filter_map(|&at| {
+                let stmt = &body[at];
+                member(stmt).map(|(name, _)| (stmt.start(), name))
+            })
+            .collect();
         Some(Self {
+            anchor_observers: false,
+            evaluation,
+            initial: order,
             keys,
+            member_names,
             range,
-            strands,
+            strands: OnceCell::new(),
         })
     }
 
@@ -53,7 +69,7 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
     /// as one band, per [`DefRun::banded`].
     pub(crate) fn of(
         body: &'src [Stmt],
-        order: &[usize],
+        order: &'a [usize],
         range: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         member: impl Fn(&'src Stmt) -> Option<(&'src str, K)>,
@@ -61,14 +77,11 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
         Self::banded(body, order, range, evaluation, member, |_| ())
     }
 
-    /// Holds each member above every later constant it anchors, per
-    /// [`Strands::anchor_observers`].
-    pub(crate) fn anchor_observers(
-        mut self,
-        body: &'src [Stmt],
-        evaluation: Evaluation<'a, 'src>,
-    ) -> Self {
-        self.strands = self.strands.anchor_observers(body, evaluation);
+    /// Marks this run to hold each member above every later constant it
+    /// anchors, per [`Strands::anchor_observers`], once the binder graph
+    /// is built.
+    pub(crate) fn anchor_observers(mut self) -> Self {
+        self.anchor_observers = true;
         self
     }
 
@@ -84,8 +97,21 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
         holds: impl Fn(&'src Stmt) -> bool,
         rank: impl Fn(usize, K) -> R,
     ) {
-        self.strands
-            .permute_or_repair(order, self.range.len(), |order, pinned| {
+        Strands::permute_or_repair_lazy(
+            &self.strands,
+            || {
+                let strands = Strands::of(body, self.initial, &self.range, self.evaluation, |s| {
+                    self.member_names.get(&s.start()).copied()
+                });
+                if self.anchor_observers {
+                    strands.anchor_observers(body, self.evaluation)
+                } else {
+                    strands
+                }
+            },
+            order,
+            self.range.clone(),
+            |order, pinned| {
                 permute_in_place(order, body, self.range.clone(), |stmt| {
                     self.keys
                         .get(&stmt.start())
@@ -93,7 +119,8 @@ impl<'a, 'src, K: Copy> DefRun<'a, 'src, K> {
                         .filter(|_| !holds(stmt) && !pinned.contains(&stmt.start()))
                         .map(|(tier, key)| rank(tier, key))
                 })
-            });
+            },
+        );
     }
 }
 
@@ -114,6 +141,14 @@ pub(crate) fn def_run_tier_keys<'src, K: Copy, B: Ord>(
         .into_iter()
         .filter_map(|stmt| member(stmt).map(|(name, key)| (stmt, name, key)))
         .collect();
+    if members.len() < 2 {
+        return Some(
+            members
+                .into_iter()
+                .map(|(stmt, _, key)| (stmt.start(), (0, key)))
+                .collect(),
+        );
+    }
     // The run declines on a repeated name, which makes an intra-run
     // reference ambiguous.
     let name_to_idx: FxHashMap<&str, usize> = members
@@ -123,6 +158,20 @@ pub(crate) fn def_run_tier_keys<'src, K: Copy, B: Ord>(
         .collect();
     if name_to_idx.len() != members.len() {
         return None;
+    }
+    let has_dep = members.iter().enumerate().any(|(idx, &(stmt, _, _))| {
+        evaluation
+            .refs_of(stmt)
+            .iter()
+            .any(|name| name_to_idx.get(name).is_some_and(|&dep| dep != idx))
+    });
+    if !has_dep {
+        return Some(
+            members
+                .into_iter()
+                .map(|(stmt, _, key)| (stmt.start(), (0, key)))
+                .collect(),
+        );
     }
     let dep_sets: Vec<FxHashSet<usize>> = members
         .iter()
@@ -187,11 +236,12 @@ mod tests {
     fn class_order(src: &str, holds: fn(&Stmt) -> bool) -> Vec<usize> {
         let source = parse(src);
         let body = &source.ast().body;
-        let mut order: Vec<usize> = (0..body.len()).collect();
+        let initial: Vec<usize> = (0..body.len()).collect();
+        let mut order = initial.clone();
         let evaluated = evaluated(&source, body);
         if let Some(run) = DefRun::of(
             body,
-            &order,
+            &initial,
             0..body.len(),
             evaluated.evaluation(),
             class_member,
@@ -206,11 +256,12 @@ mod tests {
     fn func_order(src: &str) -> Vec<usize> {
         let source = parse(src);
         let body = &source.ast().body;
-        let mut order: Vec<usize> = (0..body.len()).collect();
+        let initial: Vec<usize> = (0..body.len()).collect();
+        let mut order = initial.clone();
         let evaluated = evaluated(&source, body);
         if let Some(run) = DefRun::of(
             body,
-            &order,
+            &initial,
             0..body.len(),
             evaluated.evaluation(),
             func_member,

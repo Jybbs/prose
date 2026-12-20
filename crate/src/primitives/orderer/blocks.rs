@@ -174,11 +174,19 @@ fn member_block<T: Ranged>(
     outer: TextRange,
     ends: &[TextSize],
 ) -> TextRange {
-    let raw = block_range(source, items, i, outer);
-    // The first member has no predecessor to bound the gap, so its own
-    // attached run stands in as the lower bound.
-    let lower = block_lower(source, items, i, outer, raw.start());
-    let lower = i.checked_sub(1).map_or(lower, |prev| lower.max(ends[prev]));
+    let lower = match i.checked_sub(1) {
+        Some(prev) => block_lower(source, items, i, outer, outer.start()).max(ends[prev]),
+        None => {
+            // The first member has no predecessor to bound the gap, so its own
+            // attached run stands in as the lower bound.
+            let first = leading_attached_start(
+                source,
+                items[0].start(),
+                block_lower(source, items, 0, outer, outer.start()),
+            );
+            block_lower(source, items, 0, outer, first)
+        }
+    };
     TextRange::new(bound_block_start(source, lower, items[i].start()), ends[i])
 }
 

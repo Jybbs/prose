@@ -21,7 +21,7 @@ use crate::{
         comments::Settling,
         edit::apply_edits_mapped,
         padding::Stranding,
-        tiering::{Annotations, Evaluated, call_reachable, eval_time_refs_of},
+        tiering::{Annotations, Evaluated, definition_names},
     },
     rules::{Rule, RuleId},
     source::Source,
@@ -239,10 +239,12 @@ pub(crate) fn corpus_inputs() -> Vec<PathBuf> {
 /// `body`'s evaluated pair under its full call reach, annotations
 /// eager.
 pub(crate) fn evaluated<'src>(source: &'src Source, body: &'src [Stmt]) -> Evaluated<'src> {
-    Evaluated::of(
+    Evaluated::lazy(
+        source,
         body,
-        &call_reachable(source.binding_analysis(), body),
-        eval_time_refs_of(body, Annotations::Eager),
+        definition_names(body),
+        Annotations::Eager,
+        |_| true,
     )
 }
 

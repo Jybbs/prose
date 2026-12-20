@@ -135,13 +135,16 @@ pub(crate) fn closing_comments_end(
     line_end: TextSize,
     upper: TextSize,
 ) -> Option<TextSize> {
+    let comments = source
+        .comment_ranges()
+        .comments_in_range(TextRange::new(line_end, upper.max(line_end)));
+    if comments.is_empty() {
+        return None;
+    }
     let text = source.text();
     let indent = source.line_indent_width(stmt_start);
     let mut end = None;
-    for comment in source
-        .comment_ranges()
-        .comments_in_range(TextRange::new(line_end, upper.max(line_end)))
-    {
+    for comment in comments {
         if !text[TextRange::new(end.unwrap_or(line_end), comment.start())]
             .trim()
             .is_empty()

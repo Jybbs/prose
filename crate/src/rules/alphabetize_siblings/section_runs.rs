@@ -40,7 +40,7 @@ impl<'a, 'src> SectionRuns<'a, 'src> {
     /// leaving every other one `None`.
     pub(super) fn of(
         body: &'src [Stmt],
-        order: &[usize],
+        order: &'a [usize],
         section: Range<usize>,
         evaluation: Evaluation<'a, 'src>,
         flags: RunFlags,

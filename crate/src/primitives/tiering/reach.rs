@@ -33,6 +33,9 @@ pub(crate) fn call_reachable<'src>(
         .iter()
         .filter_map(|stmt| Some((definition_name(stmt)?, stmt)))
         .collect();
+    if defs.is_empty() {
+        return CallReach::default();
+    }
     let ranges: Vec<TextRange> = defs.iter().map(|(_, stmt)| stmt.range()).collect();
     let mut reads: FxHashMap<&str, FxHashSet<&str>> = defs
         .iter()
@@ -95,10 +98,12 @@ pub(super) fn called_names(stmt: &Stmt) -> Vec<&str> {
     calls.0.into_iter().unique().collect()
 }
 
-/// True where `stmt` runs anything a name roots.
-pub(super) fn calls_a_name(stmt: &Stmt) -> bool {
+/// True where `stmt` runs any name in `defined`.
+pub(super) fn calls_any_in(stmt: &Stmt, defined: &FxHashSet<&str>) -> bool {
     any_over_body(slice::from_ref(stmt), |expr| {
-        invoked(expr).and_then(root_name).is_some()
+        invoked(expr)
+            .and_then(root_name)
+            .is_some_and(|name| defined.contains(name))
     })
 }
 

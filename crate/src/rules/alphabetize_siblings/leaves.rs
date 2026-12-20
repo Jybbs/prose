@@ -14,7 +14,6 @@ use ruff_python_ast::{
     visitor::{Visitor as AstVisitor, walk_expr},
 };
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use rustc_hash::FxHashMap;
 
 use super::{builds_mapping, dict::rewrite_dict_text, dunder_list, joined_text};
 use crate::{
@@ -24,14 +23,27 @@ use crate::{
         edit::{apply_inline_edits, insert_edit},
         effect::value_is_effectful,
         orderer::{
-            permute_full, reorder_separated, reorder_text, reordered_lines_fit,
+            assemble_ordered_separated, assemble_ordered_text, permute_full, reordered_lines_fit,
             swap_relocates_spanning, swap_span_holds, swaps_in_place,
         },
         params::classify_param,
+        range::blocks_span,
         walk::walk_stmt,
     },
     source::Source,
 };
+
+/// True where start-sorted `edits` carries an edit lying inside `span`.
+pub(super) fn has_edits_in(edits: &[Edit], span: TextRange) -> bool {
+    if edits.is_empty() {
+        return false;
+    }
+    let lo = edits.partition_point(|e| e.start() < span.start());
+    edits[lo..]
+        .iter()
+        .take_while(|e| e.start() <= span.end())
+        .any(|e| e.end() <= span.end())
+}
 
 struct LeafCollector<'a> {
     code_width: usize,
@@ -49,7 +61,7 @@ impl<'a> LeafCollector<'a> {
     /// Sorts only the keywords binding an inert value, leaving every
     /// keyword of a call that builds a mapping as written.
     fn emit_call(&mut self, c: &'a ExprCall) {
-        if builds_mapping(c) {
+        if c.arguments.keywords.len() < 2 || builds_mapping(c) {
             return;
         }
         for chunk in c.arguments.keywords.split(|kw| kw.arg.is_none()) {
@@ -108,16 +120,32 @@ impl<'a> LeafCollector<'a> {
     /// already collected inside it rewrite it, so an element whose own
     /// entries sort lands where its sorted form will.
     fn emit_set(&mut self, s: &'a ExprSet) {
-        let keys: FxHashMap<TextSize, String> = s
+        if s.elts.len() < 2 {
+            return;
+        }
+        let has_edits = has_edits_in(&self.edits, s.range());
+        let keys: Vec<(TextSize, Cow<'a, str>)> = s
             .elts
             .iter()
             .filter(|e| !e.is_starred_expr())
             .map(|e| {
-                let placed = apply_inline_edits(self.source, e.range(), &self.edits);
-                (e.start(), joined_text(&placed).into_owned())
+                let placed = if has_edits {
+                    apply_inline_edits(self.source, e.range(), &self.edits)
+                } else {
+                    Cow::Borrowed(self.source.slice(e.range()))
+                };
+                let key = match placed {
+                    Cow::Borrowed(slice) => joined_text(slice),
+                    Cow::Owned(owned) => Cow::Owned(joined_text(&owned).into_owned()),
+                };
+                (e.start(), key)
             })
             .collect();
-        self.try_emit_inline_reorder(&s.elts, |e| keys.get(&e.start()).cloned());
+        self.try_emit_inline_reorder(&s.elts, |e| {
+            keys.binary_search_by_key(&e.start(), |&(start, _)| start)
+                .ok()
+                .map(|idx| keys[idx].1.as_ref())
+        });
     }
 
     /// Replaces the leaf edits nested inside `span` with a single edit
@@ -139,30 +167,37 @@ impl<'a> LeafCollector<'a> {
         if items.len() < 2 {
             return;
         }
+        let has_edits = has_edits_in(&self.edits, blocks_span(items));
+        if !has_edits && is_sorted_by_key(items, &mut classify) {
+            return;
+        }
         let source = self.source;
         // A group sharing lines, opening mid-row, or carrying code in
-        // its gaps swaps member slices through `reorder_text`, keeping
-        // every gap verbatim, and holds its order where a comment sits
-        // in a line-spanning swap span. A one-member-per-line group
-        // routes through `reorder_separated` so each trailing comment
-        // travels with its member, and a swap widening past the budget
-        // and the widest source row holds the group.
+        // its gaps swaps member slices through `assemble_ordered_text`,
+        // keeping every gap verbatim, and holds its order where a
+        // comment sits in a line-spanning swap span. A one-member-per-
+        // line group routes through `assemble_ordered_separated` so
+        // each trailing comment travels with its member, and a swap
+        // widening past the budget and the widest source row holds the
+        // group.
         let swapped = swaps_in_place(source, items);
         if swap_span_holds(source, items, swapped) {
             return;
         }
-        let render = |_: usize, block| apply_inline_edits(source, block, &self.edits);
-        if swapped {
-            let mut order: Vec<usize> = (0..items.len()).collect();
-            permute_full(&mut order, items, &mut classify);
-            if swap_relocates_spanning(source, &order, |idx| items[idx].range()) {
-                return;
-            }
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        let permuted = permute_full(&mut order, items, classify);
+        if !permuted && !has_edits {
+            return;
         }
+        if swapped && permuted && swap_relocates_spanning(source, &order, |idx| items[idx].range())
+        {
+            return;
+        }
+        let render = |_: usize, block| apply_inline_edits(source, block, &self.edits);
         let (folded, span) = if swapped {
-            reorder_text(source, items, classify, render)
+            assemble_ordered_text(source, items, order, render)
         } else {
-            reorder_separated(source, items, classify, render)
+            assemble_ordered_separated(source, items, &order, permuted, render)
         };
         if let Cow::Owned(text) = folded
             && (!swapped || reordered_lines_fit(source, span, &text, self.code_width))
@@ -197,6 +232,25 @@ impl<'a> AstVisitor<'a> for LeafCollector<'a> {
             _ => {}
         }
     }
+}
+
+/// True where every classified member of `items` already sits in
+/// non-decreasing key order, checked without allocating a sort buffer.
+fn is_sorted_by_key<'a, T, S>(items: &'a [T], mut classify: impl FnMut(&'a T) -> Option<S>) -> bool
+where
+    S: Ord,
+{
+    let mut prev: Option<S> = None;
+    for item in items {
+        let Some(key) = classify(item) else {
+            continue;
+        };
+        if prev.as_ref().is_some_and(|p| &key < p) {
+            return false;
+        }
+        prev = Some(key);
+    }
+    true
 }
 
 /// Walks the AST collecting one non-overlapping leaf edit per outermost

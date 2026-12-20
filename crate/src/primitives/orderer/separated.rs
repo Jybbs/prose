@@ -62,20 +62,22 @@ pub(crate) fn assemble_separated(
     out
 }
 
-/// Reorders a comma-separated group laid out one member per line, the comma
-/// re-emitted per slot so each member's trailing comment travels with it. Each
-/// block reaches back over the own-line comments attached above its member and
-/// forward through any trailing comma and comment. Returns a borrow when
-/// nothing reorders or the reassembled group no longer parses.
-pub(crate) fn reorder_separated<'src, 'a, T, S, F>(
+/// Reorders a comma-separated group laid out one member per line in the
+/// precomputed `order`, the comma re-emitted per slot so each member's
+/// trailing comment travels with it. Each block reaches back over the
+/// own-line comments attached above its member and forward through any
+/// trailing comma and comment. Returns a borrow when `permuted` is
+/// false and no block owns rewritten text, or when the reassembled
+/// group no longer parses.
+pub(crate) fn assemble_ordered_separated<'src, T, F>(
     source: &'src Source,
-    items: &'a [T],
-    classify: impl FnMut(&'a T) -> Option<S>,
+    items: &[T],
+    order: &[usize],
+    permuted: bool,
     mut render_block: F,
 ) -> (Cow<'src, str>, TextRange)
 where
     T: Ranged,
-    S: Ord,
     F: FnMut(usize, TextRange) -> Cow<'src, str>,
 {
     if items.is_empty() {
@@ -95,8 +97,6 @@ where
         })
         .unzip();
     let span = blocks_span(&blocks);
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    let permuted = permute_full(&mut order, items, classify);
     if !permuted && !any_owned(&block_texts) {
         return (Cow::Borrowed(source.slice(span)), span);
     }
@@ -106,7 +106,7 @@ where
         &value_ends,
         &blocks,
         &block_texts,
-        &order,
+        order,
         &[],
         last_member_has_comma(source, items),
     );

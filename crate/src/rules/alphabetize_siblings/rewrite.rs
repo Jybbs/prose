@@ -5,7 +5,7 @@
 //! seats, beside the rows a class body's sort seats, which a rule
 //! forecasting the sort reads.
 
-use std::{borrow::Cow, iter};
+use std::{borrow::Cow, cell::OnceCell, iter, slice};
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{
@@ -18,6 +18,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use super::{
     AlphabetizeSiblings,
     enums::{Enumerations, class_orders_members},
+    leaves::has_edits_in,
     section_runs::{RunFlags, SectionRuns, fenced_runs},
 };
 use crate::{
@@ -27,16 +28,13 @@ use crate::{
         edit::{apply_inline_edits, narrowed_replacement, splice_bodies},
         imports::{import_blank_lines, import_sort_key, sectioned_import_runs},
         orderer::{
-            Assembly, Seatings, adjacent_slots, any_sibling_shares_line, member_blocks,
-            permute_runs, rendered_member_blocks, seated_rows,
+            Assembly, Seatings, adjacent_slots, any_sibling_shares_line, is_identity,
+            member_blocks, permute_runs, rendered_member_blocks, seated_rows,
         },
         range::blocks_span,
         scope::{BodyScope, scoped_body, splice_compound_arms, sub_bodies, sub_bodies_keep_order},
         sections::Sections,
-        tiering::{
-            Annotations, CallReach, Evaluated, call_reachable, consults_call_graph,
-            definition_names, eval_time_refs_of, fenced_slots,
-        },
+        tiering::{Annotations, Evaluated, definition_names, fenced_slots},
         walk::any_over_stmts,
     },
     source::Source,
@@ -99,7 +97,7 @@ impl ImportRunSlots {
 /// body it opens and for every arm nested inside it.
 #[derive(Clone, Copy)]
 pub(super) struct RewriteCtx<'a> {
-    pub(super) annotations: Annotations,
+    pub(super) annotations: &'a OnceCell<Annotations>,
     pub(super) enumerations: &'a Enumerations<'a>,
     pub(super) first_party: &'a [String],
     pub(super) group_imports: bool,
@@ -108,8 +106,17 @@ pub(super) struct RewriteCtx<'a> {
     pub(super) keyword_fields_from: TextSize,
     pub(super) leaf_edits: &'a [Edit],
     pub(super) orders_members: bool,
+    pub(super) rule: &'a AlphabetizeSiblings,
     pub(super) sort_definitions: bool,
     pub(super) source: &'a Source,
+}
+
+impl RewriteCtx<'_> {
+    fn annotations(&self) -> Annotations {
+        *self
+            .annotations
+            .get_or_init(|| self.rule.annotations(self.source))
+    }
 }
 
 /// Computes the reorder of `body`: renders each member, then permutes the
@@ -123,6 +130,7 @@ pub(super) fn body_layout<'a>(
     scope: BodyScope,
 ) -> BodyLayout<'a> {
     let source = ctx.source;
+    let has_suppression = source.suppression_map().has_format_suppression();
     let mut held: Vec<Edit> = Vec::new();
     let mut pinned_starts: Vec<TextSize> = Vec::new();
     let Assembly {
@@ -130,7 +138,7 @@ pub(super) fn body_layout<'a>(
         mut order,
         rendered,
     } = rendered_member_blocks(source, body, outer, |stmt, block| {
-        if pins(source, block) {
+        if has_suppression && pins(source, block) {
             pinned_starts.push(stmt.start());
             held.extend(held_edits(ctx, stmt, block, scope));
             return Cow::Borrowed(source.slice(block));
@@ -177,17 +185,25 @@ pub(crate) fn seat_module(
     group_methods: bool,
 ) {
     let body = &source.ast().body;
-    if any_sibling_shares_line(source, body) {
+    let defs = body
+        .iter()
+        .filter(|stmt| matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_)))
+        .take(2)
+        .count();
+    if defs < 2 || any_sibling_shares_line(source, body) {
         return;
     }
     let blocks = member_blocks(source, body, source.module_range());
     let sections = Sections::of(source, &blocks);
-    let pinned_starts: Vec<TextSize> = body
-        .iter()
-        .zip(&blocks)
-        .filter(|&(_, &block)| pins(source, block))
-        .map(|(member, _)| member.start())
-        .collect();
+    let pinned_starts: Vec<TextSize> = if source.suppression_map().has_format_suppression() {
+        body.iter()
+            .zip(&blocks)
+            .filter(|&(_, &block)| pins(source, block))
+            .map(|(member, _)| member.start())
+            .collect()
+    } else {
+        Vec::new()
+    };
     seat_runs(
         source,
         body,
@@ -219,12 +235,15 @@ fn seated_body<'a>(
 ) -> (Vec<TextRange>, Vec<usize>, ImportRunSlots) {
     let source = ctx.source;
     let blocks = member_blocks(source, body, outer);
-    let pinned_starts: Vec<TextSize> = body
-        .iter()
-        .zip(&blocks)
-        .filter(|&(_, &block)| pins(source, block))
-        .map(|(member, _)| member.start())
-        .collect();
+    let pinned_starts: Vec<TextSize> = if source.suppression_map().has_format_suppression() {
+        body.iter()
+            .zip(&blocks)
+            .filter(|&(_, &block)| pins(source, block))
+            .map(|(member, _)| member.start())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut order: Vec<usize> = (0..body.len()).collect();
     let import_run_slots = seat_body(ctx, body, &blocks, &mut order, scope, &pinned_starts);
     (blocks, order, import_run_slots)
@@ -245,17 +264,19 @@ fn body_seatings<'a>(
     let Some(first) = body.first() else {
         return;
     };
-    let source = ctx.source;
-    let (blocks, order, import_run_slots) = seated_body(ctx, body, outer, scope);
-    if let Some(rows) = seated_rows(
-        source,
-        body,
-        &blocks,
-        &order,
-        |i| import_run_slots.import_gap(source, i),
-        |slot| source.slice(blocks[slot]),
-    ) {
-        seatings.insert(first.start(), rows);
+    if body.len() >= 2 {
+        let source = ctx.source;
+        let (blocks, order, import_run_slots) = seated_body(ctx, body, outer, scope);
+        if let Some(rows) = seated_rows(
+            source,
+            body,
+            &blocks,
+            &order,
+            |i| import_run_slots.import_gap(source, i),
+            |slot| source.slice(blocks[slot]),
+        ) {
+            seatings.insert(first.start(), rows);
+        }
     }
     for (arm, outer) in body
         .iter()
@@ -359,11 +380,20 @@ fn rewrite_stmt<'a>(
 ) -> Cow<'a, str> {
     let Some((body, scope)) = scoped_body(stmt) else {
         if is_compound_statement(stmt) {
+            if compound_holds_as_written(ctx, stmt, block, parent_scope) {
+                return Cow::Borrowed(ctx.source.slice(block));
+            }
             return rewrite_compound(ctx, stmt, block, parent_scope);
         }
         return apply_inline_edits(ctx.source, block, ctx.leaf_edits);
     };
-    if body.is_empty() || (scope == BodyScope::Function && holds_as_written(ctx, body, block)) {
+    if body.is_empty()
+        || (scope == BodyScope::Function && holds_as_written(ctx, body, block))
+        || (body.len() == 1
+            && !has_edits_in(ctx.leaf_edits, block)
+            && !is_compound_statement(&body[0])
+            && scoped_body(&body[0]).is_none())
+    {
         return apply_inline_edits(ctx.source, block, ctx.leaf_edits);
     }
     let ctx = scoped_ctx(ctx, stmt);
@@ -371,19 +401,45 @@ fn rewrite_stmt<'a>(
     splice_bodies(ctx.source, block, [(body_text, body_span)], ctx.leaf_edits)
 }
 
-/// True when the function body `body` holds nothing the rewrite can
-/// change: no leaf edit starts inside `block`, and no class or import
+/// True when a compound statement under `parent_scope` holds nothing
+/// the rewrite can change: no leaf edit lies inside `block`, and no
+/// statement in its subtree belongs to a family `parent_scope` can
+/// reorder or descend into.
+fn compound_holds_as_written(
+    ctx: RewriteCtx<'_>,
+    stmt: &Stmt,
+    block: TextRange,
+    parent_scope: BodyScope,
+) -> bool {
+    if has_edits_in(ctx.leaf_edits, block) {
+        return false;
+    }
+    !any_over_stmts(slice::from_ref(stmt), |s| match parent_scope {
+        BodyScope::Function => {
+            matches!(s, Stmt::ClassDef(_) | Stmt::Import(_) | Stmt::ImportFrom(_))
+        }
+        BodyScope::Module => matches!(
+            s,
+            Stmt::ClassDef(_) | Stmt::FunctionDef(_) | Stmt::Import(_) | Stmt::ImportFrom(_)
+        ),
+        BodyScope::Class => matches!(
+            s,
+            Stmt::ClassDef(_)
+                | Stmt::FunctionDef(_)
+                | Stmt::Import(_)
+                | Stmt::ImportFrom(_)
+                | Stmt::Assign(_)
+                | Stmt::AnnAssign(_)
+        ),
+    })
+}
+
+/// True when `body` inside a function scope holds nothing the rewrite
+/// can change: no leaf edit lies inside `block`, and no class or import
 /// sits in its subtree, since a function scope orders nothing but import
 /// runs.
 fn holds_as_written(ctx: RewriteCtx<'_>, body: &[Stmt], block: TextRange) -> bool {
-    let lo = ctx
-        .leaf_edits
-        .partition_point(|e| e.start() < block.start());
-    if ctx
-        .leaf_edits
-        .get(lo)
-        .is_some_and(|e| e.start() <= block.end())
-    {
+    if has_edits_in(ctx.leaf_edits, block) {
         return false;
     }
     !any_over_stmts(body, |stmt| {
@@ -451,21 +507,25 @@ fn seat_runs<'a>(
     } = options;
     let pinned = |stmt: &Stmt| pinned_starts.binary_search(&stmt.start()).is_ok();
     let holds = |stmt: &Stmt| (!flags.in_class && is_decorated(stmt)) || pinned(stmt);
-    let refs = eval_time_refs_of(body, annotations);
     let defined = definition_names(body);
-    let reachable = if consults_call_graph(body, &refs, &defined) {
-        call_reachable(source.binding_analysis(), body)
-    } else {
-        CallReach::default()
-    };
-    let evaluated = Evaluated::of(body, &reachable, refs);
-    let evaluation = evaluated.evaluation();
     let fences = fenced_slots(body, order, &defined);
+    let evaluated = Evaluated::lazy(source, body, defined, annotations, |stmt| {
+        if flags.in_class {
+            matches!(
+                stmt,
+                Stmt::ClassDef(_) | Stmt::FunctionDef(_) | Stmt::Assign(_) | Stmt::AnnAssign(_)
+            )
+        } else {
+            matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_))
+        }
+    });
+    let evaluation = evaluated.evaluation();
+    let initial = order.to_vec();
     let prepared: Vec<SectionRuns<'_, 'a>> = sections
         .ranges()
         .iter()
         .flat_map(|section| fenced_runs(section, &fences))
-        .map(|section| SectionRuns::of(body, order, section, evaluation, flags))
+        .map(|section| SectionRuns::of(body, &initial, section, evaluation, flags))
         .collect();
     // A permutation reverted for a reference that a later permutation
     // relocates becomes legal once that one lands, so the section's
@@ -482,6 +542,41 @@ fn seat_runs<'a>(
             break;
         }
     }
+}
+
+/// Reports whether `body` carries enough members to run definition/field
+/// sorting and whether it carries at least two imports that can sort or
+/// collapse adjacent blank lines.
+fn body_reorder_needs(
+    body: &[Stmt],
+    scope: BodyScope,
+    keeps_order: bool,
+    orders_members: bool,
+    sort_definitions: bool,
+) -> (bool, bool) {
+    let mut classes = 0usize;
+    let mut functions = 0usize;
+    let mut assigns = 0usize;
+    let mut imports = 0usize;
+    for stmt in body {
+        match stmt {
+            Stmt::ClassDef(_) => classes += 1,
+            Stmt::FunctionDef(_) => functions += 1,
+            Stmt::Assign(_) | Stmt::AnnAssign(_) => assigns += 1,
+            Stmt::Import(_) | Stmt::ImportFrom(_) => imports += 1,
+            _ => {}
+        }
+    }
+    let can_sort_defs = !keeps_order
+        && match scope {
+            BodyScope::Function => false,
+            BodyScope::Module => sort_definitions && classes + functions >= 2,
+            BodyScope::Class => {
+                (sort_definitions && (classes >= 2 || functions >= 2))
+                    || (!orders_members && assigns >= 2)
+            }
+        };
+    (can_sort_defs, imports >= 2)
 }
 
 /// Permutes `order`, seeded to source order over `body`'s member
@@ -501,8 +596,10 @@ fn seat_body<'a>(
     scope: BodyScope,
     pinned_starts: &[TextSize],
 ) -> ImportRunSlots {
+    if body.len() < 2 {
+        return ImportRunSlots(Vec::new());
+    }
     let RewriteCtx {
-        annotations,
         first_party,
         group_imports,
         group_methods,
@@ -513,36 +610,47 @@ fn seat_body<'a>(
         source,
         ..
     } = ctx;
+    let (can_sort_defs, has_import_pair) =
+        body_reorder_needs(body, scope, keeps_order, orders_members, sort_definitions);
+    if (!can_sort_defs && !has_import_pair) || any_sibling_shares_line(source, body) {
+        return ImportRunSlots(Vec::new());
+    }
     let in_class = scope == BodyScope::Class;
-    let mut import_run_slots: Vec<usize> = Vec::new();
-    if !any_sibling_shares_line(source, body) {
-        let sections = Sections::of(source, blocks);
-        let import_sections = Sections::pinning(source, blocks, AlphabetizeSiblings::SLUG);
-        if !keeps_order && scope != BodyScope::Function {
-            seat_runs(
-                source,
-                body,
-                &sections,
-                order,
-                pinned_starts,
-                SeatOptions {
-                    annotations,
-                    flags: RunFlags {
-                        group_methods,
-                        in_class,
-                        orders_members,
-                        sort_definitions,
-                    },
-                    keyword_fields_from,
+    let sections = Sections::of(source, blocks);
+    let pinned_sections = source
+        .suppression_map()
+        .has_format_suppression()
+        .then(|| Sections::pinning(source, blocks, AlphabetizeSiblings::SLUG));
+    let import_sections = pinned_sections.as_ref().unwrap_or(&sections);
+    if can_sort_defs {
+        seat_runs(
+            source,
+            body,
+            &sections,
+            order,
+            pinned_starts,
+            SeatOptions {
+                annotations: ctx.annotations(),
+                flags: RunFlags {
+                    group_methods,
+                    in_class,
+                    orders_members,
+                    sort_definitions,
                 },
-            );
-            seat_attribute_docstrings(order, body, &import_sections);
+                keyword_fields_from,
+            },
+        );
+        if !is_identity(order) {
+            seat_attribute_docstrings(order, body, import_sections);
         }
+    }
+    let mut import_run_slots: Vec<usize> = Vec::new();
+    if has_import_pair {
         if !keeps_order {
             permute_runs(
                 order,
                 body,
-                sectioned_import_runs(&import_sections, body),
+                sectioned_import_runs(import_sections, body),
                 |s| import_sort_key(s, first_party, group_imports),
             );
         }
