@@ -3,10 +3,14 @@
 //! that same reference graph and the fence a class raises where its
 //! base list runs a hook no static read of the module follows.
 
+use std::cell::OnceCell;
+
 use itertools::Itertools;
 use ruff_python_ast::Stmt;
 use ruff_text_size::{Ranged, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::source::Source;
 
 mod annotations;
 mod fences;
@@ -19,7 +23,7 @@ mod tiers;
 pub(crate) use annotations::Annotations;
 pub(crate) use fences::fenced_slots;
 pub(crate) use reach::{CallReach, call_reachable};
-use reach::{called_names, calls_a_name};
+use reach::{called_names, calls_any_in};
 use refs::eval_time_refs;
 pub(crate) use refs::{eval_refs, observed_refs, type_alias_values, walk_lambda_defaults};
 pub(crate) use runs::{DefRun, def_run_tier_keys};
@@ -27,31 +31,78 @@ pub(crate) use strands::Strands;
 pub(crate) use tiers::tier_levels;
 
 /// The evaluation-time references and the evaluated names of a body,
-/// the pair an [`Evaluation`] borrows.
+/// the pair an [`Evaluation`] borrows. Non-member references and
+/// call-graph widening are deferred until [`Evaluation::names`] is
+/// actually read by a soundness check.
 pub(crate) struct Evaluated<'src> {
-    names: FxHashMap<TextSize, Vec<&'src str>>,
+    annotations: Annotations,
+    body: &'src [Stmt],
+    defined: FxHashSet<&'src str>,
+    names: OnceCell<Option<FxHashMap<TextSize, Vec<&'src str>>>>,
     refs: FxHashMap<TextSize, Vec<&'src str>>,
+    source: &'src Source,
 }
 
 impl<'src> Evaluated<'src> {
-    /// The pair over `body`, widening through `reachable`. `refs` is the
-    /// evaluation-time reference map [`eval_time_refs_of`] builds.
-    pub(crate) fn of(
+    /// The pair over `body`, precomputing evaluation-time references
+    /// only for statements matching `eager` and deferring remaining
+    /// statement references, call-graph widening, and `type` alias
+    /// expansion until [`Evaluation::names`] is actually read.
+    pub(crate) fn lazy(
+        source: &'src Source,
         body: &'src [Stmt],
-        reachable: &CallReach<'src>,
-        refs: FxHashMap<TextSize, Vec<&'src str>>,
+        defined: FxHashSet<&'src str>,
+        annotations: Annotations,
+        eager: impl Fn(&Stmt) -> bool,
     ) -> Self {
+        let refs = eval_time_refs_matching(body, annotations, eager);
         Self {
-            names: evaluated_names_of(body, reachable, &refs),
+            annotations,
+            body,
+            defined,
+            names: OnceCell::new(),
             refs,
+            source,
         }
     }
 
     pub(crate) fn evaluation(&self) -> Evaluation<'_, 'src> {
-        Evaluation {
-            names: &self.names,
-            refs: &self.refs,
-        }
+        Evaluation { evaluated: self }
+    }
+
+    fn names_map(&self) -> &FxHashMap<TextSize, Vec<&'src str>> {
+        self.names
+            .get_or_init(|| {
+                let reachable = if consults_call_graph(self.body, &self.refs, &self.defined) {
+                    call_reachable(self.source.binding_analysis(), self.body)
+                } else {
+                    CallReach::default()
+                };
+                let has_aliases = self.body.iter().any(Stmt::is_type_alias_stmt);
+                let mut all_refs: Option<FxHashMap<TextSize, Vec<&'src str>>> = None;
+                for stmt in self.body {
+                    if !self.refs.contains_key(&stmt.start()) {
+                        let mut extra = eval_time_refs(stmt, self.annotations);
+                        if !extra.is_empty() {
+                            if extra.len() > 1 {
+                                extra.sort_unstable();
+                                extra.dedup();
+                            }
+                            all_refs
+                                .get_or_insert_with(|| self.refs.clone())
+                                .insert(stmt.start(), extra);
+                        }
+                    }
+                }
+                if !reachable.is_empty() || has_aliases {
+                    let base = all_refs.as_ref().unwrap_or(&self.refs);
+                    Some(evaluated_names_of(self.body, &reachable, base))
+                } else {
+                    all_refs
+                }
+            })
+            .as_ref()
+            .unwrap_or(&self.refs)
     }
 }
 
@@ -60,21 +111,20 @@ impl<'src> Evaluated<'src> {
 /// the body, each keyed by start offset.
 #[derive(Clone, Copy)]
 pub(crate) struct Evaluation<'a, 'src> {
-    pub(crate) names: &'a FxHashMap<TextSize, Vec<&'src str>>,
-    pub(crate) refs: &'a FxHashMap<TextSize, Vec<&'src str>>,
+    evaluated: &'a Evaluated<'src>,
 }
 
 impl<'a, 'src> Evaluation<'a, 'src> {
     /// Every module-scope name evaluating `stmt` reads, empty for a
     /// statement outside the body the cache was built over.
     fn names(self, stmt: &Stmt) -> &'a [&'src str] {
-        lookup(self.names, stmt)
+        lookup(self.evaluated.names_map(), stmt)
     }
 
     /// The evaluation-time references of `stmt`, empty for a statement
     /// outside the body the cache was built over.
     fn refs_of(self, stmt: &Stmt) -> &'a [&'src str] {
-        lookup(self.refs, stmt)
+        lookup(&self.evaluated.refs, stmt)
     }
 }
 
@@ -85,20 +135,23 @@ fn lookup<'a, 'src>(map: &'a FxHashMap<TextSize, Vec<&'src str>>, stmt: &Stmt) -
 }
 
 /// True where some statement of `body` reaches another definition's body
-/// at evaluation time. A non-definition reaches one by calling a name,
-/// and a definition reaches one where its own evaluation surface, a base
-/// list or a decorator or a default, names a sibling definition, read
-/// off the `refs` map.
+/// at evaluation time. A non-definition reaches one by calling a name
+/// `defined` binds, and a definition reaches one where its own
+/// evaluation surface, a base list or a decorator or a default, names a
+/// sibling definition, read off the `refs` map.
 pub(crate) fn consults_call_graph(
     body: &[Stmt],
     refs: &FxHashMap<TextSize, Vec<&str>>,
     defined: &FxHashSet<&str>,
 ) -> bool {
+    if defined.is_empty() {
+        return false;
+    }
     body.iter().any(|stmt| match stmt {
         Stmt::FunctionDef(_) | Stmt::ClassDef(_) => refs
             .get(&stmt.start())
             .is_some_and(|names| names.iter().any(|name| defined.contains(name))),
-        _ => calls_a_name(stmt),
+        _ => calls_any_in(stmt, defined),
     })
 }
 
@@ -108,20 +161,39 @@ pub(crate) fn definition_names(body: &[Stmt]) -> FxHashSet<&str> {
 }
 
 /// The evaluation-time references of every statement in `body`, keyed
-/// by start offset, each list holding a name once.
+/// by start offset, each list holding a name once and statements with
+/// no references left out.
 pub(crate) fn eval_time_refs_of(
     body: &[Stmt],
     annotations: Annotations,
 ) -> FxHashMap<TextSize, Vec<&str>> {
-    body.iter()
-        .map(|stmt| {
-            let refs = eval_time_refs(stmt, annotations)
-                .into_iter()
-                .unique()
-                .collect();
-            (stmt.start(), refs)
-        })
-        .collect()
+    eval_time_refs_matching(body, annotations, |_| true)
+}
+
+/// The evaluation-time references of every statement in `body` matching
+/// `include`, keyed by start offset, each list holding a name once and
+/// empty lists left out.
+fn eval_time_refs_matching(
+    body: &[Stmt],
+    annotations: Annotations,
+    include: impl Fn(&Stmt) -> bool,
+) -> FxHashMap<TextSize, Vec<&str>> {
+    let mut map = FxHashMap::default();
+    for stmt in body {
+        if !include(stmt) {
+            continue;
+        }
+        let mut refs = eval_time_refs(stmt, annotations);
+        if refs.is_empty() {
+            continue;
+        }
+        if refs.len() > 1 {
+            refs.sort_unstable();
+            refs.dedup();
+        }
+        map.insert(stmt.start(), refs);
+    }
+    map
 }
 
 /// The name a module-level definition binds, `None` for any other
@@ -192,4 +264,49 @@ fn evaluated_names_of<'src>(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::testing::parse;
+
+    #[rstest]
+    #[case::no_definitions("print(1)\n", false)]
+    #[case::external_call_only("def alpha():\n    pass\n\nprint(1)\n", false)]
+    #[case::local_call("def alpha():\n    pass\n\nalpha()\n", true)]
+    fn consults_call_graph_narrows_to_locally_defined_names(
+        #[case] src: &str,
+        #[case] expected: bool,
+    ) {
+        let source = parse(src);
+        let body = &source.ast().body;
+        let refs = eval_time_refs_of(body, Annotations::Eager);
+        let defined = definition_names(body);
+        assert_eq!(consults_call_graph(body, &refs, &defined), expected);
+    }
+
+    #[test]
+    fn lazy_evaluation_backfills_non_member_refs_when_names_are_read() {
+        let source = parse(indoc! {"
+            def alpha():
+                pass
+
+            VALUE = alpha
+        "});
+        let body = &source.ast().body;
+        let evaluated = Evaluated::lazy(
+            &source,
+            body,
+            definition_names(body),
+            Annotations::Eager,
+            |stmt| matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_)),
+        );
+        let eval = evaluated.evaluation();
+        assert!(eval.refs_of(&body[1]).is_empty());
+        assert_eq!(eval.names(&body[1]), &["alpha"]);
+    }
 }

@@ -55,6 +55,9 @@ impl<'a> Enumerations<'a> {
                     .map(from_import_bound_name),
             );
         }
+        if !body.iter().any(Stmt::is_class_def_stmt) {
+            return Self { autos, bases };
+        }
         loop {
             let found: Vec<&str> = body
                 .iter()

@@ -2,7 +2,7 @@
 //! pinning each member the arrangement seats across a binding it
 //! evaluates, or below a constant it anchors.
 
-use std::{iter, ops::Range};
+use std::{cell::OnceCell, iter, ops::Range};
 
 use itertools::Either;
 use ruff_python_ast::Stmt;
@@ -98,7 +98,10 @@ impl<'a, 'src> Strands<'a, 'src> {
         body: &'src [Stmt],
         evaluation: Evaluation<'a, 'src>,
     ) -> Self {
-        let alias_values = type_alias_values(body);
+        if self.pinnable.is_empty() {
+            return self;
+        }
+        let mut ref_to_members: Option<FxHashMap<&'src str, Vec<usize>>> = None;
         for &(constant, _) in &self.readers {
             let Some((_, Some(value))) = single_name_assignment(&body[constant])
                 .filter(|_| !is_explicit_type_alias(&body[constant]))
@@ -106,50 +109,75 @@ impl<'a, 'src> Strands<'a, 'src> {
                 continue;
             };
             let observed = observed_refs(value);
-            let observes = |name: &&str| {
-                iter::once(name)
-                    .chain(alias_values.get(name).into_iter().flatten())
-                    .any(|name| observed.contains(name))
-            };
-            self.anchors.extend(
-                self.pinnable
-                    .keys()
-                    .filter(|&&member| {
-                        self.before[member] < self.before[constant]
-                            && evaluation.refs_of(&body[member]).iter().any(observes)
-                    })
-                    .map(|&member| (member, constant)),
-            );
+            if observed.is_empty() {
+                continue;
+            }
+            let by_ref = ref_to_members.get_or_insert_with(|| {
+                let alias_values = if body.iter().any(Stmt::is_type_alias_stmt) {
+                    type_alias_values(body)
+                } else {
+                    FxHashMap::default()
+                };
+                let mut map: FxHashMap<&'src str, Vec<usize>> = FxHashMap::default();
+                for &member in self.pinnable.keys() {
+                    for &name in evaluation.refs_of(&body[member]) {
+                        map.entry(name).or_default().push(member);
+                        if let Some(through) = alias_values.get(name) {
+                            for &alias_ref in through {
+                                map.entry(alias_ref).or_default().push(member);
+                            }
+                        }
+                    }
+                }
+                map
+            });
+            for name in observed {
+                if let Some(members) = by_ref.get(name) {
+                    for &member in members {
+                        if self.before[member] < self.before[constant] {
+                            self.anchors.push((member, constant));
+                        }
+                    }
+                }
+            }
         }
         self
     }
 
-    /// Runs `permute` against `order` and repairs the result until it
-    /// strands nothing, re-running the permutation with every stranded
-    /// member pinned to its pre-permutation slot. `permute` reads that
-    /// pin set by definition start offset and declines each entry it
-    /// holds. Restores the pre-permutation slots when the repair runs
-    /// out of members to pin, `span` bounding how many it can pin.
-    pub(crate) fn permute_or_repair(
-        &self,
+    /// Runs `permute` against `order`, building `strands` lazily via
+    /// `build` only when the first permutation rewrites `order`, and
+    /// repairs the result until it strands nothing by re-running with
+    /// every stranded member pinned to its pre-permutation slot.
+    pub(crate) fn permute_or_repair_lazy(
+        strands: &OnceCell<Self>,
+        build: impl FnOnce() -> Self,
         order: &mut [usize],
-        span: usize,
+        range: Range<usize>,
         mut permute: impl FnMut(&mut [usize], &FxHashSet<TextSize>) -> bool,
     ) {
-        let snapshot = order.to_vec();
-        let mut pinned: FxHashSet<TextSize> = FxHashSet::default();
-        for _ in 0..=span {
-            order.copy_from_slice(&snapshot);
+        let empty = FxHashSet::default();
+        let snapshot = order[range.clone()].to_vec();
+        if !permute(order, &empty) {
+            return;
+        }
+        let strands = strands.get_or_init(build);
+        let mut stranded = strands.stranded(order);
+        if stranded.is_empty() {
+            return;
+        }
+        let mut pinned = stranded;
+        for _ in 0..range.len() {
+            order[range.clone()].copy_from_slice(&snapshot);
             if !permute(order, &pinned) {
-                break;
+                return;
             }
-            let stranded = self.stranded(order);
+            stranded = strands.stranded(order);
             if stranded.is_empty() {
                 return;
             }
             pinned.extend(stranded);
         }
-        order.copy_from_slice(&snapshot);
+        order[range].copy_from_slice(&snapshot);
     }
 }
 
