@@ -52,6 +52,12 @@ pub(crate) trait ColonEmitter {
 
     fn stranding(&self) -> Stranding;
 
+    /// False where the caller reads code contexts alone and skips
+    /// docstring entry runs.
+    fn walks_docstrings(&self) -> bool {
+        true
+    }
+
     /// Drives `self` across every `:` context in `source`'s module
     /// body, recursing into nested classes, functions, matches, and
     /// expressions.
@@ -71,8 +77,10 @@ pub(crate) trait ColonEmitter {
     where
         Self: Sized,
     {
-        for run in &docstring_runs_within(source, windows, self.stranding()) {
-            self.docstring_entries(run);
+        if self.walks_docstrings() {
+            for run in &docstring_runs_within(source, windows, self.stranding()) {
+                self.docstring_entries(run);
+            }
         }
         let mut visitor = ContextVisitor {
             emitter: self,
@@ -91,14 +99,16 @@ struct ContextVisitor<'a, E> {
 
 impl<'a, E: ColonEmitter> AstVisitor<'a> for ContextVisitor<'a, E> {
     fn visit_body(&mut self, body: &'a [Stmt]) {
-        for group in annotated_assignment_groups(
-            self.source,
-            self.emitter.rule(),
-            self.source.adjacent_rows(body),
-            self.emitter.stranding(),
-            |_| false,
-        ) {
-            self.emitter.handle(&group);
+        if body.iter().any(Stmt::is_ann_assign_stmt) {
+            for group in annotated_assignment_groups(
+                self.source,
+                self.emitter.rule(),
+                self.source.adjacent_rows(body),
+                self.emitter.stranding(),
+                |_| false,
+            ) {
+                self.emitter.handle(&group);
+            }
         }
         for stmt in body {
             if overlaps(stmt.range(), self.windows) {
@@ -108,7 +118,9 @@ impl<'a, E: ColonEmitter> AstVisitor<'a> for ContextVisitor<'a, E> {
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {
-        if let Expr::Dict(d) = expr {
+        if let Expr::Dict(d) = expr
+            && !d.items.is_empty()
+        {
             for group in dict_member_groups(
                 self.source,
                 self.emitter.rule(),
@@ -122,13 +134,15 @@ impl<'a, E: ColonEmitter> AstVisitor<'a> for ContextVisitor<'a, E> {
     }
 
     fn visit_parameters(&mut self, parameters: &'a Parameters) {
-        for group in parameter_groups(
-            self.source,
-            self.emitter.rule(),
-            parameters,
-            self.emitter.stranding(),
-        ) {
-            self.emitter.handle(&group);
+        if parameters.iter().any(|param| param.annotation().is_some()) {
+            for group in parameter_groups(
+                self.source,
+                self.emitter.rule(),
+                parameters,
+                self.emitter.stranding(),
+            ) {
+                self.emitter.handle(&group);
+            }
         }
         walk_parameters(self, parameters);
     }

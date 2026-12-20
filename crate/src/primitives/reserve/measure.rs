@@ -130,6 +130,22 @@ impl<'src, 'm> Measure<'src, 'm> {
         settled_row_tail(self.source, self.padding, end)
     }
 
+    /// Measures [`Self::breakable`] over a precomputed `range`.
+    fn breakable_in(
+        &self,
+        expr: &Expr,
+        parent: AnyNodeRef,
+        range: TextRange,
+        column: usize,
+    ) -> Option<(aligner::Breakable, bool)> {
+        let (opener, inside) = self.opener(expr, range)?;
+        let row = aligner::Breakable {
+            code: column + self.one_row_width(expr, parent, range)? + self.tail(range.end()),
+            opener: column + opener,
+        };
+        Some((row, inside))
+    }
+
     /// Measures the widths a statement row whose value `expr` opens at
     /// `column` reaches on one row and broken open at the bracket
     /// [`Self::opener`] finds, beside whether that bracket sits inside the
@@ -142,12 +158,7 @@ impl<'src, 'm> Measure<'src, 'm> {
         column: usize,
     ) -> Option<(aligner::Breakable, bool)> {
         let range = self.source.paren_aware_range(expr.into(), parent);
-        let (opener, inside) = self.opener(expr, range)?;
-        let row = aligner::Breakable {
-            code: column + self.one_row_width(expr, parent, range)? + self.tail(range.end()),
-            opener: column + opener,
-        };
-        Some((row, inside))
+        self.breakable_in(expr, parent, range, column)
     }
 
     /// Computes the shift `align-colons` gives each annotated row of `runs`,
@@ -196,29 +207,58 @@ impl<'src, 'm> Measure<'src, 'm> {
 
     /// Measures the width the row of `expr` reaches at `column` once a layout
     /// rule joins a value spanning rows onto it, returning `None` for a value
-    /// on one row or one no rule joins. A statement's value, where `statement`
-    /// is set, reads at its one-row width wherever it can also break open,
-    /// leaving [`aligner::breaking_columns`] to decide between the two, and
-    /// any other value only where its joined form fits at `column`.
-    pub(super) fn joined(
-        &self,
-        expr: &Expr,
-        parent: AnyNodeRef,
-        column: usize,
-        statement: bool,
-    ) -> Option<usize> {
+    /// on one row or one no rule joins.
+    pub(super) fn joined(&self, expr: &Expr, parent: AnyNodeRef, column: usize) -> Option<usize> {
         let range = self.source.paren_aware_range(expr.into(), parent);
         if !self.source.contains_line_break(range) {
             return None;
-        }
-        if statement && let Some((row, _)) = self.breakable(expr, parent, column) {
-            return Some(row.code);
         }
         let tail = self.source.row_tail_width(range.end());
         let form = self
             .one_row()
             .rejoined(self.source, expr, parent, column, tail)?;
         Some(column + display_width(&form) + tail)
+    }
+
+    /// Computes a statement row's joined width and breakable layout in
+    /// one pass, skipping [`Self::opener`] on single-line values when
+    /// `can_overflow(code)` reports the row stays within the line cap at
+    /// the run's widest padding.
+    pub(super) fn statement_layout(
+        &self,
+        expr: &Expr,
+        parent: AnyNodeRef,
+        column: usize,
+        can_overflow: impl FnOnce(usize) -> bool,
+    ) -> (Option<usize>, Option<(aligner::Breakable, bool)>) {
+        let range = self.source.paren_aware_range(expr.into(), parent);
+        if !self.source.contains_line_break(range) {
+            let code = column
+                + settled_slice_width(self.source, self.padding, range)
+                + self.tail(range.end());
+            if !can_overflow(code) {
+                return (None, None);
+            }
+            let breakable = self.opener(expr, range).map(|(opener, inside)| {
+                (
+                    aligner::Breakable {
+                        code,
+                        opener: column + opener,
+                    },
+                    inside,
+                )
+            });
+            return (None, breakable);
+        }
+        if let Some((row, inside)) = self.breakable_in(expr, parent, range, column) {
+            return (Some(row.code), Some((row, inside)));
+        }
+        let tail = self.source.row_tail_width(range.end());
+        let joined = self
+            .one_row()
+            .rejoined(self.source, expr, parent, column, tail)
+            .map(|form| column + display_width(&form) + tail);
+        (joined, None)
     }
 
     /// Reports whether `stmt` spans rows only through a value a layout rule

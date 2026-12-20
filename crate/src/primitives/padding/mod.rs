@@ -60,8 +60,13 @@ impl Stranding {
     /// The delimiter padding runs inside `range` that no skip directive
     /// for the rule holds, which are the runs the rule deletes.
     fn stripped_gaps(self, source: &Source, range: TextRange) -> impl Iterator<Item = TextRange> {
-        delimiter_padding_gaps(source, range)
-            .filter(move |gap| !aligner::is_held(source, self.rule, gap.start()))
+        let scan = has_bracket_near(source, range);
+        scan.then(|| {
+            delimiter_padding_gaps(source, range)
+                .filter(move |gap| !aligner::is_held(source, self.rule, gap.start()))
+        })
+        .into_iter()
+        .flatten()
     }
 
     /// The fix groups the rule files over the statements and docstrings
@@ -129,13 +134,27 @@ impl Stranding {
     /// of each delimiter padding run it deletes there, or zero where the
     /// rule is off.
     pub(crate) fn stripped_width(self, source: &Source, span: TextRange) -> usize {
-        if !self.enabled {
+        if !self.enabled || !has_bracket_near(source, span) {
             return 0;
         }
         self.stripped_gaps(source, span)
             .map(|gap| display_width(source.slice(gap)))
             .sum()
     }
+}
+
+/// True where `range` is non-empty and its bytes, widened one byte left
+/// for an opener closing at `range.start()`, carry a bracket character.
+fn has_bracket_near(source: &Source, range: TextRange) -> bool {
+    if range.is_empty() {
+        return false;
+    }
+    let bytes = source.text().as_bytes();
+    let start = range.start().to_usize().saturating_sub(1).min(bytes.len());
+    let end = range.end().to_usize().min(bytes.len());
+    bytes[start..end]
+        .iter()
+        .any(|&byte| matches!(byte, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
 }
 
 struct Emitter<'a> {
@@ -448,5 +467,15 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].start(), TextSize::new(3));
         assert_eq!(edits[0].end(), TextSize::new(5));
+    }
+
+    #[test]
+    fn stripped_width_handles_empty_bracket_free_and_adjacent_opener_spans() {
+        let source = parse("x = ( a ) + b\n");
+        let s = stranding(true, 88);
+        assert_eq!(s.stripped_width(&source, range(0, 0)), 0);
+        assert_eq!(s.stripped_width(&source, range(12, 13)), 0);
+        // Range starting immediately after `(` still sees the space after `(`.
+        assert_eq!(s.stripped_width(&source, range(5, 7)), 1);
     }
 }

@@ -17,6 +17,9 @@ pub(super) struct ReserveVisitor<'src, 'm> {
     /// The annotated-assignment runs `align-colons` forms over the same
     /// rows as the statement runs, empty where that rule is off.
     pub(super) colons: Vec<Run>,
+    /// True where the reserved rule resolves within a line cap, the only
+    /// case that consults [`Self::values`].
+    pub(super) has_cap: bool,
     pub(super) measure: &'m Measure<'src, 'm>,
     /// The completion of a carried table, the walk forming a body's
     /// runs over the slices it names and descending into the statements
@@ -61,47 +64,79 @@ impl<'src> ReserveVisitor<'src, '_> {
 
     /// Records the statement runs of `body`, owned by `owner`, and the
     /// annotated-assignment runs `align-colons` forms over the same rows
-    /// where that rule is on, then notes each statement's value. Each
-    /// statement reads in `seating` where a reorder rule gives `body` one,
-    /// and one whose value the visitor's measure joins or breaks open
-    /// extends its run.
+    /// where that rule is on, then notes each statement's value when a
+    /// candidate run needs it. Each statement reads in `seating` where a
+    /// reorder rule gives `body` one, and one whose value the visitor's
+    /// measure joins or breaks open extends its run.
     fn record_statements(
         &mut self,
         body: &'src [Stmt],
         owner: TextRange,
         seating: Option<&[(usize, bool)]>,
+        has_ann_assign: bool,
     ) {
         let measure = self.measure;
         let joins = |stmt: &'src Stmt| measure.joins(stmt);
-        let rows: Vec<(&'src Stmt, bool)> = seating.map_or_else(
-            || self.source.adjacent_rows(body).collect(),
-            |rows| {
-                rows.iter()
-                    .map(|&(slot, below)| (&body[slot], below))
-                    .collect()
-            },
-        );
         let seated = seating.is_some();
-        if measure.colons.is_some() {
-            let groups = colon_targets::annotated_assignment_groups(
+        let groups = if let Some(seating) = seating {
+            let rows: Vec<(&'src Stmt, bool)> = seating
+                .iter()
+                .map(|&(slot, below)| (&body[slot], below))
+                .collect();
+            if has_ann_assign && measure.colons.is_some() {
+                let groups = colon_targets::annotated_assignment_groups(
+                    self.source,
+                    AlignColons::SLUG,
+                    rows.iter().copied(),
+                    self.stranding,
+                    joins,
+                );
+                self.colons.extend(runs(groups, true, owner, true, seated));
+            }
+            equal_targets::assignment_groups(
                 self.source,
-                AlignColons::SLUG,
+                self.rule,
                 rows.iter().copied(),
                 self.stranding,
                 joins,
-            );
-            self.colons.extend(runs(groups, true, owner, true, seated));
-        }
-        let groups = equal_targets::assignment_groups(
-            self.source,
-            self.rule,
-            rows.iter().copied(),
-            self.stranding,
-            joins,
-        );
+            )
+        } else {
+            if has_ann_assign && measure.colons.is_some() {
+                let groups = colon_targets::annotated_assignment_groups(
+                    self.source,
+                    AlignColons::SLUG,
+                    self.source.adjacent_rows(body),
+                    self.stranding,
+                    joins,
+                );
+                self.colons.extend(runs(groups, true, owner, true, false));
+            }
+            equal_targets::assignment_groups(
+                self.source,
+                self.rule,
+                self.source.adjacent_rows(body),
+                self.stranding,
+                joins,
+            )
+        };
+        let needs_values = self.has_cap
+            && groups
+                .iter()
+                .any(|members| aligner::is_alignment_candidate(members));
         self.runs.extend(runs(groups, false, owner, true, seated));
-        self.note_values(body);
+        if needs_values {
+            self.note_values(body);
+        }
     }
+}
+
+/// True where `stmt` is one of the statement shapes `equal_targets` or
+/// `colon_targets` can qualify as an alignment member.
+fn is_alignable_stmt(stmt: &Stmt) -> bool {
+    matches!(
+        stmt,
+        Stmt::AnnAssign(_) | Stmt::Assign(_) | Stmt::AugAssign(_) | Stmt::TypeAlias(_)
+    )
 }
 
 impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
@@ -117,23 +152,46 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
         }) else {
             return;
         };
-        let seating = self.measure.seating(body, self.scope);
-        let seated = seating.is_some()
-            || self
-                .seated
-                .iter()
-                .any(|&(stmt, span)| stmt == owner && range.contains_range(span));
-        match self.reform {
-            Some(reform) if !seated => {
-                for slice in reform.slices(owner, body) {
-                    self.record_statements(&body[slice], owner, None);
+        let mut alignable = 0usize;
+        let mut has_ann_assign = false;
+        for stmt in body {
+            if is_alignable_stmt(stmt) {
+                alignable += 1;
+                if stmt.is_ann_assign_stmt() {
+                    has_ann_assign = true;
+                }
+                if alignable >= 2 && has_ann_assign {
+                    break;
                 }
             }
-            reform => {
-                if reform.is_some() {
-                    self.whole.push((owner, range));
+        }
+        let was_seated = self
+            .seated
+            .iter()
+            .any(|&(stmt, span)| stmt == owner && range.contains_range(span));
+        let seating = if alignable >= 2 {
+            self.measure.seating(body, self.scope)
+        } else {
+            None
+        };
+        let seated = seating.is_some() || was_seated;
+        if alignable == 0 {
+            if self.reform.is_some() && was_seated {
+                self.whole.push((owner, range));
+            }
+        } else {
+            match self.reform {
+                Some(reform) if !seated => {
+                    for slice in reform.slices(owner, body) {
+                        self.record_statements(&body[slice], owner, None, has_ann_assign);
+                    }
                 }
-                self.record_statements(body, owner, seating);
+                reform => {
+                    if reform.is_some() {
+                        self.whole.push((owner, range));
+                    }
+                    self.record_statements(body, owner, seating, has_ann_assign);
+                }
             }
         }
         for stmt in body {
@@ -147,17 +205,22 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
     }
 
     fn visit_expr(&mut self, expr: &'src Expr) {
-        if let Expr::Call(call) = expr {
-            self.runs.extend(runs(
-                equal_targets::keyword_groups(self.source, self.rule, call, true, self.stranding),
-                false,
-                self.stmt,
-                false,
-                false,
-            ));
-            for keyword in &call.arguments.keywords {
-                self.note(&keyword.value, keyword.into());
+        if let Expr::Call(call) = expr
+            && !call.arguments.keywords.is_empty()
+        {
+            let groups =
+                equal_targets::keyword_groups(self.source, self.rule, call, true, self.stranding);
+            if self.has_cap
+                && groups
+                    .iter()
+                    .any(|members| aligner::is_alignment_candidate(members))
+            {
+                for keyword in &call.arguments.keywords {
+                    self.note(&keyword.value, keyword.into());
+                }
             }
+            self.runs
+                .extend(runs(groups, false, self.stmt, false, false));
         }
         walk_expr(self, expr);
     }
@@ -172,23 +235,25 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
             Stmt::ClassDef(_) => self.scope = BodyScope::Class,
             Stmt::FunctionDef(def) => {
                 self.scope = BodyScope::Function;
-                self.runs.extend(runs(
-                    equal_targets::parameter_groups(
-                        self.source,
-                        self.rule,
-                        &def.parameters,
-                        self.stranding,
-                    ),
-                    true,
-                    stmt.range(),
-                    false,
-                    false,
-                ));
-                for param in def.parameters.iter_non_variadic_params() {
-                    if let Some(default) = param.default.as_deref() {
-                        self.note(default, param.into());
+                let groups = equal_targets::parameter_groups(
+                    self.source,
+                    self.rule,
+                    &def.parameters,
+                    self.stranding,
+                );
+                if self.has_cap
+                    && groups
+                        .iter()
+                        .any(|members| aligner::is_alignment_candidate(members))
+                {
+                    for param in def.parameters.iter_non_variadic_params() {
+                        if let Some(default) = param.default.as_deref() {
+                            self.note(default, param.into());
+                        }
                     }
                 }
+                self.runs
+                    .extend(runs(groups, true, stmt.range(), false, false));
             }
             _ => {}
         }

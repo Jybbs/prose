@@ -11,6 +11,10 @@
 
 use itertools::Itertools;
 use ruff_diagnostics::Edit;
+use ruff_python_ast::{
+    Expr,
+    visitor::{Visitor, walk_expr, walk_stmt},
+};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
@@ -59,11 +63,13 @@ impl AlignColons {
         }
     }
 
-    /// Returns the emitter once it has walked every `:` context in
-    /// `source`.
-    fn walked<'a>(&'a self, source: &'a Source) -> Emitter<'a> {
+    /// Returns the emitter once it has walked the `:` contexts in
+    /// `source`, walking docstrings only when `include_docstrings` is
+    /// set.
+    fn walked<'a>(&'a self, source: &'a Source, include_docstrings: bool) -> Emitter<'a> {
         let mut emitter = Emitter {
             dicts: Vec::new(),
+            include_docstrings,
             rule: self,
             walker: aligner::AlignWalker::new(source, self.settings, Self::SLUG),
         };
@@ -76,7 +82,10 @@ impl AlignColons {
     /// `source`, ascending by start. A rule measuring a dict entry's row
     /// reads them beside the padding `strip-stranded-padding` drops.
     pub(crate) fn dict_padding(&self, source: &Source) -> Vec<Edit> {
-        let Emitter { dicts, walker, .. } = self.walked(source);
+        if !has_multiline_dict(source) {
+            return Vec::new();
+        }
+        let Emitter { dicts, walker, .. } = self.walked(source, false);
         let dicts = merged_spans(dicts);
         walker
             .into_groups()
@@ -90,7 +99,7 @@ impl AlignColons {
 
 impl Rule for AlignColons {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
-        self.walked(source).walker.into_groups()
+        self.walked(source, true).walker.into_groups()
     }
 
     fn id(&self) -> RuleId {
@@ -98,10 +107,48 @@ impl Rule for AlignColons {
     }
 }
 
+/// True where `source` carries at least one non-empty dict literal
+/// spanning rows, the only dict shape that can hold edits emitted by
+/// `align-colons`.
+fn has_multiline_dict(source: &Source) -> bool {
+    struct Finder<'a> {
+        found: bool,
+        source: &'a Source,
+    }
+    impl<'a> Visitor<'a> for Finder<'a> {
+        fn visit_expr(&mut self, expr: &'a Expr) {
+            if self.found {
+                return;
+            }
+            if let Expr::Dict(dict) = expr
+                && !dict.items.is_empty()
+                && self.source.contains_line_break(dict.range())
+            {
+                self.found = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+
+        fn visit_stmt(&mut self, stmt: &'a ruff_python_ast::Stmt) {
+            if !self.found {
+                walk_stmt(self, stmt);
+            }
+        }
+    }
+    let mut finder = Finder {
+        found: false,
+        source,
+    };
+    finder.visit_body(&source.ast().body);
+    finder.found
+}
+
 /// Walks the `:` contexts, recording the span of each dict whose entries
 /// it reaches.
 struct Emitter<'a> {
     dicts: Vec<TextRange>,
+    include_docstrings: bool,
     rule: &'a AlignColons,
     walker: aligner::AlignWalker<'a>,
 }
@@ -140,5 +187,29 @@ impl ColonEmitter for Emitter<'_> {
 
     fn stranding(&self) -> Stranding {
         self.rule.stranding
+    }
+
+    fn walks_docstrings(&self) -> bool {
+        self.include_docstrings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::parse;
+
+    #[test]
+    fn dict_padding_skips_dict_free_sources_and_docstrings() {
+        let rule = AlignColons::from_config(&Config::default());
+        let no_dicts = parse(
+            "def f(a: int, bbb: str):\n    \"\"\"Doc.\n\n    Args:\n        x: one\n        yy: two\n    \"\"\"\n    return {'k': 1}\n",
+        );
+        assert!(rule.dict_padding(&no_dicts).is_empty());
+
+        let with_dict = parse(
+            "def f():\n    \"\"\"Doc.\n\n    Args:\n        x: one\n        yy: two\n    \"\"\"\n    return {\n        'a': 1,\n        'bbb': 2,\n    }\n",
+        );
+        assert_eq!(rule.dict_padding(&with_dict).len(), 2);
     }
 }

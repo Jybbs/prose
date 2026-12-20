@@ -443,7 +443,7 @@ impl Source {
         } else {
             let first_code_offset = ast.body.first().map(Ranged::start);
             Box::new(SuppressionMap::from_comments(
-                &file.to_source_code(),
+                &file,
                 &comment_ranges,
                 &spliced,
                 first_code_offset,
@@ -483,7 +483,7 @@ impl Source {
         debug_assert_eq!(
             *next.suppression,
             SuppressionMap::from_comments(
-                &next.file.to_source_code(),
+                &next.file,
                 &next.comment_ranges,
                 next.tokens(),
                 next.ast().body.first().map(Ranged::start),

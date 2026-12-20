@@ -158,6 +158,25 @@ impl Cuts<'_> {
 /// cutting a run leaves, compared in that order.
 type Score = (usize, usize, usize);
 
+/// Returns the emitted width of `member`'s row when its code reaches
+/// `width` columns before padding, shifted by `widenings` and an
+/// earlier column's `shift`, or `None` when `settings` carries no line
+/// cap.
+pub(crate) fn emitted_code_width(
+    source: &Source,
+    member: Member,
+    settings: Settings,
+    widenings: &Widenings,
+    width: usize,
+    shift: isize,
+) -> Option<usize> {
+    let cap = settings.cap?;
+    Some(
+        emitted_base_width(source, member, cap, Some(width))
+            .saturating_add_signed(widenings.delta(member) + shift),
+    )
+}
+
 /// Computes [`operator_columns`](super::operator_columns) for a run of
 /// statements, each of `statements` in step with `members` shifting its
 /// row and naming whether a layout rule can break its value open. A value
@@ -183,10 +202,6 @@ pub(crate) fn breaking_columns(
     let Some(cap) = settings.cap.filter(|_| candidate) else {
         return columns(source, &members, settings, widenings, joined, candidate);
     };
-    let emitted = |member: Member, width: usize, statement: &Statement| {
-        emitted_base_width(source, member, cap, Some(width))
-            .saturating_add_signed(widenings.delta(member) + statement.shift)
-    };
     let extents: Vec<Extent> = emitted_extents(source, &members, settings, widenings, joined)
         .into_iter()
         .zip(statements)
@@ -203,8 +218,24 @@ pub(crate) fn breaking_columns(
         .zip(statements)
         .map(|(&member, statement)| {
             statement.breaks.map(|row| Breakable {
-                code: emitted(member, row.code, statement),
-                opener: emitted(member, row.opener, statement),
+                code: emitted_code_width(
+                    source,
+                    member,
+                    settings,
+                    widenings,
+                    row.code,
+                    statement.shift,
+                )
+                .expect("cap is set"),
+                opener: emitted_code_width(
+                    source,
+                    member,
+                    settings,
+                    widenings,
+                    row.opener,
+                    statement.shift,
+                )
+                .expect("cap is set"),
             })
         })
         .collect();

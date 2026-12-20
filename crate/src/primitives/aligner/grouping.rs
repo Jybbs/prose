@@ -176,7 +176,7 @@ where
     let closes = |stmt: &'a Stmt| source.contains_line_break(stmt.range()) && !joins(stmt);
     let mut groups: Vec<Vec<M>> = Vec::new();
     let mut current: Vec<M> = Vec::new();
-    let mut active: Option<(K, bool)> = None;
+    let mut active: Option<(K, &'a Stmt)> = None;
     for (stmt, below) in rows {
         let Some((key, member)) = qualify(stmt) else {
             flush_run(&mut groups, &mut current);
@@ -184,19 +184,19 @@ where
             continue;
         };
         if is_held(source, rule, stmt.start()) {
-            if let Some((_, closed)) = active.as_mut() {
-                *closed = closes(stmt);
+            if let Some((_, prev)) = active.as_mut() {
+                *prev = stmt;
             }
             continue;
         }
         let extends = active
             .as_ref()
-            .is_some_and(|(active_key, closed)| active_key == &key && !closed && below);
+            .is_some_and(|&(ref active_key, prev)| active_key == &key && below && !closes(prev));
         if !extends {
             flush_run(&mut groups, &mut current);
         }
         current.push(member);
-        active = Some((key, closes(stmt)));
+        active = Some((key, stmt));
     }
     flush_run(&mut groups, &mut current);
     groups

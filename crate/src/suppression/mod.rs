@@ -15,7 +15,7 @@ use itertools::Itertools;
 use ruff_notebook::CellOffsets;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_trivia::{CommentLinePosition, CommentRanges, SuppressionKind};
-use ruff_source_file::{LineRanges, OneIndexed, SourceCode};
+use ruff_source_file::{LineRanges, OneIndexed, SourceFile};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use crate::{
@@ -54,19 +54,19 @@ pub(crate) struct SuppressionMap {
 }
 
 impl SuppressionMap {
-    /// Walks `comments` against `source`, indexing the off regions, the
+    /// Walks `comments` against `file`, indexing the off regions, the
     /// skip directives with their spans, and the per-line lint
     /// directives. `tokens` resolves each skip directive's logical line,
     /// and `first_code_offset` is the start of the source's first
     /// top-level statement, or `None` for code-free input.
     pub(crate) fn from_comments(
-        source: &SourceCode<'_, '_>,
+        file: &SourceFile,
         comments: &CommentRanges,
         tokens: &Tokens,
         first_code_offset: Option<TextSize>,
         cell_offsets: &CellOffsets,
     ) -> Self {
-        let source_text = source.text();
+        let source_text = file.source_text();
         let mut closes: Vec<TextSize> = Vec::new();
         let mut has_directive_comments = false;
         let mut ignores: Vec<(OneIndexed, Directive)> = Vec::new();
@@ -104,7 +104,10 @@ impl SuppressionMap {
                 skips.push((skip_span(source_text, tokens, range), at_comment(named)));
             }
             if let Some(named) = found.ignore {
-                ignores.push((source.line_index(range.start()), at_comment(named)));
+                ignores.push((
+                    file.to_source_code().line_index(range.start()),
+                    at_comment(named),
+                ));
             }
         }
         let unmatched_span = open_off

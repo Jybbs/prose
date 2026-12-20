@@ -26,7 +26,7 @@ mod members;
 mod walker;
 mod widen;
 
-pub(crate) use breaks::{Breakable, Statement, breaking_columns};
+pub(crate) use breaks::{Breakable, Statement, breaking_columns, emitted_code_width};
 pub(crate) use emit::{
     Extent, comment_slack, forecast_columns, operator_columns, settled_row_width, settled_tail,
     space_padding_edit, written_columns, written_groups,
@@ -208,10 +208,16 @@ impl Settings {
         }
     }
 
+    /// The governing line length, or `None` when the settings resolve
+    /// without a line cap.
+    pub(crate) fn line_length(self) -> Option<usize> {
+        self.cap.map(|cap| cap.line_length)
+    }
+
     /// Returns the gap width before the aligned token for a group of
     /// `member_count` rows, zero for a stripped singleton and the
     /// settings' buffer otherwise.
-    fn suffix_len(self, member_count: usize) -> usize {
+    pub(crate) fn suffix_len(self, member_count: usize) -> usize {
         if member_count == 1 && self.strip_singleton {
             0
         } else {

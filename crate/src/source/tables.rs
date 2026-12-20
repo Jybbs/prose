@@ -404,6 +404,21 @@ impl Source {
         self.spanning_pairs.get().map(Vec::as_slice)
     }
 
+    /// True where this source already holds a materialized or carried
+    /// stranded-padding table for `stranding` whose completed edits are
+    /// empty.
+    pub(crate) fn has_empty_stranded_padding(&self, stranding: Stranding) -> bool {
+        let held = self
+            .stranded_padding
+            .get()
+            .is_some_and(|held| held.0 == stranding)
+            || self
+                .stranded_carry
+                .get()
+                .is_some_and(|carry| carry.stranding == stranding);
+        held && self.stranded_padding(stranding).is_empty()
+    }
+
     /// Returns the edits `stranding` emits over this source, completing
     /// the walk a splice carried in where it holds one for this
     /// stranding and walking the tree otherwise, on the first read.
