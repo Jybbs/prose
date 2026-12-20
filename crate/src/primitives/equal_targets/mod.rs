@@ -6,14 +6,11 @@
 //! consumes them to predict the column `align_equals` shifts each value
 //! to for both layout rules.
 
-use itertools::Itertools;
 use ruff_python_ast::{
     AnyNodeRef, AnyParameterRef, ArgOrKeyword, ExprCall, ExprRef, Parameters, Stmt,
     token::TokenKind,
 };
-use ruff_source_file::OneIndexed;
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use rustc_hash::FxHashSet;
 
 use crate::{
     primitives::{aligner, binding::assigned_value, padding::Stranding},
@@ -51,29 +48,23 @@ pub(crate) fn keyword_groups(
     break_after_multiline: bool,
     stranding: Stranding,
 ) -> Vec<Vec<aligner::Member>> {
-    if !source.contains_line_break(call.arguments.range()) {
+    if call.arguments.keywords.is_empty() || !source.contains_line_break(call.arguments.range()) {
         return Vec::new();
     }
-    let shared_lines: FxHashSet<OneIndexed> = call
-        .arguments
-        .iter_source_order()
-        .map(|a| source.line_index(a.start()))
-        .duplicates()
-        .collect();
-    aligner::adjacent_member_groups(
-        source,
-        call.arguments.iter_source_order(),
-        break_after_multiline,
-        |arg| {
-            let Some(member) = keyword(source, arg, stranding) else {
-                return aligner::Slot::Break;
-            };
-            if shared_lines.contains(&source.line_index(member.line_start)) {
-                return aligner::Slot::Break;
-            }
-            member.slot(source, rule)
-        },
-    )
+    let args: Vec<_> = call.arguments.iter_source_order().collect();
+    let shared_start = aligner::shared_rows(source, &args, Ranged::start);
+    let mut index = 0;
+    aligner::adjacent_member_groups(source, args, break_after_multiline, |arg| {
+        let shared = shared_start[index];
+        index += 1;
+        if shared {
+            return aligner::Slot::Break;
+        }
+        let Some(member) = keyword(source, arg, stranding) else {
+            return aligner::Slot::Break;
+        };
+        member.slot(source, rule)
+    })
 }
 
 /// The runs of `params`' annotated defaults, where a multi-line default
@@ -84,6 +75,12 @@ pub(crate) fn parameter_groups(
     params: &Parameters,
     stranding: Stranding,
 ) -> Vec<Vec<aligner::Member>> {
+    if !params
+        .iter_non_variadic_params()
+        .any(|param| param.annotation().is_some() && param.default.is_some())
+    {
+        return Vec::new();
+    }
     aligner::adjacent_member_groups(source, params.iter_source_order(), true, |param| {
         parameter(source, param, stranding).into()
     })

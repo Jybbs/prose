@@ -26,13 +26,13 @@ mod members;
 mod walker;
 mod widen;
 
-pub(crate) use breaks::{Breakable, Statement, breaking_columns};
+pub(crate) use breaks::{Breakable, Layout, Statement, breaking_columns};
 pub(crate) use emit::{
     Extent, comment_slack, forecast_columns, operator_columns, settled_row_width, settled_tail,
     space_padding_edit, written_columns, written_groups,
 };
 pub(crate) use grouping::{
-    Slot, adjacent_member_groups, keyed_line_adjacent_groups, line_adjacent_groups,
+    Slot, adjacent_member_groups, keyed_line_adjacent_groups, line_adjacent_groups, shared_rows,
 };
 pub(crate) use holds::{is_alignment_candidate, is_held, retain_unheld};
 pub(crate) use members::{
@@ -118,6 +118,12 @@ impl Member {
         } else {
             self.carried_rows(source)
         }
+    }
+
+    /// The token column when this row stands alone, after any `shift`
+    /// from an earlier alignment.
+    pub(crate) fn singleton_column(self, settings: Settings, shift: isize) -> usize {
+        self.baseline + self.settled_width.saturating_add_signed(shift) + settings.suffix_len(1)
     }
 
     /// This member's alignment slot, bridging the run when its row is
@@ -223,6 +229,11 @@ impl Settings {
     /// token.
     pub(crate) fn buffer(self) -> usize {
         self.buffer
+    }
+
+    /// True where the rule measures row widths against a line cap.
+    pub(crate) fn has_cap(self) -> bool {
+        self.cap.is_some()
     }
 
     /// Returns a copy of `self` with `release_heads` enabled.

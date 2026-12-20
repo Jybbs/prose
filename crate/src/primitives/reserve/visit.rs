@@ -1,22 +1,20 @@
 //! Walks a module collecting the columns each reserved run settles to.
 
+use ruff_python_ast::{Keyword, Parameters};
 use ruff_source_file::LineRanges;
-use rustc_hash::FxHashMap;
 
 use super::*;
 use crate::{
-    primitives::{binding::assigned_value, colon_targets, range::overlaps},
+    primitives::{binding::assigned_value, colon_targets, range::overlaps, slots::item_holding},
     rules::align_colons::AlignColons,
 };
 
-/// Collects the rule's runs and the value each member's row carries,
-/// keyed by the paren-aware start the member's value gap ends at, a
-/// statement whose value `measure` joins or breaks open extending its
-/// run.
+/// Collects the rule's runs, retaining their source rows for the
+/// capped columns that need to measure values.
 pub(super) struct ReserveVisitor<'src, 'm> {
     /// The annotated-assignment runs `align-colons` forms over the same
     /// rows as the statement runs, empty where that rule is off.
-    pub(super) colons: Vec<Run>,
+    pub(super) colons: Vec<Run<'src>>,
     pub(super) measure: &'m Measure<'src, 'm>,
     /// The completion of a carried table, the walk forming a body's
     /// runs over the slices it names and descending into the statements
@@ -24,7 +22,7 @@ pub(super) struct ReserveVisitor<'src, 'm> {
     /// tree.
     pub(super) reform: Option<&'m Reform>,
     pub(super) rule: RuleId,
-    pub(super) runs: Vec<Run>,
+    pub(super) runs: Vec<Run<'src>>,
     pub(super) scope: BodyScope,
     /// The owner and row span of each carried run formed over a reorder
     /// rule's seating, empty for a walk over the whole tree.
@@ -34,7 +32,6 @@ pub(super) struct ReserveVisitor<'src, 'm> {
     /// parameter run forms over, the module ahead of any.
     pub(super) stmt: TextRange,
     pub(super) stranding: Stranding,
-    pub(super) values: FxHashMap<TextSize, (&'src Expr, AnyNodeRef<'src>)>,
     /// The owner and range of each body whose statement runs a completion
     /// formed afresh. The table drops every carried run over one of these
     /// bodies.
@@ -42,65 +39,34 @@ pub(super) struct ReserveVisitor<'src, 'm> {
 }
 
 impl<'src> ReserveVisitor<'src, '_> {
-    /// Records `value` under the start of its paren-aware range against
-    /// `parent`.
-    fn note(&mut self, value: &'src Expr, parent: AnyNodeRef<'src>) {
-        let start = self.source.paren_aware_range(value.into(), parent).start();
-        self.values.insert(start, (value, parent));
-    }
-
-    /// Notes the value `assigned_value` reads off each statement of
-    /// `body` against that statement.
-    fn note_values(&mut self, body: &'src [Stmt]) {
-        for stmt in body {
-            if let Some(value) = assigned_value(stmt) {
-                self.note(value, stmt.into());
-            }
-        }
-    }
-
-    /// Records the statement runs of `body`, owned by `owner`, and the
-    /// annotated-assignment runs `align-colons` forms over the same rows
-    /// where that rule is on, then notes each statement's value. Each
-    /// statement reads in `seating` where a reorder rule gives `body` one,
-    /// and one whose value the visitor's measure joins or breaks open
-    /// extends its run.
-    fn record_statements(
-        &mut self,
-        body: &'src [Stmt],
-        owner: TextRange,
-        seating: Option<&[(usize, bool)]>,
-    ) {
+    /// Forms the runs over the assignments in a body, in source order
+    /// or the order a reorder rule seats them in. A lone assignment
+    /// still receives its own buffer.
+    fn record_statements(&mut self, body: &'src [Stmt], seating: Option<&[(usize, bool)]>) {
         let measure = self.measure;
         let joins = |stmt: &'src Stmt| measure.joins(stmt);
-        let rows: Vec<(&'src Stmt, bool)> = seating.map_or_else(
-            || self.source.adjacent_rows(body).collect(),
-            |rows| {
-                rows.iter()
-                    .map(|&(slot, below)| (&body[slot], below))
-                    .collect()
-            },
-        );
-        let seated = seating.is_some();
-        if measure.colons.is_some() {
+        let rows = || match seating {
+            Some(rows) => {
+                itertools::Either::Left(rows.iter().map(|&(slot, below)| (&body[slot], below)))
+            }
+            None => itertools::Either::Right(self.source.adjacent_rows(body)),
+        };
+        let kind = Rows::Statements(body);
+        if measure.colons.is_some() && body.iter().any(Stmt::is_ann_assign_stmt) {
             let groups = colon_targets::annotated_assignment_groups(
                 self.source,
                 AlignColons::SLUG,
-                rows.iter().copied(),
+                rows(),
                 self.stranding,
                 joins,
             );
-            self.colons.extend(runs(groups, true, owner, true, seated));
+            self.colons
+                .extend(runs(groups, kind, self.stmt, seating.is_some()));
         }
-        let groups = equal_targets::assignment_groups(
-            self.source,
-            self.rule,
-            rows.iter().copied(),
-            self.stranding,
-            joins,
-        );
-        self.runs.extend(runs(groups, false, owner, true, seated));
-        self.note_values(body);
+        let groups =
+            equal_targets::assignment_groups(self.source, self.rule, rows(), self.stranding, joins);
+        self.runs
+            .extend(runs(groups, kind, self.stmt, seating.is_some()));
     }
 }
 
@@ -117,23 +83,33 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
         }) else {
             return;
         };
-        let seating = self.measure.seating(body, self.scope);
+        let mut assignments = body
+            .iter()
+            .filter(|stmt| stmt.is_ann_assign_stmt() || assigned_value(stmt).is_some());
+        let (rows, seating) = match (assignments.next(), assignments.next()) {
+            (_, Some(_)) => (body, self.measure.seating(body, self.scope)),
+            (Some(stmt), None) => (std::slice::from_ref(stmt), None),
+            (None, None) => (&body[..0], None),
+        };
         let seated = seating.is_some()
             || self
                 .seated
                 .iter()
                 .any(|&(stmt, span)| stmt == owner && range.contains_range(span));
-        match self.reform {
-            Some(reform) if !seated => {
-                for slice in reform.slices(owner, body) {
-                    self.record_statements(&body[slice], owner, None);
+        if let Some(reform) = self.reform
+            && !seated
+        {
+            if !rows.is_empty() {
+                for slice in reform.slices(owner, rows) {
+                    self.record_statements(&rows[slice], None);
                 }
             }
-            reform => {
-                if reform.is_some() {
-                    self.whole.push((owner, range));
-                }
-                self.record_statements(body, owner, seating);
+        } else {
+            if self.reform.is_some() {
+                self.whole.push((owner, range));
+            }
+            if !rows.is_empty() {
+                self.record_statements(rows, seating);
             }
         }
         for stmt in body {
@@ -147,17 +123,17 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
     }
 
     fn visit_expr(&mut self, expr: &'src Expr) {
-        if let Expr::Call(call) = expr {
+        if let Expr::Call(call) = expr
+            && !call.arguments.keywords.is_empty()
+        {
+            let groups =
+                equal_targets::keyword_groups(self.source, self.rule, call, true, self.stranding);
             self.runs.extend(runs(
-                equal_targets::keyword_groups(self.source, self.rule, call, true, self.stranding),
-                false,
+                groups,
+                Rows::Keywords(&call.arguments.keywords),
                 self.stmt,
                 false,
-                false,
             ));
-            for keyword in &call.arguments.keywords {
-                self.note(&keyword.value, keyword.into());
-            }
         }
         walk_expr(self, expr);
     }
@@ -172,23 +148,18 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
             Stmt::ClassDef(_) => self.scope = BodyScope::Class,
             Stmt::FunctionDef(def) => {
                 self.scope = BodyScope::Function;
+                let groups = equal_targets::parameter_groups(
+                    self.source,
+                    self.rule,
+                    &def.parameters,
+                    self.stranding,
+                );
                 self.runs.extend(runs(
-                    equal_targets::parameter_groups(
-                        self.source,
-                        self.rule,
-                        &def.parameters,
-                        self.stranding,
-                    ),
-                    true,
+                    groups,
+                    Rows::Parameters(&def.parameters),
                     stmt.range(),
                     false,
-                    false,
                 ));
-                for param in def.parameters.iter_non_variadic_params() {
-                    if let Some(default) = param.default.as_deref() {
-                        self.note(default, param.into());
-                    }
-                }
             }
             _ => {}
         }
@@ -198,35 +169,59 @@ impl<'src> Visitor<'src> for ReserveVisitor<'src, '_> {
     }
 }
 
-/// One collected alignment run, `candidate` true where the rule aligns
-/// it to a column or leaves it alone and false where it buffers each
-/// row, and `scope` the statement the run forms inside, the one whose
-/// body holds a statement run or whose expressions hold a keyword or
-/// parameter run, the module itself for a module-body run.
-pub(super) struct Run {
-    /// True for a run formed over a body's statements, false for one
-    /// formed over a statement's keywords or parameters.
-    pub(super) body: bool,
-    pub(super) candidate: bool,
+/// The source-ordered rows behind a run, even where its members
+/// have been reseated. Only a capped candidate reads their values.
+#[derive(Clone, Copy)]
+pub(super) enum Rows<'src> {
+    Keywords(&'src [Keyword]),
+    Parameters(&'src Parameters),
+    Statements(&'src [Stmt]),
+}
+
+impl<'src> Rows<'src> {
+    /// The value at the end of a member's post-operator gap, and the
+    /// node enclosing its parentheses.
+    pub(super) fn value(self, start: TextSize) -> Option<(&'src Expr, AnyNodeRef<'src>)> {
+        match self {
+            Self::Keywords(keywords) => {
+                let keyword = item_holding(keywords, start)?;
+                Some((&keyword.value, keyword.into()))
+            }
+            Self::Parameters(params) => {
+                let param = item_holding(&params.kwonlyargs, start)
+                    .or_else(|| item_holding(&params.args, start))
+                    .or_else(|| item_holding(&params.posonlyargs, start))?;
+                Some((param.default.as_deref()?, param.into()))
+            }
+            Self::Statements(body) => {
+                let stmt = item_holding(body, start)?;
+                Some((assigned_value(stmt)?, stmt.into()))
+            }
+        }
+    }
+}
+
+/// One collected alignment run, scoped to the enclosing statement
+/// or to the module itself for a module-body run.
+pub(super) struct Run<'src> {
     pub(super) members: Vec<aligner::Member>,
+    pub(super) rows: Rows<'src>,
     pub(super) scope: TextRange,
     /// True for a run formed over a body a reorder rule seats other than
     /// as written.
     pub(super) seated: bool,
 }
 
-/// Builds one run per group of `groups`, each formed inside `scope`.
+/// Builds one run per group, retaining its source rows, scope, and seating.
 fn runs(
     groups: Vec<Vec<aligner::Member>>,
-    candidate: bool,
+    rows: Rows<'_>,
     scope: TextRange,
-    body: bool,
     seated: bool,
-) -> impl Iterator<Item = Run> {
+) -> impl Iterator<Item = Run<'_>> {
     groups.into_iter().map(move |members| Run {
-        body,
-        candidate,
         members,
+        rows,
         scope,
         seated,
     })

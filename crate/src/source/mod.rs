@@ -135,7 +135,7 @@ impl Source {
         let file = SourceFileBuilder::new(name, text).finish();
         let first_code_offset = ast.body.first().map(Ranged::start);
         let suppression = Box::new(SuppressionMap::from_comments(
-            &file.to_source_code(),
+            &file,
             &comment_ranges,
             &tokens,
             first_code_offset,

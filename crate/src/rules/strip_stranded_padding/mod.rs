@@ -36,10 +36,31 @@ impl StripStrandedPadding {
 
 impl Rule for StripStrandedPadding {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
+        if source.has_empty_stranded_padding(self.stranding) {
+            return Vec::new();
+        }
         self.stranding.groups(source)
     }
 
     fn id(&self) -> RuleId {
         Self::SLUG
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::parse;
+
+    #[test]
+    fn apply_reuses_empty_cached_stranded_padding() {
+        let rule = StripStrandedPadding::from_config(&Config::default());
+        let clean = parse("x = 1\n");
+        assert!(clean.stranded_padding(rule.stranding).is_empty());
+        assert!(rule.apply(&clean).is_empty());
+
+        let padded = parse("x = ( 1 )\n");
+        assert!(!padded.stranded_padding(rule.stranding).is_empty());
+        assert_eq!(rule.apply(&padded).len(), 2);
     }
 }

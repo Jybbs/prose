@@ -5,7 +5,7 @@
 use ruff_python_ast::token::TokenKind;
 use ruff_python_trivia::lines_before;
 use ruff_source_file::{
-    LineColumn, LineEnding, LineRanges, OneIndexed, PositionEncoding, SourceLocation,
+    LineColumn, LineEnding, LineRanges, OneIndexed, PositionEncoding, SourceLocation, find_newline,
 };
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
@@ -17,6 +17,18 @@ use crate::primitives::{
 use super::Source;
 
 impl Source {
+    /// Maps the LF inside a CRLF to the preceding CR. Both bytes belong
+    /// to the row they terminate.
+    fn before_crlf(&self, offset: TextSize) -> TextSize {
+        let bytes = self.text().as_bytes();
+        let at = offset.to_usize();
+        if at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r' {
+            offset - TextSize::of('\r')
+        } else {
+            offset
+        }
+    }
+
     /// Pairs each of `items` with whether it opens on the source line
     /// directly below the item before it.
     pub(crate) fn adjacent_rows<'a, T: Ranged>(
@@ -33,7 +45,15 @@ impl Source {
 
     /// Returns the zero-indexed character column of `offset` on its line.
     pub fn column_of(&self, offset: TextSize) -> usize {
-        self.line_column(offset).column.to_zero_indexed()
+        let text = self.text();
+        // The first line starts past a UTF-8 BOM even at offset zero.
+        let start = text.line_start(self.before_crlf(offset)).min(offset);
+        let prefix = &text[TextRange::new(start, offset)];
+        if prefix.is_ascii() {
+            prefix.len()
+        } else {
+            prefix.chars().count()
+        }
     }
 
     /// Returns `true` when content of display `width` beginning at
@@ -48,7 +68,14 @@ impl Source {
     /// blank line pushes `next_start` two or more lines down and breaks
     /// adjacency.
     pub fn consecutive_lines(&self, prev_end: TextSize, next_start: TextSize) -> bool {
-        self.line_index(next_start) == self.line_index(prev_end).saturating_add(1)
+        let end = self.before_crlf(next_start);
+        if end <= prev_end {
+            return false;
+        }
+        let gap = self.slice(TextRange::new(prev_end, end));
+        find_newline(gap).is_some_and(|(at, ending)| {
+            find_newline(&gap[at + ending.text_len().to_usize()..]).is_none()
+        })
     }
 
     /// Returns `true` when the source text in `ranged` carries at
@@ -309,5 +336,33 @@ mod tests {
         let source = parse(src);
         let body = &source.ast().body;
         assert_eq!(source.same_line(body[0].end(), body[1].start()), expected);
+    }
+
+    #[rstest]
+    #[case::bom("\u{feff}α = '🦀'\r\n\r\nb = 2")]
+    #[case::mixed("a = 'e\u{301}'\r\nβ = 2\rc = 3\n\r\n")]
+    #[case::lf("a = 1\nαβ = 2\n\nc = 3\n")]
+    #[case::crlf("a = 1\r\nb = 2\r\n")]
+    #[case::cr("a = 1\rb = 2")]
+    #[case::no_trailing_newline("x = 1")]
+    fn byte_line_queries_match_line_index_at_every_boundary(#[case] src: &str) {
+        let source = parse(src);
+        let offsets: Vec<TextSize> = src
+            .char_indices()
+            .map(|(i, _)| TextSize::try_from(i).expect("fits"))
+            .chain(std::iter::once(src.text_len()))
+            .collect();
+        for &offset in &offsets {
+            assert_eq!(
+                source.column_of(offset),
+                source.line_column(offset).column.to_zero_indexed(),
+            );
+            for &other in &offsets {
+                assert_eq!(
+                    source.consecutive_lines(offset, other),
+                    source.line_index(other) == source.line_index(offset).saturating_add(1),
+                );
+            }
+        }
     }
 }

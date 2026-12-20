@@ -58,7 +58,7 @@ where
     let mut prev_end: Option<TextSize> = None;
     let mut prev_multiline = false;
     let items: Vec<T> = items.into_iter().collect();
-    let shared = shared_rows(source, &items);
+    let shared = shared_rows(source, &items, Ranged::end);
     for (i, item) in items.into_iter().enumerate() {
         let range = item.range();
         let slot = classify(item);
@@ -150,6 +150,23 @@ where
     })
 }
 
+/// Flags both neighbors whenever the next item starts on the same
+/// source row as the previous item's `anchor` (its start or end).
+pub(crate) fn shared_rows<T: Ranged>(
+    source: &Source,
+    items: &[T],
+    anchor: impl Fn(&T) -> TextSize,
+) -> Vec<bool> {
+    let mut shared = vec![false; items.len()];
+    for (i, pair) in items.windows(2).enumerate() {
+        if source.same_line(anchor(&pair[0]), pair[1].start()) {
+            shared[i] = true;
+            shared[i + 1] = true;
+        }
+    }
+    shared
+}
+
 /// Moves the in-progress run into `groups` when it holds at least one
 /// member, leaving `current` empty for the next run.
 fn flush_run<M>(groups: &mut Vec<Vec<M>>, current: &mut Vec<M>) {
@@ -176,7 +193,7 @@ where
     let closes = |stmt: &'a Stmt| source.contains_line_break(stmt.range()) && !joins(stmt);
     let mut groups: Vec<Vec<M>> = Vec::new();
     let mut current: Vec<M> = Vec::new();
-    let mut active: Option<(K, bool)> = None;
+    let mut active: Option<(K, &'a Stmt)> = None;
     for (stmt, below) in rows {
         let Some((key, member)) = qualify(stmt) else {
             flush_run(&mut groups, &mut current);
@@ -184,34 +201,22 @@ where
             continue;
         };
         if is_held(source, rule, stmt.start()) {
-            if let Some((_, closed)) = active.as_mut() {
-                *closed = closes(stmt);
+            if let Some((_, prev)) = active.as_mut() {
+                *prev = stmt;
             }
             continue;
         }
         let extends = active
             .as_ref()
-            .is_some_and(|(active_key, closed)| active_key == &key && !closed && below);
+            .is_some_and(|&(ref active_key, prev)| active_key == &key && below && !closes(prev));
         if !extends {
             flush_run(&mut groups, &mut current);
         }
         current.push(member);
-        active = Some((key, closes(stmt)));
+        active = Some((key, stmt));
     }
     flush_run(&mut groups, &mut current);
     groups
-}
-
-/// One flag per item, set where the item shares a source row with the
-/// sibling on either side of it.
-fn shared_rows<T: Ranged>(source: &Source, items: &[T]) -> Vec<bool> {
-    let touching: Vec<bool> = items
-        .windows(2)
-        .map(|pair| source.same_line(pair[0].end(), pair[1].start()))
-        .collect();
-    Vec::from_fn(items.len(), |i| {
-        i.checked_sub(1).is_some_and(|p| touching[p]) || touching.get(i).is_some_and(|&t| t)
-    })
 }
 
 #[cfg(test)]
@@ -389,6 +394,23 @@ mod tests {
             groups.iter().map(Vec::len).collect::<Vec<_>>(),
             vec![1, 1, 1],
         );
+    }
+
+    #[rstest]
+    #[case::end("")]
+    #[case::blank_line("\ny = 2\n")]
+    #[case::other_statement("pass\n")]
+    #[case::held("y = 2  # prose: skip\nz = 3\n")]
+    fn line_adjacent_groups_defer_the_join_until_a_row_can_extend(#[case] tail: &str) {
+        let source = parse(&format!("x = f(a,\n      b)\n{tail}"));
+        let groups = line_adjacent_groups(
+            &source,
+            source.adjacent_rows(&source.ast().body),
+            RuleId::from("align-equals"),
+            |_| panic!("no following row needs the multiline width"),
+            |s| s.as_assign_stmt().map(|_| ()),
+        );
+        assert!(!groups.is_empty());
     }
 
     #[rstest]

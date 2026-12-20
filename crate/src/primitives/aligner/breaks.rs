@@ -6,10 +6,9 @@
 use super::{
     Member, Settings, Widenings,
     emit::{
-        Extent, columns, emitted_base_width, emitted_extents, group_columns, group_max_width,
-        max_op_width, padded_members, padding_width, reading_order_groups, tally,
+        Extent, emitted_base_width, emitted_extents, group_columns, group_max_width, max_op_width,
+        padded_members, padding_width, reading_order_groups, tally,
     },
-    holds::is_alignment_candidate,
 };
 use crate::source::Source;
 
@@ -23,16 +22,22 @@ pub(crate) struct Breakable {
     pub(crate) opener: usize,
 }
 
+/// A statement value's joined width and breakable form. The flag
+/// records whether the opening bracket sits inside the value.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Layout {
+    pub(crate) breakable: Option<(Breakable, bool)>,
+    pub(crate) joined: Option<usize>,
+}
+
 /// A statement row as the rules seated ahead of the alignment leave it:
 /// `shift` how far an earlier column moves everything past the row's
-/// name, `breaks` the widths the row reaches where a layout rule can
-/// break its value open, and `holds` set where the row breaks only where
+/// name, and `holds` set where the row breaks only where
 /// its code crosses the cap at the buffer alone, meaning breaking it open
 /// would split that earlier column's run or its bracket sits inside its
 /// value.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Statement {
-    pub(crate) breaks: Option<Breakable>,
     pub(crate) holds: bool,
     pub(crate) shift: isize,
 }
@@ -45,7 +50,6 @@ struct Cuts<'a> {
     members: &'a [Member],
     rows: &'a [Option<Breakable>],
     settings: Settings,
-    statements: &'a [Statement],
 }
 
 impl Cuts<'_> {
@@ -54,22 +58,8 @@ impl Cuts<'_> {
     /// then the fewest rows unpadded, then the fewest broken rows. Only a row
     /// crossing the cap inside the run's width spread can break, and a held
     /// row only where it crosses the cap at the buffer alone.
-    fn columns(&self) -> Vec<usize> {
+    fn columns(&self, breakable: &[usize]) -> Vec<usize> {
         let count = self.members.len();
-        let widest = group_max_width(self.members);
-        let widest_op = max_op_width(self.members);
-        let breakable: Vec<usize> = (0..count)
-            .filter(|&index| {
-                self.rows[index].is_some_and(|row| {
-                    let padding = if self.statements[index].holds {
-                        self.settings.buffer
-                    } else {
-                        padding_width(self.members[index], widest, widest_op, self.settings.buffer)
-                    };
-                    self.overflows(row, padding)
-                })
-            })
-            .collect();
         if breakable.is_empty() {
             return group_columns(self.members, self.extents, self.settings);
         }
@@ -159,8 +149,8 @@ impl Cuts<'_> {
 type Score = (usize, usize, usize);
 
 /// Computes [`operator_columns`](super::operator_columns) for a run of
-/// statements, each of `statements` in step with `members` shifting its
-/// row and naming whether a layout rule can break its value open. A value
+/// statements sharing a baseline. Each statement shifts its row, and
+/// `layout` measures the value where the line cap can force a cut. A value
 /// breaks open, ending its run, where its row crosses the cap at its
 /// group's column and where [`Cuts`] finds that leaves fewer groups, or as
 /// many with fewer rows unpadded, than keeping it on its row.
@@ -169,8 +159,8 @@ pub(crate) fn breaking_columns(
     members: &[Member],
     settings: Settings,
     widenings: &Widenings,
-    joined: &[Option<usize>],
     statements: &[Statement],
+    layout: impl Fn(usize, &dyn Fn(usize) -> bool) -> Layout,
 ) -> Vec<usize> {
     let members: Vec<Member> = members
         .iter()
@@ -179,15 +169,39 @@ pub(crate) fn breaking_columns(
             member.with_settled_width(member.settled_width.saturating_add_signed(statement.shift))
         })
         .collect();
-    let candidate = is_alignment_candidate(&members);
-    let Some(cap) = settings.cap.filter(|_| candidate) else {
-        return columns(source, &members, settings, widenings, joined, candidate);
+    let Some(cap) = settings.cap else {
+        return group_columns(&members, &[], settings);
     };
-    let emitted = |member: Member, width: usize, statement: &Statement| {
-        emitted_base_width(source, member, cap, Some(width))
-            .saturating_add_signed(widenings.delta(member) + statement.shift)
-    };
-    let extents: Vec<Extent> = emitted_extents(source, &members, settings, widenings, joined)
+    let widest = group_max_width(&members);
+    let widest_op = max_op_width(&members);
+    let mut breakable = Vec::new();
+    let mut joined = Vec::with_capacity(members.len());
+    let mut rows = Vec::with_capacity(members.len());
+    for (index, (&member, statement)) in members.iter().zip(statements).enumerate() {
+        let emitted = |width| {
+            emitted_base_width(source, member, cap, Some(width))
+                .saturating_add_signed(widenings.delta(member) + statement.shift)
+        };
+        let padding = padding_width(member, widest, widest_op, settings.buffer);
+        let layout = layout(index, &|code| emitted(code) + padding > cap.line_length);
+        joined.push(layout.joined);
+        rows.push(layout.breakable.map(|(row, inside)| {
+            let code = emitted(row.code);
+            let pad = if statement.holds || inside {
+                settings.buffer
+            } else {
+                padding
+            };
+            if code + pad > cap.line_length {
+                breakable.push(index);
+            }
+            Breakable {
+                code,
+                opener: emitted(row.opener),
+            }
+        }));
+    }
+    let extents: Vec<Extent> = emitted_extents(source, &members, settings, widenings, &joined)
         .into_iter()
         .zip(statements)
         .map(|(extent, statement)| Extent {
@@ -198,23 +212,12 @@ pub(crate) fn breaking_columns(
             ..extent
         })
         .collect();
-    let rows: Vec<Option<Breakable>> = members
-        .iter()
-        .zip(statements)
-        .map(|(&member, statement)| {
-            statement.breaks.map(|row| Breakable {
-                code: emitted(member, row.code, statement),
-                opener: emitted(member, row.opener, statement),
-            })
-        })
-        .collect();
     Cuts {
         extents: &extents,
         line_length: cap.line_length,
         members: &members,
         rows: &rows,
         settings,
-        statements,
     }
-    .columns()
+    .columns(&breakable)
 }

@@ -109,9 +109,11 @@ fn foreign_pragmas_are_invisible() {
     assert!(!map.is_lint_suppressed_at(line(2), AlignEquals::SLUG));
 }
 
-#[test]
-fn ignore_at_reads_the_directive_on_its_line_alone() {
-    let source = parse("x = 1\ny = 2  # prose: ignore[align-equals]\n");
+#[rstest]
+#[case::lf("x = 1\ny = 2  # prose: ignore[align-equals]\n")]
+#[case::crlf("α = '🦀'\r\nβ = 'é'  # prose: ignore[align-equals]\r\n")]
+fn ignore_at_reads_the_directive_on_its_line_alone(#[case] src: &str) {
+    let source = parse(src);
     let map = source.suppression_map();
     assert!(map.ignore_at(line(0)).is_none());
     let ignore = map.ignore_at(line(1)).expect("line 2 carries an ignore");
