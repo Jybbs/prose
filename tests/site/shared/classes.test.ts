@@ -1,19 +1,19 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { babelParse, walk } from '@vue/compiler-sfc'
-import { parse }            from 'postcss'
+import { parse } from 'postcss'
 
 import { repoRoot, vitepressThemeDir } from '../../../site/.vitepress/lib/shared/paths'
-import { siteSheets }                  from '../support'
-import * as tailwind                   from '../tailwind'
-import * as vocabulary                 from '../vocabulary'
+import { siteSheets } from '../support'
+import * as tailwind from '../tailwind'
+import * as vocabulary from '../vocabulary'
 
 import type { Declaration, Root, Rule } from 'postcss'
 
-type Statement  = ReturnType<typeof babelParse>['program']['body'][number]
+type Statement = ReturnType<typeof babelParse>['program']['body'][number]
 type Expression = Extract<Statement, { type: 'ExpressionStatement' }>['expression']
-type Variant    = NonNullable<ReturnType<typeof DESIGN.parseVariant>>
+type Variant = NonNullable<ReturnType<typeof DESIGN.parseVariant>>
 
 // Names one class an element can carry, beside the slot of its `class` and
 // `:class` bindings that writes it and the alternative within that slot, so
@@ -21,17 +21,17 @@ type Variant    = NonNullable<ReturnType<typeof DESIGN.parseVariant>>
 // root of a child component writes is marked inherited, since Vue adds the
 // classes a parent passes to that root.
 interface Written {
-  alt        : number
-  inherited ?: boolean
-  name       : string
-  slot       : number
+  alt: number
+  inherited?: boolean
+  name: string
+  slot: number
 }
 
 interface Element {
-  classes : Written[]
-  line    : number
-  linked ?: boolean
-  tag    ?: string
+  classes: Written[]
+  line: number
+  linked?: boolean
+  tag?: string
 }
 
 // Names the variants whose arbitrary value is the attribute value they match.
@@ -40,20 +40,20 @@ const ATTRIBUTES = new Set(['aria', 'data'])
 const CLASS_NAME = /\.(-?[_a-zA-Z][\w-]*)/g
 // Matches the `group` and `peer` classes, optionally named, that mark an
 // element for the `group-*` and `peer-*` variants and generate no CSS.
-const MARKER     = /^(?:group|peer)(?:\/[\w-]+)?$/
-const ROOT       = repoRoot(import.meta.url)
-const SHEETS     = siteSheets()
-const VOCAB      = vocabulary.siteVocabulary(
+const MARKER = /^(?:group|peer)(?:\/[\w-]+)?$/
+const ROOT = repoRoot(import.meta.url)
+const SHEETS = siteSheets()
+const VOCAB = vocabulary.siteVocabulary(
   SHEETS.find(({ file }) => file === vocabulary.TOKENS)!.root,
   SHEETS.map(({ root }) => root)
 )
-const DESIGN     = await tailwind.designSystem()
-const TEMPLATES  = tailwind.sourceFiles().filter(file => file.endsWith('.tsx'))
+const DESIGN = await tailwind.designSystem()
+const TEMPLATES = tailwind.sourceFiles().filter(file => file.endsWith('.tsx'))
 const COMPONENTS = new Map(TEMPLATES.map(file => [path.basename(file, '.tsx'), file]))
 // Names each breakpoint narrower than the widest the theme declares, each of
 // which a template reads through its `max-*` variant.
-const NARROW     = (() => {
-  const theme  = vocabulary.read('.vitepress/theme/styles/tailwind/theme.css')
+const NARROW = (() => {
+  const theme = vocabulary.read('.vitepress/theme/styles/tailwind/theme.css')
   const widths = [...theme.matchAll(/--breakpoint-([\w-]+)\s*:\s*(\d+)px/g)].map(([, name, px]) => ({ name, px: +px }))
   const widest = Math.max(...widths.map(({ px }) => px))
   return new Set(widths.filter(({ px }) => px < widest).map(({ name }) => name))
@@ -61,17 +61,15 @@ const NARROW     = (() => {
 
 // Names each class a stylesheet the site loads declares, its own sheets and the
 // VitePress default theme's alike.
-const DECLARED = new Set(
-  [...SHEETS.map(({ root }) => root), ...vocabulary.vitepressSheets()].flatMap(classesOf)
-)
+const DECLARED = new Set([...SHEETS.map(({ root }) => root), ...vocabulary.vitepressSheets()].flatMap(classesOf))
 
 // Names each word that follows a `.` in a quoted string of a script or a test,
 // so every class a selector names passes as a hook, and so does a file
 // extension or a domain label such as `json` or `org`.
 const HOOKS = new Set(
-  fs.globSync('{site/.vitepress/{kit,lib,theme},tests/site}/**/*.{ts,tsx}', { cwd: ROOT })
-    .flatMap(file => [...fs.readFileSync(path.join(ROOT, file), 'utf8')
-      .matchAll(/(['"`])((?:(?!\1).)*)\1/g)])
+  fs
+    .globSync('{site/.vitepress/{kit,lib,theme},tests/site}/**/*.{ts,tsx}', { cwd: ROOT })
+    .flatMap(file => [...fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/(['"`])((?:(?!\1).)*)\1/g)])
     .flatMap(([, , text]) => [...text.matchAll(CLASS_NAME)].map(([, name]) => name))
 )
 
@@ -98,7 +96,12 @@ function elementsOf(file: string): Element[] {
       }
       if (classes.length > 0) {
         const inherited = rootClassesOf(node.name.name ?? '').map(name => ({ alt: 0, inherited: true, name, slot: 0 }))
-        out.push({ classes: [...classes, ...inherited], line: node.loc.start.line, linked: node.name.name === 'a', tag: node.name.name })
+        out.push({
+          classes: [...classes, ...inherited],
+          line: node.loc.start.line,
+          linked: node.name.name === 'a',
+          tag: node.name.name
+        })
       }
     }
   })
@@ -119,10 +122,12 @@ function rootClassesOf(tag: string): string[] {
       this.skip()
     }
   })
-  const attr = roots.length === 1
-    ? (roots[0].openingElement.attributes as Record<string, any>[])
-      .find(({ name, value }) => name?.name === 'class' && value?.type === 'StringLiteral')
-    : undefined
+  const attr =
+    roots.length === 1
+      ? (roots[0].openingElement.attributes as Record<string, any>[]).find(
+          ({ name, value }) => name?.name === 'class' && value?.type === 'StringLiteral'
+        )
+      : undefined
   return attr ? words(attr.value.value) : []
 }
 
@@ -168,9 +173,10 @@ function bound(node: Expression, into: Written[], slot: number, alt = 0, shared?
 // Names each class a VitePress template writes, through a static `class`
 // attribute or as a key or a string its `:class` binding holds.
 function vitepressClasses(): string[] {
-  const keyed = (expression: string) => [...expression.matchAll(/([\w-]+)\s*:(?!:)|'([^']*)'/g)]
-    .flatMap(([, key, text]) => (key ? [key] : words(text)))
-  return fs.globSync(path.join(vitepressThemeDir(import.meta.url), '**/*.vue'))
+  const keyed = (expression: string) =>
+    [...expression.matchAll(/([\w-]+)\s*:(?!:)|'([^']*)'/g)].flatMap(([, key, text]) => (key ? [key] : words(text)))
+  return fs
+    .globSync(path.join(vitepressThemeDir(import.meta.url), '**/*.vue'))
     .flatMap(file => [...fs.readFileSync(file, 'utf8').matchAll(/(?<!\w)(:?)class="([^"]+)"/g)])
     .flatMap(([, binding, names]) => (binding ? keyed(names) : words(names)))
 }
@@ -181,17 +187,22 @@ const words = (text: string): string[] => text.split(/\s+/).filter(Boolean)
 // value a `data-*` or `aria-*` variant matches.
 function arbitraryVariant(variant: Variant): boolean {
   switch (variant.kind) {
-    case 'arbitrary':  return true
-    case 'compound':   return arbitraryVariant(variant.variant)
-    case 'functional': return variant.value?.kind === 'arbitrary' && !ATTRIBUTES.has(variant.root)
-    default:           return false
+    case 'arbitrary':
+      return true
+    case 'compound':
+      return arbitraryVariant(variant.variant)
+    case 'functional':
+      return variant.value?.kind === 'arbitrary' && !ATTRIBUTES.has(variant.root)
+    default:
+      return false
   }
 }
 
 // Reports whether a variant, or the variant a compound one wraps, applies above
 // a breakpoint narrower than the widest.
 function minWidthOfNarrow(variant: Variant): boolean {
-  return variant.kind === 'compound' ? minWidthOfNarrow(variant.variant)
+  return variant.kind === 'compound'
+    ? minWidthOfNarrow(variant.variant)
     : variant.kind === 'static' && NARROW.has(variant.root)
 }
 
@@ -207,10 +218,11 @@ function problemOf(name: string): string | undefined {
   if (MARKER.test(name)) return undefined
   const [candidate] = DESIGN.parseCandidate(name)
   if (!candidate) return DECLARED.has(name) || HOOKS.has(name) ? undefined : 'unknown class'
-  const arbitrary = candidate.kind === 'arbitrary'
-    || ('value' in candidate && candidate.value?.kind === 'arbitrary')
-    || ('modifier' in candidate && candidate.modifier?.kind === 'arbitrary')
-    || candidate.variants.some(arbitraryVariant)
+  const arbitrary =
+    candidate.kind === 'arbitrary' ||
+    ('value' in candidate && candidate.value?.kind === 'arbitrary') ||
+    ('modifier' in candidate && candidate.modifier?.kind === 'arbitrary') ||
+    candidate.variants.some(arbitraryVariant)
   if (arbitrary) return 'arbitrary value'
   if (candidate.variants.some(minWidthOfNarrow)) {
     return 'min-width variant of a narrow breakpoint'
@@ -218,10 +230,13 @@ function problemOf(name: string): string | undefined {
   const css = DESIGN.candidatesToCss([name])[0]
   if (!css) return 'unknown class'
   const root = parse(css)
-  root.walkAtRules('property', rule => { rule.remove() })
-  const share  = 'modifier' in candidate && candidate.modifier ? `${candidate.modifier.value}%` : undefined
-  const strays = VOCAB.strays(root).filter(({ kind, value }) =>
-    !(kind === 'share' && value === share) && !(kind === 'length' && candidate.kind === 'static'))
+  root.walkAtRules('property', rule => {
+    rule.remove()
+  })
+  const share = 'modifier' in candidate && candidate.modifier ? `${candidate.modifier.value}%` : undefined
+  const strays = VOCAB.strays(root).filter(
+    ({ kind, value }) => !(kind === 'share' && value === share) && !(kind === 'length' && candidate.kind === 'static')
+  )
   return strays.length > 0 ? `writes ${strays.map(({ value }) => value).join(', ')}` : undefined
 }
 
@@ -231,9 +246,9 @@ function problemOf(name: string): string | undefined {
 // composes through (`transition-*` reading `--tw-duration`, which `duration-*`
 // sets). It also leaves out each declaration a nested rule writes for a
 // descendant, a sibling, or a pseudo-element.
-function effectOf(name: string): { properties: Set<string>, variants: string } | undefined {
+function effectOf(name: string): { properties: Set<string>; variants: string } | undefined {
   const [candidate] = DESIGN.parseCandidate(name)
-  const css         = candidate && DESIGN.candidatesToCss([name])[0]
+  const css = candidate && DESIGN.candidatesToCss([name])[0]
   if (!css) return undefined
   const properties = new Set<string>()
   parse(css).walkDecls(decl => {
@@ -252,8 +267,8 @@ function styledElsewhere(decl: Declaration, name: string): boolean {
   const own = `.${name.replaceAll(/[^\w-]/g, char => `\\${char}`)}`
   for (let node = decl.parent; node?.type === 'rule'; node = node.parent) {
     const { selector } = node as Rule
-    const subject      = selector.split(/[\s>+~]+(?![^(]*\))/).at(-1)!
-    const named        = selector.includes('&') ? '&' : selector.includes(own) ? own : undefined
+    const subject = selector.split(/[\s>+~]+(?![^(]*\))/).at(-1)!
+    const named = selector.includes('&') ? '&' : selector.includes(own) ? own : undefined
     if (named && (!subject.includes(named) || subject.includes('::'))) return true
   }
   return false
@@ -280,13 +295,15 @@ function conflictsOf({ classes }: Element): string[] {
 // in a color other than a text color or the aside ink.
 function inlineHuesOf({ classes, linked, tag }: Element): string[] {
   if (linked || !vocabulary.INLINE_TEXT.has(tag ?? '')) return []
-  return classes.map(({ name }) => name).filter(name => {
-    let hue = false
-    parse(DESIGN.candidatesToCss([name])[0] ?? '').walkDecls('color', decl => {
-      hue ||= !vocabulary.TEXT_COLOR.test(decl.value)
+  return classes
+    .map(({ name }) => name)
+    .filter(name => {
+      let hue = false
+      parse(DESIGN.candidatesToCss([name])[0] ?? '').walkDecls('color', decl => {
+        hue ||= !vocabulary.TEXT_COLOR.test(decl.value)
+      })
+      return hue
     })
-    return hue
-  })
 }
 
 describe('the classes a template writes', () => {
@@ -297,31 +314,39 @@ describe('the classes a template writes', () => {
 
   it.each(TEMPLATES)('%s writes only declared, token-backed, unconflicted classes', file => {
     const problems = elementsOf(file).flatMap(element => [
-      ...element.classes.filter(({ inherited }) => !inherited).flatMap(({ name }) => {
-        const problem = problemOf(name)
-        return problem ? [`${element.line}: ${name}, ${problem}`] : []
-      }),
+      ...element.classes
+        .filter(({ inherited }) => !inherited)
+        .flatMap(({ name }) => {
+          const problem = problemOf(name)
+          return problem ? [`${element.line}: ${name}, ${problem}`] : []
+        }),
       ...conflictsOf(element).map(conflict => `${element.line}: ${conflict}`)
     ])
     expect(problems).toStrictEqual([])
   })
 
-  it.each(TEMPLATES)('%s sets each em, i, strong, b, and mark outside a link in a text color or the aside ink', file => {
-    expect(elementsOf(file).flatMap(inlineHuesOf)).toStrictEqual([])
-  })
+  it.each(TEMPLATES)(
+    '%s sets each em, i, strong, b, and mark outside a link in a text color or the aside ink',
+    file => {
+      expect(elementsOf(file).flatMap(inlineHuesOf)).toStrictEqual([])
+    }
+  )
 
   it.each([
-    { element: { tag: 'em' },                 hues: ['text-brand-1'] },
-    { element: { tag: 'strong' },             hues: ['text-brand-1'] },
-    { element: { linked: true, tag: 'em' },   hues: [] },
-    { element: { tag: 'span' },               hues: [] }
+    { element: { tag: 'em' }, hues: ['text-brand-1'] },
+    { element: { tag: 'strong' }, hues: ['text-brand-1'] },
+    { element: { linked: true, tag: 'em' }, hues: [] },
+    { element: { tag: 'span' }, hues: [] }
   ])('reports a hue on $element.tag as $hues', ({ element, hues }) => {
-    const classes = [{ alt: 0, name: 'text-brand-1', slot: 0 }, { alt: 0, name: 'text-text-1', slot: 0 }]
+    const classes = [
+      { alt: 0, name: 'text-brand-1', slot: 0 },
+      { alt: 0, name: 'text-text-1', slot: 0 }
+    ]
     expect(inlineHuesOf({ ...element, classes, line: 1 })).toStrictEqual(hues)
   })
 
   it('generates no utility from an arbitrary value or a stray literal', () => {
-    const blocked  = tailwind.blockedCandidates()
+    const blocked = tailwind.blockedCandidates()
     const problems = [...new Set(tailwind.scannedCandidates())]
       .filter(name => !blocked.has(name) && DESIGN.candidatesToCss([name])[0])
       .flatMap(name => {
@@ -332,83 +357,114 @@ describe('the classes a template writes', () => {
   })
 
   it.each([
-    { name: 'p-[13px]',                 problem: 'arbitrary value' },
-    { name: '[&>*]:p-14',               problem: 'arbitrary value' },
-    { name: 'bg-ube/[0.3]',             problem: 'arbitrary value' },
-    { name: 'outline-offset-7',         problem: 'writes 7px' },
-    { name: 'no-such-class',            problem: 'unknown class' },
-    { name: 'mobile:p-14',              problem: 'min-width variant of a narrow breakpoint' },
-    { name: 'not-tablet:p-14',          problem: 'min-width variant of a narrow breakpoint' },
-    { name: 'p-14',                     problem: undefined },
-    { name: 'max-mobile:p-14',          problem: undefined },
-    { name: 'wide:p-14',                problem: undefined },
-    { name: 'bg-ube/55',                problem: undefined },
-    { name: 'sr-only',                  problem: undefined },
-    { name: 'data-[edge=end]:p-14',     problem: undefined },
+    { name: 'p-[13px]', problem: 'arbitrary value' },
+    { name: '[&>*]:p-14', problem: 'arbitrary value' },
+    { name: 'bg-ube/[0.3]', problem: 'arbitrary value' },
+    { name: 'outline-offset-7', problem: 'writes 7px' },
+    { name: 'no-such-class', problem: 'unknown class' },
+    { name: 'mobile:p-14', problem: 'min-width variant of a narrow breakpoint' },
+    { name: 'not-tablet:p-14', problem: 'min-width variant of a narrow breakpoint' },
+    { name: 'p-14', problem: undefined },
+    { name: 'max-mobile:p-14', problem: undefined },
+    { name: 'wide:p-14', problem: undefined },
+    { name: 'bg-ube/55', problem: undefined },
+    { name: 'sr-only', problem: undefined },
+    { name: 'data-[edge=end]:p-14', problem: undefined },
     { name: 'aria-[current=page]:p-14', problem: undefined },
-    { name: 'group/link',               problem: undefined }
+    { name: 'group/link', problem: undefined }
   ])('reports $name as $problem', ({ name, problem }) => {
     expect(problemOf(name)).toBe(problem)
   })
 
   it.each([
     {
-      case      : 'two static classes setting one property',
-      classes   : [{ alt: 0, name: 'text-ube', slot: 0 }, { alt: 0, name: 'text-text-1', slot: 0 }],
-      conflicts : ['text-ube and text-text-1 both set color']
+      case: 'two static classes setting one property',
+      classes: [
+        { alt: 0, name: 'text-ube', slot: 0 },
+        { alt: 0, name: 'text-text-1', slot: 0 }
+      ],
+      conflicts: ['text-ube and text-text-1 both set color']
     },
     {
-      case      : 'a shorthand beside a longhand Tailwind sorts after it',
-      classes   : [{ alt: 0, name: 'p-14', slot: 0 }, { alt: 0, name: 'pt-2', slot: 0 }],
-      conflicts : []
+      case: 'a shorthand beside a longhand Tailwind sorts after it',
+      classes: [
+        { alt: 0, name: 'p-14', slot: 0 },
+        { alt: 0, name: 'pt-2', slot: 0 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'the two branches of one ternary',
-      classes   : [{ alt: 1, name: 'text-ube', slot: 1 }, { alt: 2, name: 'text-text-1', slot: 1 }],
-      conflicts : []
+      case: 'the two branches of one ternary',
+      classes: [
+        { alt: 1, name: 'text-ube', slot: 1 },
+        { alt: 2, name: 'text-text-1', slot: 1 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'a utility styling a descendant beside one setting that property on the element',
-      classes   : [{ alt: 0, name: 'fixture-card-body-inner', slot: 0 }, { alt: 0, name: 'm-14', slot: 0 }],
-      conflicts : []
+      case: 'a utility styling a descendant beside one setting that property on the element',
+      classes: [
+        { alt: 0, name: 'fixture-card-body-inner', slot: 0 },
+        { alt: 0, name: 'm-14', slot: 0 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'a utility whose nested rules Tailwind flattens onto descendants',
-      classes   : [{ alt: 0, name: 'flush-ends', slot: 0 }, { alt: 0, name: 'mb-14', slot: 0 }],
-      conflicts : []
+      case: 'a utility whose nested rules Tailwind flattens onto descendants',
+      classes: [
+        { alt: 0, name: 'flush-ends', slot: 0 },
+        { alt: 0, name: 'mb-14', slot: 0 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'a variant of a utility whose nested rules Tailwind flattens onto descendants',
-      classes   : [{ alt: 0, name: 'max-mobile:flush-ends', slot: 0 }, { alt: 0, name: 'max-mobile:mb-14', slot: 0 }],
-      conflicts : []
+      case: 'a variant of a utility whose nested rules Tailwind flattens onto descendants',
+      classes: [
+        { alt: 0, name: 'max-mobile:flush-ends', slot: 0 },
+        { alt: 0, name: 'max-mobile:mb-14', slot: 0 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'a utility whose nested rule styles its own element',
-      classes   : [{ alt: 0, name: 'rules-plate-letter', slot: 0 }, { alt: 0, name: 'hidden', slot: 0 }],
-      conflicts : ['rules-plate-letter and hidden both set display']
+      case: 'a utility whose nested rule styles its own element',
+      classes: [
+        { alt: 0, name: 'rules-plate-letter', slot: 0 },
+        { alt: 0, name: 'hidden', slot: 0 }
+      ],
+      conflicts: ['rules-plate-letter and hidden both set display']
     },
     {
-      case      : 'a utility whose nested rule styles its own pseudo-element',
-      classes   : [{ alt: 0, name: 'composition-cards-ticks', slot: 0 }, { alt: 0, name: 'relative', slot: 0 }],
-      conflicts : []
+      case: 'a utility whose nested rule styles its own pseudo-element',
+      classes: [
+        { alt: 0, name: 'composition-cards-ticks', slot: 0 },
+        { alt: 0, name: 'relative', slot: 0 }
+      ],
+      conflicts: []
     },
     {
-      case      : 'a class a parent passes against the root class of its child',
-      classes   : [{ alt: 0, name: 'tracking-display-wide', slot: 0 }, { alt: 0, inherited: true, name: 'kicker', slot: 0 }],
-      conflicts : ['tracking-display-wide and kicker both set letter-spacing']
+      case: 'a class a parent passes against the root class of its child',
+      classes: [
+        { alt: 0, name: 'tracking-display-wide', slot: 0 },
+        { alt: 0, inherited: true, name: 'kicker', slot: 0 }
+      ],
+      conflicts: ['tracking-display-wide and kicker both set letter-spacing']
     },
     {
-      case      : 'two root classes of one child',
-      classes   : [{ alt: 0, inherited: true, name: 'text-ube', slot: 0 }, { alt: 0, inherited: true, name: 'text-text-1', slot: 0 }],
-      conflicts : []
+      case: 'two root classes of one child',
+      classes: [
+        { alt: 0, inherited: true, name: 'text-ube', slot: 0 },
+        { alt: 0, inherited: true, name: 'text-text-1', slot: 0 }
+      ],
+      conflicts: []
     }
   ])('finds the conflicts of $case', ({ classes, conflicts }) => {
     expect(conflictsOf({ classes, line: 1 })).toStrictEqual(conflicts)
   })
 
   it('marks the root classes of a child component as inherited', () => {
-    const inherited = elementsOf('.vitepress/theme/components/layout/NotFound.tsx')
-      .flatMap(({ classes }) => classes.filter(written => written.inherited))
+    const inherited = elementsOf('.vitepress/theme/components/layout/NotFound.tsx').flatMap(({ classes }) =>
+      classes.filter(written => written.inherited)
+    )
     expect(inherited).toStrictEqual([{ alt: 0, inherited: true, name: 'kicker', slot: 0 }])
   })
 
@@ -422,9 +478,12 @@ describe('the Tailwind theme', () => {
   const theme = vocabulary.read('.vitepress/theme/styles/tailwind/theme.css')
 
   it('builds a utility value from every token the multiplier and the bare modifier leave', () => {
-    const tokens = [...vocabulary.read(vocabulary.TOKENS).matchAll(
-      /^\s*(--prose-(?:border|leading|radius|size|space|text|tint|tracking|width)(?:-[\w-]+)?)\s*:/gm
-    )].map(([, token]) => token)
+    const tokens = [
+      ...vocabulary
+        .read(vocabulary.TOKENS)
+        .matchAll(/^\s*(--prose-(?:border|leading|radius|size|space|text|tint|tracking|width)(?:-[\w-]+)?)\s*:/gm)
+    ]
+      .map(([, token]) => token)
       .filter(token => !/^--prose-(?:(?:size|space|width)-\d+(?:-5)?|tint-\d+)$/.test(token))
     expect(tokens.filter(token => !theme.includes(`var(${token})`))).toStrictEqual([])
   })
@@ -440,8 +499,8 @@ describe('the Tailwind theme', () => {
     const shadow = 'box-shadow: inset 0 calc(var(--prose-border-1) * -1) 0'
     expect(DESIGN.candidatesToCss(['hairline-ube', 'hairline-ube/38'])).toStrictEqual([
       `.hairline-ube {\n  ${shadow} var(--color-ube);\n}\n`,
-      `.hairline-ube\\/38 {\n  ${shadow} var(--color-ube);\n`
-    + `  ${shadow} color-mix(in oklab, var(--color-ube) calc(38 * 1%), transparent);\n}\n`
+      `.hairline-ube\\/38 {\n  ${shadow} var(--color-ube);\n` +
+        `  ${shadow} color-mix(in oklab, var(--color-ube) calc(38 * 1%), transparent);\n}\n`
     ])
   })
 
@@ -450,10 +509,11 @@ describe('the Tailwind theme', () => {
   })
 
   it('generates no utility named for a class a VitePress template writes or binds', () => {
-    const blocked   = tailwind.blockedCandidates()
-    const scanned   = new Set(tailwind.scannedCandidates())
-    const generated = [...new Set(vitepressClasses())]
-      .filter(name => scanned.has(name) && !blocked.has(name) && DESIGN.candidatesToCss([name])[0])
+    const blocked = tailwind.blockedCandidates()
+    const scanned = new Set(tailwind.scannedCandidates())
+    const generated = [...new Set(vitepressClasses())].filter(
+      name => scanned.has(name) && !blocked.has(name) && DESIGN.candidatesToCss([name])[0]
+    )
     expect(generated).toStrictEqual([])
   })
 })

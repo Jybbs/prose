@@ -1,10 +1,9 @@
 import * as composition from '../../../site/.vitepress/lib/rules/composition'
-import { fixtureDir }   from '../support'
+import { fixtureDir } from '../support'
 
 const fixture = (name: string): string => fixtureDir(import.meta.dirname, name)
 
-const cases = (name = 'composition'): composition.CompositionCase[] =>
-  composition.readCompositionCases(fixture(name))
+const cases = (name = 'composition'): composition.CompositionCase[] => composition.readCompositionCases(fixture(name))
 
 describe('readCompositionCases', () => {
   it('reads the cases a meta.toml marks previewable and skips the rest', () => {
@@ -22,8 +21,7 @@ describe('readCompositionCases', () => {
 
 describe('compositionDir', () => {
   it('resolves the composition directory inside a fixture tree', () => {
-    expect(composition.compositionDir('/repo/tests/rust/fixtures'))
-      .toBe('/repo/tests/rust/fixtures/composition')
+    expect(composition.compositionDir('/repo/tests/rust/fixtures')).toBe('/repo/tests/rust/fixtures/composition')
   })
 })
 
@@ -38,8 +36,8 @@ describe('readCompositionData', () => {
 describe('byRule', () => {
   it('inverts the per-case rule lists into the cases each rule takes part in', () => {
     expect(composition.byRule(cases())).toStrictEqual({
-      'align-equals'     : ['alpha_case', 'beta_case'],
-      'space-statements' : ['alpha_case', 'bare_title_case']
+      'align-equals': ['alpha_case', 'beta_case'],
+      'space-statements': ['alpha_case', 'bare_title_case']
     })
   })
 

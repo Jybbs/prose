@@ -7,9 +7,9 @@ vi.mock('../../../site/.vitepress/lib/shared/tools.data', () => ({
   data: {
     entries: {
       uv: {
-        href : 'https://docs.astral.sh/uv/',
-        icon : { body: '<path fill="currentColor" d="M0 0h24v24H0z"/>', viewBox: '0 0 24 24' },
-        name : 'uv'
+        href: 'https://docs.astral.sh/uv/',
+        icon: { body: '<path fill="currentColor" d="M0 0h24v24H0z"/>', viewBox: '0 0 24 24' },
+        name: 'uv'
       }
     }
   }

@@ -1,4 +1,4 @@
-import type { DiscoveredPrimitive }           from '../architecture/discovery.ts'
+import type { DiscoveredPrimitive } from '../architecture/discovery.ts'
 import type { DiscoveredRule, RuleDiscovery } from './discovery.ts'
 
 // `consumedBy` names a primitive's consumers, which span rules, sibling
@@ -7,10 +7,7 @@ import type { DiscoveredRule, RuleDiscovery } from './discovery.ts'
 // page of their own.
 const SURFACE_CONSUMERS = new Set(['cli', 'wasm'])
 
-export function assertCorpusIntegrity(
-  discovery  : RuleDiscovery,
-  primitives : readonly DiscoveredPrimitive[]
-): void {
+export function assertCorpusIntegrity(discovery: RuleDiscovery, primitives: readonly DiscoveredPrimitive[]): void {
   const { rules, strayPages } = discovery
   if (strayPages.length > 0) {
     throw new Error(`Rule pages must live in a family directory, found stray: ${strayPages.join(', ')}`)
@@ -31,11 +28,8 @@ function assertOneFamilyPerSlug(rules: readonly DiscoveredRule[]): void {
   }
 }
 
-function assertPrimitiveGraph(
-  primitives : readonly DiscoveredPrimitive[],
-  ruleSlugs  : ReadonlySet<string>
-): void {
-  const primitiveSlugs   = new Set<string>(primitives.map(p => p.slug))
+function assertPrimitiveGraph(primitives: readonly DiscoveredPrimitive[], ruleSlugs: ReadonlySet<string>): void {
+  const primitiveSlugs = new Set<string>(primitives.map(p => p.slug))
   const consumerResolves = (name: string): boolean =>
     SURFACE_CONSUMERS.has(name) || primitiveSlugs.has(name) || ruleSlugs.has(name)
   for (const { consumedBy, consumes, slug } of primitives) {
@@ -52,10 +46,7 @@ function assertPrimitiveGraph(
   }
 }
 
-function assertRelatedResolves(
-  rules     : readonly DiscoveredRule[],
-  ruleSlugs : ReadonlySet<string>
-): void {
+function assertRelatedResolves(rules: readonly DiscoveredRule[], ruleSlugs: ReadonlySet<string>): void {
   for (const { related, slug } of rules) {
     for (const ref of related) {
       if (!ruleSlugs.has(ref)) {

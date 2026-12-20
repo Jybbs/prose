@@ -21,8 +21,8 @@ describe('Cascade', () => {
 
   it('lets a later sheet replace an earlier declaration and resolves each reference inside a function', () => {
     expect(cascade.value('--ink')).toStrictEqual({
-      dark  : 'color-mix(in srgb, #8a80cb 50%, #000)',
-      light : 'color-mix(in srgb, #8a80cb 50%, #fff)'
+      dark: 'color-mix(in srgb, #8a80cb 50%, #000)',
+      light: 'color-mix(in srgb, #8a80cb 50%, #fff)'
     })
   })
 

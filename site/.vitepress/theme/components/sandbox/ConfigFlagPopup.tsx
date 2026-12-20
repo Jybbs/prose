@@ -1,38 +1,44 @@
-import { useEventListener, useTimeoutFn }                       from '@vueuse/core'
+import { useEventListener, useTimeoutFn } from '@vueuse/core'
 import { computed, defineComponent, Fragment, ref, shallowRef } from 'vue'
-import type { PropType }                                        from 'vue'
+import type { PropType } from 'vue'
 
 import { Popup } from '../../../kit'
 
-import { useDismissedHover }       from '../../../lib/composables/use-dismissed-hover'
+import { useDismissedHover } from '../../../lib/composables/use-dismissed-hover'
 import { noticeKey, rankedFacets } from '../../../lib/sandbox/config-decorations'
-import type { RuleControl }        from '../../../lib/sandbox/config-schema.data'
+import type { RuleControl } from '../../../lib/sandbox/config-schema.data'
 
 const GRACE_MS = 120
 
 export interface ConfigFlagPopupHandle {
-  close : () => void
-  hide  : () => void
-  press : (flag: HTMLElement) => void
-  show  : (event: Event) => void
+  close: () => void
+  hide: () => void
+  press: (flag: HTMLElement) => void
+  show: (event: Event) => void
 }
 
 export const ConfigFlagPopup = defineComponent({
-  name  : 'ConfigFlagPopup',
-  props : {
-    rules : { required: true, type: Array as PropType<readonly RuleControl[]> }
+  name: 'ConfigFlagPopup',
+  props: {
+    rules: { required: true, type: Array as PropType<readonly RuleControl[]> }
   },
-  emits : {
-    apply : (path: string, replacement: string) => typeof path === 'string' && typeof replacement === 'string'
+  emits: {
+    apply: (path: string, replacement: string) => typeof path === 'string' && typeof replacement === 'string'
   },
   setup(props, { emit, expose }) {
-    const hover  = useDismissedHover()
-    const path   = ref('')
+    const hover = useDismissedHover()
+    const path = ref('')
     const target = shallowRef<HTMLElement | null>(null)
 
     let pressed = false
 
-    const closing = useTimeoutFn(() => { path.value = '' }, GRACE_MS, { immediate: false })
+    const closing = useTimeoutFn(
+      () => {
+        path.value = ''
+      },
+      GRACE_MS,
+      { immediate: false }
+    )
 
     // A path that names a rule offers that rule's facets, closest spelling first.
     // A root key names no rule, so it offers none.
@@ -72,7 +78,7 @@ export const ConfigFlagPopup = defineComponent({
       const named = noticeKey(flag.dataset.message ?? '')
       if (named === null) return
       target.value = flag
-      path.value   = named
+      path.value = named
     }
 
     // The pointer crosses dead space on its way from the key to a replacement
@@ -109,7 +115,9 @@ export const ConfigFlagPopup = defineComponent({
       if (pressed) event.preventDefault()
     }
 
-    useEventListener('pointermove', event => { hover.move(flagFrom(event)) })
+    useEventListener('pointermove', event => {
+      hover.move(flagFrom(event))
+    })
 
     expose({ close, hide, press, show })
 
@@ -136,13 +144,17 @@ export const ConfigFlagPopup = defineComponent({
                 <span class="text-text-3">[tool.prose]</span>
                 {trail.value.map(segment => (
                   <Fragment key={segment}>
-                    <span aria-hidden="true" class="text-text-3">›</span>
+                    <span aria-hidden="true" class="text-text-3">
+                      ›
+                    </span>
                     <span>{segment}</span>
                   </Fragment>
                 ))}
                 {facets.value.length === 0 ? (
                   <>
-                    <span aria-hidden="true" class="text-text-3">›</span>
+                    <span aria-hidden="true" class="text-text-3">
+                      ›
+                    </span>
                     <span class="text-danger-1 line-through">{wrote.value}</span>
                   </>
                 ) : null}
@@ -156,13 +168,19 @@ export const ConfigFlagPopup = defineComponent({
                       onClick={() => apply(facet.key)}
                       type="button"
                     >
-                      <span aria-hidden="true" class="text-center text-meta text-warning-1">✓</span>
+                      <span aria-hidden="true" class="text-center text-meta text-warning-1">
+                        ✓
+                      </span>
                       <span>{facet.key}</span>
-                      <span class="text-right text-meta text-text-3 group-hover:text-warning-1">{facet.kind} · {facet.default}</span>
+                      <span class="text-right text-meta text-text-3 group-hover:text-warning-1">
+                        {facet.kind} · {facet.default}
+                      </span>
                     </button>
                   ))}
                   <p class="mt-2 grid grid-cols-14-1fr items-center gap-9 border-t-1 border-t-divider px-12 py-5 font-mono text-xs">
-                    <span aria-hidden="true" class="text-center text-meta text-danger-1">✕</span>
+                    <span aria-hidden="true" class="text-center text-meta text-danger-1">
+                      ✕
+                    </span>
                     <span class="text-danger-1 line-through">{wrote.value}</span>
                   </p>
                 </div>

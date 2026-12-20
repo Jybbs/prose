@@ -1,8 +1,8 @@
 import { readFixtureToggle } from '../../../site/.vitepress/lib/fixtures/toggle'
-import { readRuleFixtures }  from '../../../site/.vitepress/lib/rules/rule-fixtures'
-import { CASES, FIXTURES }   from '../corpus'
+import { readRuleFixtures } from '../../../site/.vitepress/lib/rules/rule-fixtures'
+import { CASES, FIXTURES } from '../corpus'
 
-const data  = await readRuleFixtures(FIXTURES)
+const data = await readRuleFixtures(FIXTURES)
 const rules = Object.entries(data)
 
 const inputPath = (rule: string, caseName: string): string =>
@@ -31,8 +31,9 @@ describe('readRuleFixtures', () => {
 
   it('orders the transforming examples ahead of the ones that change nothing', async () => {
     const [rule, set] = rules.find(([, entry]) => entry.examples.length > 3)!
-    const toggles     = await Promise.all(set.examples.map(async caseName =>
-      (await readFixtureToggle(inputPath(rule, caseName))).hasToggle))
+    const toggles = await Promise.all(
+      set.examples.map(async caseName => (await readFixtureToggle(inputPath(rule, caseName))).hasToggle)
+    )
     expect(toggles).toStrictEqual([...toggles].sort((a, b) => Number(b) - Number(a)))
   })
 })

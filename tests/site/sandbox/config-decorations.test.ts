@@ -13,12 +13,14 @@ describe('unknownKeyFindings', () => {
   it('spans the key a root-level notice names', () => {
     const toml = 'code-line-length = 100\nno-such-key = 1\n'
 
-    expect(unknownKeyFindings([notice('no-such-key')], toml)).toStrictEqual([{
-      code         : 'config-key',
-      end_location : { column: 12, row: 2 },
-      location     : { column: 1,  row: 2 },
-      message      : notice('no-such-key')
-    }])
+    expect(unknownKeyFindings([notice('no-such-key')], toml)).toStrictEqual([
+      {
+        code: 'config-key',
+        end_location: { column: 12, row: 2 },
+        location: { column: 1, row: 2 },
+        message: notice('no-such-key')
+      }
+    ])
   })
 
   it('resolves a dotted path against the table its line sits under', () => {
@@ -78,36 +80,41 @@ describe('configDecorations', () => {
   it('carries the notice as the hover message under the lint flag class', () => {
     const toml = 'no-such-key = 1\n'
 
-    expect(configDecorations([notice('no-such-key')], toml)).toStrictEqual([{
-      end        : { character: 11, line: 0 },
-      properties : {
-        class          : 'lint-flag',
-        'data-message' : notice('no-such-key'),
-        'data-rule'    : 'config-key'
-      },
-      start      : { character: 0, line: 0 }
-    }])
+    expect(configDecorations([notice('no-such-key')], toml)).toStrictEqual([
+      {
+        end: { character: 11, line: 0 },
+        properties: {
+          class: 'lint-flag',
+          'data-message': notice('no-such-key'),
+          'data-rule': 'config-key'
+        },
+        start: { character: 0, line: 0 }
+      }
+    ])
   })
 })
 
-const facet = (key: string) =>
-  ({ default: true, hintHtml: '', key, kind: 'bool' as const, label: key })
+const facet = (key: string) => ({ default: true, hintHtml: '', key, kind: 'bool' as const, label: key })
 
 const ALIGN_EQUALS: RuleControl = {
-  facets : [facet('enabled'), facet('max-shift')],
-  family : 'alignment',
-  slug   : 'align-equals'
+  facets: [facet('enabled'), facet('max-shift')],
+  family: 'alignment',
+  slug: 'align-equals'
 }
 
 describe('rankedFacets', () => {
   it('leads with the facet closest to what the reader wrote', () => {
-    expect(rankedFacets('rules.align-equals.max-shfit', [ALIGN_EQUALS]).map(f => f.key))
-      .toStrictEqual(['max-shift', 'enabled'])
+    expect(rankedFacets('rules.align-equals.max-shfit', [ALIGN_EQUALS]).map(f => f.key)).toStrictEqual([
+      'max-shift',
+      'enabled'
+    ])
   })
 
   it('reorders when the reader was closer to the other facet', () => {
-    expect(rankedFacets('rules.align-equals.enabld', [ALIGN_EQUALS]).map(f => f.key))
-      .toStrictEqual(['enabled', 'max-shift'])
+    expect(rankedFacets('rules.align-equals.enabld', [ALIGN_EQUALS]).map(f => f.key)).toStrictEqual([
+      'enabled',
+      'max-shift'
+    ])
   })
 
   it('offers nothing for a root key, which names no rule', () => {

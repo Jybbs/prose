@@ -1,16 +1,18 @@
 import { watchDebounced } from '@vueuse/core'
-import { parse }          from 'smol-toml'
-import { ref, toRaw }     from 'vue'
+import { parse } from 'smol-toml'
+import { ref, toRaw } from 'vue'
 
 import type * as configSchema from '../sandbox/config-schema.data'
-import { errorMessage }       from '../shared/error-message'
-import { tomlText }           from '../shared/toml-text'
+import { errorMessage } from '../shared/error-message'
+import { tomlText } from '../shared/toml-text'
 
 type FacetValue = configSchema.FacetValue
 type ParsedRule = boolean | Record<string, FacetValue>
 
-type ParsedConfig = { rules?: Record<string, ParsedRule> } &
-  Record<string, number | Record<string, ParsedRule> | undefined>
+type ParsedConfig = { rules?: Record<string, ParsedRule> } & Record<
+  string,
+  number | Record<string, ParsedRule> | undefined
+>
 
 // `structuredClone` rejects a reactive proxy, so unwrap to the raw object first.
 function clone(config: ParsedConfig): ParsedConfig {
@@ -25,19 +27,15 @@ function parseToml(text: string): ParsedConfig {
 // the editor binds and the parsed table the knobs read. `onToggle` fires for a
 // discrete on/off action, which reformats without waiting out the typing
 // debounce.
-export function useSandboxConfig(
-  schema     : configSchema.SandboxSchema,
-  debounceMs : number,
-  onToggle   : () => void
-) {
+export function useSandboxConfig(schema: configSchema.SandboxSchema, debounceMs: number, onToggle: () => void) {
   const configError = ref('')
-  const configToml  = ref('')
-  const parsed      = ref<ParsedConfig>({})
+  const configToml = ref('')
+  const parsed = ref<ParsedConfig>({})
 
   function commit(next: ParsedConfig): void {
     if (next.rules && Object.keys(next.rules).length === 0) delete next.rules
-    parsed.value      = next
-    configToml.value  = tomlText(next)
+    parsed.value = next
+    configToml.value = tomlText(next)
     configError.value = ''
   }
 
@@ -60,9 +58,9 @@ export function useSandboxConfig(
     const rule = parsed.value.rules?.[slug]
     if (facet.key === 'enabled') {
       if (rule === false) return false
-      return typeof rule === 'object' ? rule.enabled ?? true : true
+      return typeof rule === 'object' ? (rule.enabled ?? true) : true
     }
-    return typeof rule === 'object' ? rule[facet.key] ?? facet.default : facet.default
+    return typeof rule === 'object' ? (rule[facet.key] ?? facet.default) : facet.default
   }
 
   function lengthValue(key: string): number {
@@ -74,16 +72,13 @@ export function useSandboxConfig(
   // runs through the same parse and re-serialize that a knob change runs
   // through.
   function renameKey(path: string, to: string): void {
-    const next     = clone(parsed.value) as Record<string, unknown>
+    const next = clone(parsed.value) as Record<string, unknown>
     const segments = path.split('.')
-    const leaf     = segments.pop() ?? ''
-    const table    = segments.reduce<Record<string, unknown> | undefined>(
-      (node, segment) => {
-        const child = node?.[segment]
-        return typeof child === 'object' && child !== null ? child as Record<string, unknown> : undefined
-      },
-      next
-    )
+    const leaf = segments.pop() ?? ''
+    const table = segments.reduce<Record<string, unknown> | undefined>((node, segment) => {
+      const child = node?.[segment]
+      return typeof child === 'object' && child !== null ? (child as Record<string, unknown>) : undefined
+    }, next)
     if (!table || !(leaf in table)) return
     table[to] = table[leaf]
     delete table[leaf]
@@ -92,13 +87,13 @@ export function useSandboxConfig(
   }
 
   function reset(): void {
-    parsed.value     = {}
+    parsed.value = {}
     configToml.value = ''
   }
 
   function setFacet(slug: string, facet: configSchema.Facet, value: FacetValue): void {
-    const next    = clone(parsed.value)
-    const rules   = (next.rules ??= {})
+    const next = clone(parsed.value)
+    const rules = (next.rules ??= {})
     const current = rules[slug]
     if (facet.key === 'enabled') {
       if (value === false) rules[slug] = false
@@ -124,16 +119,28 @@ export function useSandboxConfig(
     commit(next)
   }
 
-  watchDebounced(configToml, text => {
-    try {
-      parsed.value      = parseToml(text)
-      configError.value = ''
-    } catch (thrown) {
-      configError.value = String(errorMessage(thrown))
-    }
-  }, { debounce: debounceMs })
+  watchDebounced(
+    configToml,
+    text => {
+      try {
+        parsed.value = parseToml(text)
+        configError.value = ''
+      } catch (thrown) {
+        configError.value = String(errorMessage(thrown))
+      }
+    },
+    { debounce: debounceMs }
+  )
 
   return {
-    adopt, configError, configToml, facetValue, lengthValue, renameKey, reset, setFacet, setLength
+    adopt,
+    configError,
+    configToml,
+    facetValue,
+    lengthValue,
+    renameKey,
+    reset,
+    setFacet,
+    setLength
   }
 }

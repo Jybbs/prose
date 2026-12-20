@@ -6,25 +6,30 @@ const LETTERS = ['r', 'o', 's', 'e'] as const
 
 const PERMUTATIONS = permutations(LETTERS)
 
-const CORNER_SIGNS: readonly [number, number][] = [[1, -1], [1, 1], [-1, 1], [-1, -1]]
+const CORNER_SIGNS: readonly [number, number][] = [
+  [1, -1],
+  [1, 1],
+  [-1, 1],
+  [-1, -1]
+]
 
 const CORNER_OFFSET = 0.36
 
 const CORNER_DY = ROW_STRIDE_PX * CORNER_OFFSET
 
 interface BigStamp {
-  kind   : 'big'
-  rotate : number
-  x      : number
-  y      : number
+  kind: 'big'
+  rotate: number
+  x: number
+  y: number
 }
 
 interface SmallStamp {
-  kind   : 'small'
-  letter : string
-  rotate : number
-  x      : number
-  y      : number
+  kind: 'small'
+  letter: string
+  rotate: number
+  x: number
+  y: number
 }
 
 type Stamp = BigStamp | SmallStamp
@@ -33,8 +38,7 @@ type Stamp = BigStamp | SmallStamp
 // while the rest keep their relative order.
 function permutations<T>(items: readonly T[]): T[][] {
   if (items.length <= 1) return [[...items]]
-  return items.flatMap((item, index) =>
-    permutations(items.toSpliced(index, 1)).map(rest => [item, ...rest]))
+  return items.flatMap((item, index) => permutations(items.toSpliced(index, 1)).map(rest => [item, ...rest]))
 }
 
 function rotate(idx: number): number {
@@ -46,8 +50,8 @@ function rotate(idx: number): number {
 // deterministic `Stamp` array the component renders.
 export function tileStamps(cols: number, rows: number): readonly Stamp[] {
   const out: Stamp[] = []
-  const dx  = (100 / cols) * CORNER_OFFSET
-  let   idx = 0
+  const dx = (100 / cols) * CORNER_OFFSET
+  let idx = 0
   for (let r = 0; r < rows; r++) {
     for (let cIdx = 0; cIdx < cols; cIdx++) {
       const xC = ((cIdx + 0.5) / cols) * 100
@@ -58,11 +62,11 @@ export function tileStamps(cols: number, rows: number): readonly Stamp[] {
       const shuffled = PERMUTATIONS[cellSeed % PERMUTATIONS.length]
       for (const [i, [sx, sy]] of CORNER_SIGNS.entries()) {
         out.push({
-          kind   : 'small',
-          letter : shuffled[i],
-          rotate : rotate(idx),
-          x      : xC + sx * dx,
-          y      : yC + sy * CORNER_DY
+          kind: 'small',
+          letter: shuffled[i],
+          rotate: rotate(idx),
+          x: xC + sx * dx,
+          y: yC + sy * CORNER_DY
         })
         idx++
       }

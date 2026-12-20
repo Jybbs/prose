@@ -1,7 +1,7 @@
 import type { DecorationItem } from '@shikijs/types'
 
-import type { LintFinding }        from '../fixtures/lint-findings'
-import { lintDecorations }         from '../markdown/lint-decorations'
+import type { LintFinding } from '../fixtures/lint-findings'
+import { lintDecorations } from '../markdown/lint-decorations'
 import type { Facet, RuleControl } from './config-schema.data'
 
 const NOTICE = /^warning: unknown key `(?<path>[^`]+)` in \[tool\.prose\]$/u
@@ -13,10 +13,10 @@ const CONFIG_SLUG = 'config-key'
 // One assignment read off a `prose.toml` line, carrying the dotted path it binds
 // and the columns its key text occupies.
 interface KeySpan {
-  end   : number
-  path  : string
-  row   : number
-  start : number
+  end: number
+  path: string
+  row: number
+  start: number
 }
 
 // Drops the quotes a TOML key may be written in, so a path built from the source
@@ -66,10 +66,10 @@ function keySpans(toml: string): KeySpan[] {
     if (!assigned) return
     const path = dotted(assigned.key)
     spans.push({
-      end   : assigned.lead.length + assigned.key.length,
-      path  : table ? `${table}.${path}` : path,
+      end: assigned.lead.length + assigned.key.length,
+      path: table ? `${table}.${path}` : path,
       row,
-      start : assigned.lead.length
+      start: assigned.lead.length
     })
   })
   return spans
@@ -99,8 +99,7 @@ export function rankedFacets(path: string, rules: readonly RuleControl[]): Facet
   if (head !== 'rules' || wrote === undefined) return []
   const rule = rules.find(control => control.slug === slug)
   return rule
-    ? [...rule.facets].toSorted((a, b) =>
-        distance(wrote, a.key) - distance(wrote, b.key) || a.key.localeCompare(b.key))
+    ? [...rule.facets].toSorted((a, b) => distance(wrote, a.key) - distance(wrote, b.key) || a.key.localeCompare(b.key))
     : []
 }
 
@@ -114,12 +113,14 @@ export function unknownKeyFindings(notices: readonly string[], toml: string): Li
     const path = noticeKey(notice)
     const span = path === null ? undefined : spans.find(each => each.path === path)
     return span
-      ? [{
-          code         : CONFIG_SLUG,
-          end_location : { column: span.end + 1,   row: span.row + 1 },
-          location     : { column: span.start + 1, row: span.row + 1 },
-          message      : notice
-        }]
+      ? [
+          {
+            code: CONFIG_SLUG,
+            end_location: { column: span.end + 1, row: span.row + 1 },
+            location: { column: span.start + 1, row: span.row + 1 },
+            message: notice
+          }
+        ]
       : []
   })
 }

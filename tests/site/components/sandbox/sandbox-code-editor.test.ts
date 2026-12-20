@@ -5,11 +5,10 @@ import { SandboxCodeEditor } from '../../../../site/.vitepress/theme/components/
 
 vi.mock('../../../../site/.vitepress/lib/shared/highlight', () => import('../../highlight-stub'))
 
-const mountEditor = (modelValue: string) =>
-  mount(SandboxCodeEditor, { props: { lang: 'python', modelValue } })
+const mountEditor = (modelValue: string) => mount(SandboxCodeEditor, { props: { lang: 'python', modelValue } })
 
 describe('SandboxCodeEditor', () => {
-  it('tracks the textarea\'s horizontal scroll on the highlight layer', async () => {
+  it("tracks the textarea's horizontal scroll on the highlight layer", async () => {
     const wrapper = mountEditor('x = 1')
     await flushPromises()
 
@@ -21,15 +20,15 @@ describe('SandboxCodeEditor', () => {
 
   it('calls a parent keydown listener once for each key the textarea takes', async () => {
     const onKeydown = vi.fn<(event: KeyboardEvent) => void>()
-    const wrapper   = mount(SandboxCodeEditor, {
-      attrs : { onKeydown },
-      props : { lang: 'python', modelValue: '' }
+    const wrapper = mount(SandboxCodeEditor, {
+      attrs: { onKeydown },
+      props: { lang: 'python', modelValue: '' }
     })
     await wrapper.get('textarea').trigger('keydown', { key: 'Escape' })
     expect(onKeydown).toHaveBeenCalledOnce()
   })
 
-  it('pads a trailing newline so the layer measures the textarea\'s height', async () => {
+  it("pads a trailing newline so the layer measures the textarea's height", async () => {
     const wrapper = mountEditor('x = 1\n')
     await flushPromises()
 

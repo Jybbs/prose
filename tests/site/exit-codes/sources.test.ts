@@ -1,5 +1,5 @@
 import { LINT_CODE, OUTCOMES, SOURCES, exitCodes, exitCodesFrom } from '../../../site/.vitepress/lib/exit-codes/sources'
-import { repoRoot }                                               from '../../../site/.vitepress/lib/shared/paths'
+import { repoRoot } from '../../../site/.vitepress/lib/shared/paths'
 
 const HELP = `Usage: prose [OPTIONS] <COMMAND>
 
@@ -21,12 +21,9 @@ describe('SOURCES', () => {
     expect(SOURCES.filter(source => source.code === LINT_CODE)).toHaveLength(1)
   })
 
-  it.each(SOURCES.map(source => [source.code, source] as const))(
-    'states every fact for code %i',
-    (_code, source) => {
-      expect(source.facts).not.toContain('')
-    }
-  )
+  it.each(SOURCES.map(source => [source.code, source] as const))('states every fact for code %i', (_code, source) => {
+    expect(source.facts).not.toContain('')
+  })
 
   it('lists the codes in the order of their outcomes, so each band opens once', () => {
     const order = SOURCES.map(source => OUTCOMES.indexOf(source.outcome))
@@ -38,8 +35,8 @@ describe('SOURCES', () => {
 describe('exitCodesFrom', () => {
   it('reads each label and summary off its matrix row', () => {
     expect(exitCodesFrom(HELP).find(entry => entry.code === 3)).toMatchObject({
-      label   : 'Parse error',
-      summary : 'Input is not valid Python for the target version.'
+      label: 'Parse error',
+      summary: 'Input is not valid Python for the target version.'
     })
   })
 

@@ -1,20 +1,22 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 
-import { SectionGlance }     from '../../../../site/.vitepress/theme/components/reference/SectionGlance'
+import { SectionGlance } from '../../../../site/.vitepress/theme/components/reference/SectionGlance'
 import { rendersAccessibly } from '../../axe'
 
 vi.mock('../../../../site/.vitepress/lib/reference/section-glance.data', () => ({
   data: {
-    architecture: [{
-      descriptionNodes : [{ kind: 'text', text: 'owns the original text.' }],
-      href             : '/architecture/source',
-      titleNodes       : [
-        { kind: 'text', text: 'The ' },
-        { kind: 'code', text: 'Source' },
-        { kind: 'text', text: ' Type' }
-      ]
-    }]
+    architecture: [
+      {
+        descriptionNodes: [{ kind: 'text', text: 'owns the original text.' }],
+        href: '/architecture/source',
+        titleNodes: [
+          { kind: 'text', text: 'The ' },
+          { kind: 'code', text: 'Source' },
+          { kind: 'text', text: ' Type' }
+        ]
+      }
+    ]
   }
 }))
 

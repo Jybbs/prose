@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import fs                          from 'node:fs'
-import os                          from 'node:os'
-import path                        from 'node:path'
-import { fileURLToPath }           from 'node:url'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export function architectureDir(metaUrl: string): string {
   return path.join(pagesDir(metaUrl), 'architecture')
@@ -64,16 +64,18 @@ function resolveProseBinary(root: string): string {
 // `target_directory` that `cargo metadata` reports where it is unset, so every
 // copy of this module a bundle carries reads the same directory.
 function targetDir(root: string): string {
-  process.env.CARGO_TARGET_DIR ??= (JSON.parse(
-    execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: root, encoding: 'utf8' })
-  ) as { target_directory: string }).target_directory
+  process.env.CARGO_TARGET_DIR ??= (
+    JSON.parse(
+      execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: root, encoding: 'utf8' })
+    ) as { target_directory: string }
+  ).target_directory
   return path.resolve(root, process.env.CARGO_TARGET_DIR)
 }
 
 export function runProse(
-  root    : string,
-  args    : readonly string[],
-  options : { cwd?: string, input?: string, stdio?: 'pipe' } = {}
+  root: string,
+  args: readonly string[],
+  options: { cwd?: string; input?: string; stdio?: 'pipe' } = {}
 ): string {
   return execFileSync(resolveProseBinary(root), args, { encoding: 'utf8', ...options })
 }
@@ -82,12 +84,7 @@ export function runProse(
 // as its `prose.toml`, removing the directory once the run returns, and returns
 // its stdout whatever status it exits with, since a run reporting findings exits
 // non-zero.
-export function readProseUnder(
-  root       : string,
-  args       : readonly string[],
-  input      : string,
-  configToml : string
-): string {
+export function readProseUnder(root: string, args: readonly string[], input: string, configToml: string): string {
   using scratch = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'prose-site-'))
   fs.writeFileSync(path.join(scratch.path, 'prose.toml'), configToml)
   const run = spawnSync(resolveProseBinary(root), args, { cwd: scratch.path, encoding: 'utf8', input })

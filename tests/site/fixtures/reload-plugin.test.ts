@@ -5,8 +5,8 @@ import { fixtureReloadPlugin } from '../../../site/.vitepress/lib/fixtures/reloa
 const ROOT = '/repo/tests/rust/fixtures'
 
 interface Node {
-  file          : string
-  invalidated  ?: true
+  file: string
+  invalidated?: true
 }
 
 function harness(resolved = true) {
@@ -14,30 +14,34 @@ function harness(resolved = true) {
     { file: '/repo/site/rules/alignment/align-equals.md' },
     { file: '/repo/site/.vitepress/theme/index.ts' }
   ]
-  const sent    : unknown[] = []
-  const watched : string[]  = []
+  const sent: unknown[] = []
+  const watched: string[] = []
   let fire: (event: string, file: string) => void = () => {}
 
   const server = {
     environments: {
       client: {
-        hot         : { send: (payload: unknown) => sent.push(payload) },
-        moduleGraph : {
-          idToModuleMap    : new Map(nodes.map(node => [node.file, node])),
-          invalidateModule : (node: Node) => { node.invalidated = true }
+        hot: { send: (payload: unknown) => sent.push(payload) },
+        moduleGraph: {
+          idToModuleMap: new Map(nodes.map(node => [node.file, node])),
+          invalidateModule: (node: Node) => {
+            node.invalidated = true
+          }
         }
       }
     },
     watcher: {
-      add : (dir: string) => watched.push(dir),
-      on  : (_event: string, handler: (event: string, file: string) => void) => { fire = handler }
+      add: (dir: string) => watched.push(dir),
+      on: (_event: string, handler: (event: string, file: string) => void) => {
+        fire = handler
+      }
     }
   }
 
-  const site   = { __dirty: false }
+  const site = { __dirty: false }
   const plugin = fixtureReloadPlugin(ROOT) as Plugin & {
-    configResolved  : (config: unknown) => void
-    configureServer : (server: unknown) => void
+    configResolved: (config: unknown) => void
+    configureServer: (server: unknown) => void
   }
   if (resolved) plugin.configResolved({ vitepress: site })
   plugin.configureServer(server)

@@ -1,14 +1,12 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { slugify } from '@mdit-vue/shared'
 
 import { pagesDir } from '../../../site/.vitepress/lib/shared/paths'
-import * as scopes  from '../../../site/.vitepress/lib/suppression/scopes'
+import * as scopes from '../../../site/.vitepress/lib/suppression/scopes'
 
-const page    = fs.readFileSync(
-  path.join(pagesDir(import.meta.url), 'reference', 'suppression-directives.md'), 'utf8'
-)
+const page = fs.readFileSync(path.join(pagesDir(import.meta.url), 'reference', 'suppression-directives.md'), 'utf8')
 const anchors = [...page.matchAll(/^## (.+)$/gm)].map(([, heading]) => slugify(heading))
 
 describe('directiveHref', () => {
@@ -22,9 +20,9 @@ describe('directiveHref', () => {
 describe('scopeBands', () => {
   it('groups scope-keyed items into the shared band order', () => {
     const bands = scopes.scopeBands([
-      { id : 'a', scope : 'line' },
-      { id : 'b', scope : 'file' },
-      { id : 'c', scope : 'line' }
+      { id: 'a', scope: 'line' },
+      { id: 'b', scope: 'file' },
+      { id: 'c', scope: 'line' }
     ] as const)
     expect(bands.map(b => b.scope)).toStrictEqual([...scopes.SCOPE_ORDER])
     expect(bands.map(b => b.items.map(i => i.id))).toStrictEqual([['b'], [], ['a', 'c'], []])

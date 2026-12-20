@@ -1,7 +1,7 @@
 import { wcagContrast } from 'culori'
 
 import * as swatches from '../../../site/.vitepress/lib/identity/swatches'
-import * as palette  from '../../../site/.vitepress/lib/shared/palette'
+import * as palette from '../../../site/.vitepress/lib/shared/palette'
 
 const PAGE = { dark: '#1b1b1f', light: '#ffffff' }
 
@@ -23,22 +23,41 @@ describe('oklchText', () => {
 
 describe('calloutMarks', () => {
   it('reads the property each kind’s mark reads, a kind with no rule of its own taking the shared one', () => {
-    const sheet = '.vp-doc .custom-block:is(.tip, .info) { --callout-mark: var(--vp-c-text-2); }\n.vp-doc .custom-block.tip { --callout-mark: var(--color-link); }'
-    expect(swatches.calloutMarks(sheet)).toStrictEqual(new Map([['tip', '--color-link'], ['info', '--vp-c-text-2']]))
+    const sheet =
+      '.vp-doc .custom-block:is(.tip, .info) { --callout-mark: var(--vp-c-text-2); }\n.vp-doc .custom-block.tip { --callout-mark: var(--color-link); }'
+    expect(swatches.calloutMarks(sheet)).toStrictEqual(
+      new Map([
+        ['tip', '--color-link'],
+        ['info', '--vp-c-text-2']
+      ])
+    )
   })
 })
 
 describe('calloutStates', () => {
   it('names the callout kind whose mark each hue’s shade inks', () => {
-    const marks = new Map([['warning', '--prose-shade-eureka-page-45'], ['tip', '--color-link']])
+    const marks = new Map([
+      ['warning', '--prose-shade-eureka-page-45'],
+      ['tip', '--color-link']
+    ])
     expect(swatches.calloutStates(marks)).toStrictEqual(new Map([['eureka', 'warning']]))
   })
 })
 
 describe('scanUses', () => {
   const uses = swatches.scanUses(
-    [{ file: 'a.css', text: '.x { color: var(--color-ube-deep); }\n.dark .y { border-color: var(--color-ube); }\n.z { --mark: var(--prose-shade-apricot-page-45); }' }],
-    [{ file: 'b.tsx', text: `<p class="text-ube dark:bg-celadon/40 text-ube-page" />; PALETTE['ube-pale']; PALETTE.whiskey` }]
+    [
+      {
+        file: 'a.css',
+        text: '.x { color: var(--color-ube-deep); }\n.dark .y { border-color: var(--color-ube); }\n.z { --mark: var(--prose-shade-apricot-page-45); }'
+      }
+    ],
+    [
+      {
+        file: 'b.tsx',
+        text: `<p class="text-ube dark:bg-celadon/40 text-ube-page" />; PALETTE['ube-pale']; PALETTE.whiskey`
+      }
+    ]
   )
 
   it('reads a declaration, naming its property and selector and the scheme its selector applies in', () => {
@@ -56,22 +75,27 @@ describe('scanUses', () => {
   })
 
   it('reads an expression reading the palette in either form', () => {
-    expect(uses.get('ube-pale')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'PALETTE.ube-pale', where: 'b.tsx' }])
+    expect(uses.get('ube-pale')).toStrictEqual([
+      { schemes: palette.SCHEMES, token: 'PALETTE.ube-pale', where: 'b.tsx' }
+    ])
     expect(uses.get('whiskey')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'PALETTE.whiskey', where: 'b.tsx' }])
   })
 
   it('reads a declaration inside an `@utility` block under the class it names', () => {
-    const text = '@utility w { --mark: var(--color-dexter); & .v { color: var(--color-eureka); } '
-               + '.dark & { color: var(--color-chambray); } .u { color: var(--color-whiskey); } '
-               + '&:hover, &:focus { color: var(--color-apricot); } & + & { color: var(--color-heath); } '
-               + '@variant max-mobile { & .m { color: var(--color-celadon); } } '
-               + '.p, .q { color: var(--color-ube); } @variant dark { color: var(--color-ube-deep); } }'
+    const text =
+      '@utility w { --mark: var(--color-dexter); & .v { color: var(--color-eureka); } ' +
+      '.dark & { color: var(--color-chambray); } .u { color: var(--color-whiskey); } ' +
+      '&:hover, &:focus { color: var(--color-apricot); } & + & { color: var(--color-heath); } ' +
+      '@variant max-mobile { & .m { color: var(--color-celadon); } } ' +
+      '.p, .q { color: var(--color-ube); } @variant dark { color: var(--color-ube-deep); } }'
     const nested = swatches.scanUses([{ file: 'c.css', text }], [])
     expect(nested.get('dexter')).toStrictEqual([{ schemes: palette.SCHEMES, token: '--mark', where: 'c.css .w' }])
     expect(nested.get('eureka')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w .v' }])
     expect(nested.get('chambray')).toStrictEqual([{ schemes: ['dark'], token: 'color', where: 'c.css .dark .w' }])
     expect(nested.get('whiskey')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w .u' }])
-    expect(nested.get('apricot')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w:hover, .w:focus' }])
+    expect(nested.get('apricot')).toStrictEqual([
+      { schemes: palette.SCHEMES, token: 'color', where: 'c.css .w:hover, .w:focus' }
+    ])
     expect(nested.get('heath')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w + .w' }])
     expect(nested.get('celadon')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w .m' }])
     expect(nested.get('ube')).toStrictEqual([{ schemes: palette.SCHEMES, token: 'color', where: 'c.css .w .p, .w .q' }])
@@ -80,18 +104,34 @@ describe('scanUses', () => {
 })
 
 describe('swatches', () => {
-  const all = swatches.swatches(new Map([['ube', [{ schemes: palette.SCHEMES, token: 'text-ube', where: 'b.tsx' }]]]), PAGE, new Map([['eureka', 'warning']]))
+  const all = swatches.swatches(
+    new Map([['ube', [{ schemes: palette.SCHEMES, token: 'text-ube', where: 'b.tsx' }]]]),
+    PAGE,
+    new Map([['eureka', 'warning']])
+  )
 
   it('sets out every palette color once, in the order of their groups', () => {
     expect(all.map(swatch => swatch.name).toSorted()).toStrictEqual(Object.keys(palette.PALETTE).toSorted())
     const order: readonly string[] = swatches.GROUPS
-    expect(all.map(swatch => order.indexOf(swatch.group))).toStrictEqual(all.map(swatch => order.indexOf(swatch.group)).toSorted())
+    expect(all.map(swatch => order.indexOf(swatch.group))).toStrictEqual(
+      all.map(swatch => order.indexOf(swatch.group)).toSorted()
+    )
   })
 
   it('groups the brand hue with the shades mixed from it, darkest first, and records each mix', () => {
     const brand = all.filter(swatch => swatch.group === 'brand')
-    expect(brand.map(swatch => swatch.name)).toStrictEqual([palette.BRAND, 'ube-night', 'ube-deep', 'ube-mid', 'ube-pale'])
-    expect(brand.slice(1).map(swatch => swatch.mix)).toStrictEqual(['ube-night', 'ube-deep', 'ube-mid', 'ube-pale'].map(name => palette.BRAND_SHADES[name as keyof typeof palette.BRAND_SHADES]))
+    expect(brand.map(swatch => swatch.name)).toStrictEqual([
+      palette.BRAND,
+      'ube-night',
+      'ube-deep',
+      'ube-mid',
+      'ube-pale'
+    ])
+    expect(brand.slice(1).map(swatch => swatch.mix)).toStrictEqual(
+      ['ube-night', 'ube-deep', 'ube-mid', 'ube-pale'].map(
+        name => palette.BRAND_SHADES[name as keyof typeof palette.BRAND_SHADES]
+      )
+    )
   })
 
   it('assigns each hue to the first declaration that takes it', () => {

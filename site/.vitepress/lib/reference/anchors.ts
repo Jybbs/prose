@@ -5,13 +5,13 @@
 import { slugify } from '@mdit-vue/shared'
 
 const ALIGNMENT_SCOPE = 'alignment rules'
-const EVERY_RULE      = 'every rule'
+const EVERY_RULE = 'every rule'
 
 // The scope each facet the shared sub-tables hoist reads under, those two
 // reaching many rules where the rest reach one.
 export const HOISTED_SCOPES: Record<string, string> = {
-  'enabled'   : EVERY_RULE,
-  'max-shift' : ALIGNMENT_SCOPE
+  enabled: EVERY_RULE,
+  'max-shift': ALIGNMENT_SCOPE
 }
 
 export function facetAnchor(rule: string, key: string): string {

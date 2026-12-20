@@ -1,5 +1,5 @@
 import { codeToKeyedTokens, createMagicMoveMachine } from '@shikijs/magic-move/core'
-import type { KeyedTokensInfo }                      from '@shikijs/magic-move/types'
+import type { KeyedTokensInfo } from '@shikijs/magic-move/types'
 
 import { SHIKI_COLOR_REPLACEMENTS, SHIKI_THEMES } from '../shared/constants.ts'
 import { codeHighlighter } from './highlighter.ts'
@@ -14,7 +14,13 @@ export type MagicMoveMachine = ReturnType<typeof createMagicMoveMachine>
 export async function magicMoveMachine(): Promise<MagicMoveMachine> {
   const highlighter = await codeHighlighter()
   return createMagicMoveMachine(
-    code => codeToKeyedTokens(highlighter, code, { colorReplacements: SHIKI_COLOR_REPLACEMENTS, lang: 'python', themes: SHIKI_THEMES, tokenizeTimeLimit: 0 }),
+    code =>
+      codeToKeyedTokens(highlighter, code, {
+        colorReplacements: SHIKI_COLOR_REPLACEMENTS,
+        lang: 'python',
+        themes: SHIKI_THEMES,
+        tokenizeTimeLimit: 0
+      }),
     { enhanceMatching: true, splitTokens: true }
   )
 }

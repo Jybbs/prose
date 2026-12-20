@@ -1,18 +1,18 @@
 import { defineComponent, ref, watch } from 'vue'
 
 import { useSettledMeasure } from '../../lib/composables/use-settled-measure'
-import { middleEllipsis }    from '../../lib/shared/middle-ellipsis'
+import { middleEllipsis } from '../../lib/shared/middle-ellipsis'
 
 // Shortens `text` from its middle to fit its span, keeping `tail` characters
 // after the ellipsis.
 export const MiddleEllipsis = defineComponent({
-  name  : 'MiddleEllipsis',
-  props : {
-    tail : { default: 3, type: Number },
-    text : { required: true, type: String }
+  name: 'MiddleEllipsis',
+  props: {
+    tail: { default: 3, type: Number },
+    text: { required: true, type: String }
   },
   setup(props) {
-    const el      = ref<HTMLSpanElement>()
+    const el = ref<HTMLSpanElement>()
     const display = ref(props.text)
 
     function fit(): void {
@@ -31,6 +31,10 @@ export const MiddleEllipsis = defineComponent({
     useSettledMeasure(el, fit)
     watch(() => props.text, fit)
 
-    return () => <span class="overflow-hidden whitespace-nowrap" ref={el}>{display.value}</span>
+    return () => (
+      <span class="overflow-hidden whitespace-nowrap" ref={el}>
+        {display.value}
+      </span>
+    )
   }
 })

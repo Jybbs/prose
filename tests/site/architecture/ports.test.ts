@@ -2,11 +2,13 @@ import { PORT_WORDS, portsOf } from '../../../site/.vitepress/lib/architecture/p
 
 describe('portsOf', () => {
   it('tabs a consumed tile in, a consuming tile out, and a tile doing each both', () => {
-    expect(portsOf({ consumedBy: ['walker', 'source'], consumes: ['source', 'ruff'] })).toStrictEqual(new Map([
-      ['source', 'both'],
-      ['ruff',   'in'],
-      ['walker', 'out']
-    ]))
+    expect(portsOf({ consumedBy: ['walker', 'source'], consumes: ['source', 'ruff'] })).toStrictEqual(
+      new Map([
+        ['source', 'both'],
+        ['ruff', 'in'],
+        ['walker', 'out']
+      ])
+    )
   })
 
   it('tabs nothing with no primitive focused', () => {

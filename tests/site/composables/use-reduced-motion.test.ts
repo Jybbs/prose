@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { useReducedMotion } from '../../../site/.vitepress/lib/composables/use-reduced-motion'
-import { domTest }          from '../dom'
+import { domTest } from '../dom'
 
 const mediaQueryList = (matches: boolean): MediaQueryList =>
   ({
-    addEventListener    : vi.fn<() => void>(),
+    addEventListener: vi.fn<() => void>(),
     matches,
-    media               : '(prefers-reduced-motion: reduce)',
-    removeEventListener : vi.fn<() => void>()
+    media: '(prefers-reduced-motion: reduce)',
+    removeEventListener: vi.fn<() => void>()
   }) as unknown as MediaQueryList
 
 describe('useReducedMotion', () => {

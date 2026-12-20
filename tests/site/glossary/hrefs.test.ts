@@ -1,15 +1,12 @@
 import type { GlossaryEntry } from '../../../site/.vitepress/lib/glossary/entries'
-import * as hrefs             from '../../../site/.vitepress/lib/glossary/hrefs'
+import * as hrefs from '../../../site/.vitepress/lib/glossary/hrefs'
 
-const rules = new Map([
-  ['align-equals', { family: 'alignment' as const, href: '/rules/alignment/align-equals' }]
-])
+const rules = new Map([['align-equals', { family: 'alignment' as const, href: '/rules/alignment/align-equals' }]])
 
 const entry = (overrides: Partial<GlossaryEntry>): GlossaryEntry =>
   ({ definition: 'd', families: ['engine'], ...overrides }) as GlossaryEntry
 
-const resolve = (overrides: Partial<GlossaryEntry>) =>
-  hrefs.entryRule('x', entry(overrides), rules)
+const resolve = (overrides: Partial<GlossaryEntry>) => hrefs.entryRule('x', entry(overrides), rules)
 
 describe('entryRule', () => {
   it('resolves a rule-backed entry through the rule index', () => {
@@ -27,13 +24,13 @@ describe('entryRule', () => {
 
 describe('entryHref', () => {
   it('takes the href off the resolved rule', () => {
-    expect(hrefs.entryHref('x', entry({ rule: 'align-equals' }), resolve({ rule: 'align-equals' })))
-      .toBe('/rules/alignment/align-equals')
+    expect(hrefs.entryHref('x', entry({ rule: 'align-equals' }), resolve({ rule: 'align-equals' }))).toBe(
+      '/rules/alignment/align-equals'
+    )
   })
 
   it('throws on a hand-written rule URL', () => {
-    expect(() => hrefs.entryHref('x', entry({ href: '/rules/alignment/align-equals' })))
-      .toThrow(/rule field/)
+    expect(() => hrefs.entryHref('x', entry({ href: '/rules/alignment/align-equals' }))).toThrow(/rule field/)
   })
 
   it('passes a plain href through', () => {

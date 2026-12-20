@@ -1,16 +1,16 @@
-import { mount }                   from '@vue/test-utils'
-import { test as base }            from 'vitest'
+import { mount } from '@vue/test-utils'
+import { test as base } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 
-import type { DOMWrapper }        from '@vue/test-utils'
+import type { DOMWrapper } from '@vue/test-utils'
 import type { DetachedWindowAPI } from 'happy-dom'
 
 import type { ProseSandbox } from '../../site/.vitepress/lib/composables/use-prose-sandbox'
 
 interface DomFixtures {
-  fonts          : { settle: () => void }
-  reducedMotion  : (matches: boolean) => void
-  resizeObserver : { fire: () => void }
+  fonts: { settle: () => void }
+  reducedMotion: (matches: boolean) => void
+  resizeObserver: { fire: () => void }
 }
 
 class FakeResizeObserver implements ResizeObserver {
@@ -32,14 +32,16 @@ class FakeResizeObserver implements ResizeObserver {
 export const domTest = base.extend<DomFixtures>({
   fonts: async ({}, use) => {
     let settle!: () => void
-    const ready = new Promise<void>(resolve => { settle = resolve })
+    const ready = new Promise<void>(resolve => {
+      settle = resolve
+    })
     Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } })
     await use({ settle })
     delete (document as { fonts?: unknown }).fonts
   },
   reducedMotion: async ({}, use) => {
     const device = (window as unknown as { happyDOM: DetachedWindowAPI }).happyDOM.settings.device
-    const prior  = device.prefersReducedMotion
+    const prior = device.prefersReducedMotion
     await use(matches => {
       device.prefersReducedMotion = matches ? 'reduce' : 'no-preference'
     })
@@ -62,29 +64,29 @@ export const domTest = base.extend<DomFixtures>({
 // Builds a whole `ProseSandbox` at rest, which a component test overrides
 // with only the fields its case moves and reads without a cast.
 export const fakeSandbox = (overrides: Partial<ProseSandbox> = {}): ProseSandbox => ({
-  configError     : ref(''),
-  configNotices   : ref([]),
-  configToml      : ref(''),
-  diagnostics     : ref([]),
-  drawn           : ref(0),
-  eligible        : ref([]),
-  error           : ref(''),
-  facetImpact     : ref({}),
-  facetValue      : (_slug, facet) => facet.default,
-  formatNow       : () => {},
-  formatted       : ref(''),
-  lengthImpact    : ref(null),
-  lengths         : [],
-  lengthValue     : () => 88,
-  refresh         : () => {},
-  renameConfigKey : () => {},
-  rules           : [],
-  setFacet        : () => {},
-  setLength       : () => {},
-  share           : () => Promise.resolve(null),
-  source          : ref(''),
-  start           : () => Promise.resolve(),
-  unstable        : ref([]),
+  configError: ref(''),
+  configNotices: ref([]),
+  configToml: ref(''),
+  diagnostics: ref([]),
+  drawn: ref(0),
+  eligible: ref([]),
+  error: ref(''),
+  facetImpact: ref({}),
+  facetValue: (_slug, facet) => facet.default,
+  formatNow: () => {},
+  formatted: ref(''),
+  lengthImpact: ref(null),
+  lengths: [],
+  lengthValue: () => 88,
+  refresh: () => {},
+  renameConfigKey: () => {},
+  rules: [],
+  setFacet: () => {},
+  setLength: () => {},
+  share: () => Promise.resolve(null),
+  source: ref(''),
+  start: () => Promise.resolve(),
+  unstable: ref([]),
   ...overrides
 })
 
@@ -99,20 +101,23 @@ export const isInert = (element: Pick<DOMWrapper<Element>, 'attributes'>): boole
 
 export const mountSetup = <T>(run: () => T): T => {
   let api!: T
-  mount(defineComponent({
-    setup() {
-      api = run()
-      return () => h('div')
-    }
-  }))
+  mount(
+    defineComponent({
+      setup() {
+        api = run()
+        return () => h('div')
+      }
+    })
+  )
   return api
 }
 
 export const nextFrame = (): Promise<void> =>
-  new Promise(resolve => { requestAnimationFrame(() => resolve()) })
+  new Promise(resolve => {
+    requestAnimationFrame(() => resolve())
+  })
 
-export const rectElement = (rect: Partial<DOMRect>): HTMLElement =>
-  stubRect(document.createElement('div'), rect)
+export const rectElement = (rect: Partial<DOMRect>): HTMLElement => stubRect(document.createElement('div'), rect)
 
 export const stubRect = <T extends Element>(element: T, rect: Partial<DOMRect>): T => {
   element.getBoundingClientRect = () => rect as DOMRect

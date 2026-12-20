@@ -2,15 +2,15 @@ import { computed, defineComponent } from 'vue'
 
 import { FamilyChip } from '../../../kit'
 
-import { useCurrentRule }   from '../../../lib/composables/route'
+import { useCurrentRule } from '../../../lib/composables/route'
 import { data as pipeline } from '../../../lib/rules/pipeline.data'
-import { formatFolio }      from '../../../lib/shared/numerals'
-import { RuleOrderLine }    from './RuleOrderLine'
+import { formatFolio } from '../../../lib/shared/numerals'
+import { RuleOrderLine } from './RuleOrderLine'
 
 export const RuleChrome = defineComponent({
   name: 'RuleChrome',
   setup() {
-    const rule     = useCurrentRule()
+    const rule = useCurrentRule()
     const position = computed(() => pipeline.rules.find(entry => entry.slug === rule.value?.slug)?.position)
 
     return () => (

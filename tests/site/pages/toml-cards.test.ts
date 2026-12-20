@@ -1,44 +1,46 @@
-import { chromium }                           from 'playwright'
+import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
 import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
 
 import { bundleContext, OPEN_CARD, open, WIDE } from './bundle'
 
-const TOML    = 'code-line-length = 88\n\n[rules.align-equals]\nmax-shfit = 4\n\n[rules.align-colons]\nmax-shfit = 4\n'
+const TOML = 'code-line-length = 88\n\n[rules.align-equals]\nmax-shfit = 4\n\n[rules.align-colons]\nmax-shfit = 4\n'
 const SANDBOX = (await seedUrl(TOML, 'x = 1\n'))!.slice(1)
-const EDITOR  = '.sandbox-toml textarea'
+const EDITOR = '.sandbox-toml textarea'
 
 // A point on the `at`th misspelled key, relative to the text area.
-const keySpot = (page: Page, at: number) => page.locator(EDITOR).evaluate((area, nth) => {
-  const text = (area as HTMLTextAreaElement).value
-  let index = -1
-  for (let seen = 0; seen <= nth; seen++) index = text.indexOf('max-shfit', index + 1)
-  const row   = text.slice(0, index).split('\n').length - 1
-  const style = getComputedStyle(area)
-  const line  = parseFloat(style.lineHeight)
-  return { x: parseFloat(style.paddingLeft) + 20, y: parseFloat(style.paddingTop) + row * line + line / 2 }
-}, at)
+const keySpot = (page: Page, at: number) =>
+  page.locator(EDITOR).evaluate((area, nth) => {
+    const text = (area as HTMLTextAreaElement).value
+    let index = -1
+    for (let seen = 0; seen <= nth; seen++) index = text.indexOf('max-shfit', index + 1)
+    const row = text.slice(0, index).split('\n').length - 1
+    const style = getComputedStyle(area)
+    const line = parseFloat(style.lineHeight)
+    return { x: parseFloat(style.paddingLeft) + 20, y: parseFloat(style.paddingTop) + row * line + line / 2 }
+  }, at)
 
 // How far the open card's nearer edge sits from the first key's row.
 const cardGap = async (page: Page) => {
   const card = (await page.locator(OPEN_CARD).boundingBox())!
   const area = (await page.locator(EDITOR).boundingBox())!
-  const row  = area.y + (await keySpot(page, 0)).y
+  const row = area.y + (await keySpot(page, 0)).y
   return Math.min(Math.abs(card.y - row), Math.abs(card.y + card.height - row))
 }
 
-let browser : Browser
-beforeAll(async () => { browser = await chromium.launch({ args: ['--mute-audio'] }) })
+let browser: Browser
+beforeAll(async () => {
+  browser = await chromium.launch({ args: ['--mute-audio'] })
+})
 afterAll(() => browser.close())
 
 describe('flag cards under touch', () => {
-  let context : BrowserContext
-  let page    : Page
-  const label  = () => page.evaluate(() =>
-    document.querySelector('[role="dialog"]')?.getAttribute('aria-label') ?? null)
+  let context: BrowserContext
+  let page: Page
+  const label = () => page.evaluate(() => document.querySelector('[role="dialog"]')?.getAttribute('aria-label') ?? null)
   const active = () => page.evaluate(() => document.activeElement?.tagName)
-  const spot   = (key: number) => keySpot(page, key)
+  const spot = (key: number) => keySpot(page, key)
   const tapKey = async (key: number) => {
     await page.locator(EDITOR).tap({ position: await spot(key) })
     await page.clock.runFor(500)
@@ -48,7 +50,7 @@ describe('flag cards under touch', () => {
     await page.clock.runFor(500)
     await expect.poll(label).toBe(null)
   }
-  const first  = 'rules.align-equals.max-shfit'
+  const first = 'rules.align-equals.max-shfit'
   const second = 'rules.align-colons.max-shfit'
 
   beforeAll(async () => {
@@ -99,13 +101,15 @@ describe('flag cards under touch', () => {
     await expect.poll(label).toBe(second)
   })
 
-  it('opens each flag card where the engine reports a tap\'s click as a mouse\'s', async () => {
+  it("opens each flag card where the engine reports a tap's click as a mouse's", async () => {
     await page.close()
     page = await context.newPage()
     await page.addInitScript(() => {
       const read = Object.getOwnPropertyDescriptor(PointerEvent.prototype, 'pointerType')!.get!
       Object.defineProperty(PointerEvent.prototype, 'pointerType', {
-        get() { return this.type === 'click' ? 'mouse' : read.call(this) }
+        get() {
+          return this.type === 'click' ? 'mouse' : read.call(this)
+        }
       })
     })
     await page.goto(`/${SANDBOX}`, { waitUntil: 'networkidle' })
@@ -168,7 +172,9 @@ describe('flag cards under touch', () => {
     await focusEditor()
     await tapKey(0)
     await expect.poll(label).toBe(first)
-    await page.locator(EDITOR).evaluate(area => { (area as HTMLElement).blur() })
+    await page.locator(EDITOR).evaluate(area => {
+      ;(area as HTMLElement).blur()
+    })
     await expect.poll(label).toBe(null)
     await page.locator('.sandbox-toml-display .lint-flag').nth(1).waitFor()
     const flag = (await page.locator('.sandbox-toml-display .lint-flag').nth(1).boundingBox())!

@@ -11,8 +11,8 @@ export async function codeHighlighter(): Promise<HighlighterCore> {
     import('shiki/engine/javascript')
   ])
   return getSingletonHighlighterCore({
-    engine : createJavaScriptRegexEngine(),
-    langs  : [import('shiki/langs/python.mjs'), import('shiki/langs/toml.mjs')],
-    themes : [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark.mjs')]
+    engine: createJavaScriptRegexEngine(),
+    langs: [import('shiki/langs/python.mjs'), import('shiki/langs/toml.mjs')],
+    themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark.mjs')]
   })
 }

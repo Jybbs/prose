@@ -10,7 +10,9 @@ vi.mock('../../../site/.vitepress/lib/shared/build.data', () => ({ data: build }
 vi.mock('../../../site/.vitepress/lib/rules/rules.data', () => ({ data: { list: [] } }))
 
 function labels(): string[] {
-  return mount(BuildMetadata).findAll('span.uppercase').map(label => label.text())
+  return mount(BuildMetadata)
+    .findAll('span.uppercase')
+    .map(label => label.text())
 }
 
 describe('BuildMetadata', () => {

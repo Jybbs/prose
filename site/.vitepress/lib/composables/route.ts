@@ -2,7 +2,7 @@ import { useData } from 'vitepress'
 import { computed, inject, provide, type ComputedRef, type InjectionKey } from 'vue'
 
 import { data as rules, type RenderedRule } from '../rules/rules.data'
-import { stripSuffix }                      from '../shared/strip-suffix'
+import { stripSuffix } from '../shared/strip-suffix'
 
 const CURRENT_RULE_KEY: InjectionKey<ComputedRef<RenderedRule | null>> = Symbol('currentRule')
 
@@ -15,7 +15,7 @@ function buildCurrentRule(): ComputedRef<RenderedRule | null> {
   const { page } = useData()
   return computed(() => {
     const slug = routeSegments(page.value.relativePath).at(-1)
-    return slug && slug !== 'index' ? rules.bySlug[slug] ?? null : null
+    return slug && slug !== 'index' ? (rules.bySlug[slug] ?? null) : null
   })
 }
 

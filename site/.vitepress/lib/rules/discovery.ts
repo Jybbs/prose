@@ -1,26 +1,26 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import * as contentPage                     from '../shared/content-page.ts'
-import * as paths                           from '../shared/paths.ts'
-import { FAMILY_ORDER, type RuleFamily }    from '../shared/registries.ts'
+import * as contentPage from '../shared/content-page.ts'
+import * as paths from '../shared/paths.ts'
+import { FAMILY_ORDER, type RuleFamily } from '../shared/registries.ts'
 import { requireString, requireStringList } from '../shared/require-string.ts'
-import { ruleRoute }                        from '../shared/routes.ts'
-import { toTitleCase }                      from '../shared/title-case.ts'
+import { ruleRoute } from '../shared/routes.ts'
+import { toTitleCase } from '../shared/title-case.ts'
 
 export interface DiscoveredRule {
-  caption  : string
-  family   : RuleFamily
-  href     : string
-  lints    : boolean
-  name     : string
-  related  : readonly string[]
-  slug     : string
+  caption: string
+  family: RuleFamily
+  href: string
+  lints: boolean
+  name: string
+  related: readonly string[]
+  slug: string
 }
 
 export interface RuleDiscovery {
-  rules      : DiscoveredRule[]
-  strayPages : string[]
+  rules: DiscoveredRule[]
+  strayPages: string[]
 }
 
 const crate = paths.crateDir(import.meta.url)
@@ -40,9 +40,9 @@ export function discoverRuleIndex(rulesDirectory: string): ReadonlyMap<string, D
 }
 
 export function discoverRules(rulesDirectory: string): RuleDiscovery {
-  const families   = new Set<string>(FAMILY_ORDER)
-  const rules      : DiscoveredRule[] = []
-  const strayPages : string[] = []
+  const families = new Set<string>(FAMILY_ORDER)
+  const rules: DiscoveredRule[] = []
+  const strayPages: string[] = []
   for (const entry of fs.readdirSync(rulesDirectory, { withFileTypes: true })) {
     if (entry.isFile()) {
       if (contentPage.isContentPage(entry.name)) strayPages.push(entry.name)
@@ -66,10 +66,10 @@ export function discoverRules(rulesDirectory: string): RuleDiscovery {
       rules.push({
         caption,
         family,
-        href    : ruleRoute(family, slug),
-        lints   : family === 'lint' || moduleEmitsLints(slug),
-        name    : toTitleCase(slug, '-'),
-        related : relatedSlugs,
+        href: ruleRoute(family, slug),
+        lints: family === 'lint' || moduleEmitsLints(slug),
+        name: toTitleCase(slug, '-'),
+        related: relatedSlugs,
         slug
       })
     }

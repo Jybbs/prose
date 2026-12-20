@@ -2,18 +2,18 @@
 import { mount } from '@vue/test-utils'
 
 import { OutputSamples } from '../../../../site/.vitepress/theme/components/reference/OutputSamples'
-import { isInert }       from '../../dom'
+import { isInert } from '../../dom'
 
 vi.mock('../../../../site/.vitepress/lib/reference/output-samples.data', () => ({
   data: {
-    diffHtml  : '<pre>+++</pre>',
-    findings  : [
+    diffHtml: '<pre>+++</pre>',
+    findings: [
       { code: 'align-equals', column: 2, inputHtml: '<pre data-rule="align-equals"></pre>', row: 1 },
       { code: 'band-constants', column: 1, inputHtml: '<pre data-rule="band-constants"></pre>', row: 1 }
     ],
-    inputHtml : '<pre></pre>',
-    records   : { github: ['<p>a</p>', '<p>b</p>'], json: ['<p>a</p>', '<p>b</p>'], text: ['<p>a</p>', '<p>b</p>'] },
-    summary   : '<pre>summary</pre>'
+    inputHtml: '<pre></pre>',
+    records: { github: ['<p>a</p>', '<p>b</p>'], json: ['<p>a</p>', '<p>b</p>'], text: ['<p>a</p>', '<p>b</p>'] },
+    summary: '<pre>summary</pre>'
   }
 }))
 

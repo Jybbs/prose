@@ -1,13 +1,13 @@
 import { defineComponent } from 'vue'
-import type { PropType }   from 'vue'
+import type { PropType } from 'vue'
 
 import type { PyPIRelease } from '../../../lib/landing/pypi-releases.data'
-import { externalAttrs }    from '../../../lib/shared/links'
+import { externalAttrs } from '../../../lib/shared/links'
 
 export const ReleaseStamp = defineComponent({
-  name  : 'ReleaseStamp',
-  props : {
-    release : { required: true, type: Object as PropType<PyPIRelease> }
+  name: 'ReleaseStamp',
+  props: {
+    release: { required: true, type: Object as PropType<PyPIRelease> }
   },
   setup(props) {
     return () => (

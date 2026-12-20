@@ -1,16 +1,16 @@
 import { defineComponent } from 'vue'
-import type { PropType }   from 'vue'
+import type { PropType } from 'vue'
 
 import { NibBadge } from '../../../kit'
 
 import type { RuleSegment } from '../../../lib/rules/rule-view'
-import { familyEmblem }     from '../../../lib/shared/emblems'
+import { familyEmblem } from '../../../lib/shared/emblems'
 
 export const RuleSegmentChip = defineComponent({
-  name  : 'RuleSegmentChip',
-  props : {
-    segment     : { required: true, type: Object as PropType<RuleSegment> },
-    withTooltip : { required: true, type: Boolean }
+  name: 'RuleSegmentChip',
+  props: {
+    segment: { required: true, type: Object as PropType<RuleSegment> },
+    withTooltip: { required: true, type: Boolean }
   },
   setup(props) {
     return () => (

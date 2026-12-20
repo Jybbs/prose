@@ -1,10 +1,10 @@
-import { inlineText }                  from '../markdown/inline-text.ts'
-import * as parts                      from '../og/render/parts.ts'
-import * as constants                  from '../shared/constants.ts'
-import { frontmatterDescription }      from '../shared/content-page.ts'
-import { indexSectionOf, sectionOf }   from '../shared/registries.ts'
-import { canonicalUrl }                from './canonical-url.ts'
-import { articleLd, landingLd }        from './json-ld.ts'
+import { inlineText } from '../markdown/inline-text.ts'
+import * as parts from '../og/render/parts.ts'
+import * as constants from '../shared/constants.ts'
+import { frontmatterDescription } from '../shared/content-page.ts'
+import { indexSectionOf, sectionOf } from '../shared/registries.ts'
+import { canonicalUrl } from './canonical-url.ts'
+import { articleLd, landingLd } from './json-ld.ts'
 import { ogImageUrl, TOUCH_ICON_PATH } from './og-url.ts'
 
 import type { HeadConfig, PageData } from 'vitepress'
@@ -26,41 +26,41 @@ export function describePage(pageData: PageData): void {
 }
 
 export function pageHead(pageData: PageData, version: string | null): HeadConfig[] {
-  const isLanding   = pageData.relativePath === 'index.md'
-  const notFound    = pageData.isNotFound === true
+  const isLanding = pageData.relativePath === 'index.md'
+  const notFound = pageData.isNotFound === true
   const landingCard = sectionOf(pageData.relativePath) === null
   const description = (notFound ? '' : pageData.description) || constants.SITE_TAGLINE
-  const title       = pageData.frontmatter.name ?? pageData.title
-  const ogImage     = ogImageUrl(pageData.relativePath)
-  const ogTitle     = isLanding || notFound ? constants.SITE_NAME : title
-  const ogAlt       = landingCard           ? constants.SITE_ALT  : `${title} card`
-  const ogType      = landingCard           ? 'website'           : 'article'
+  const title = pageData.frontmatter.name ?? pageData.title
+  const ogImage = ogImageUrl(pageData.relativePath)
+  const ogTitle = isLanding || notFound ? constants.SITE_NAME : title
+  const ogAlt = landingCard ? constants.SITE_ALT : `${title} card`
+  const ogType = landingCard ? 'website' : 'article'
   const head: HeadConfig[] = [
-    ['link', {
-      href  : `/${TOUCH_ICON_PATH}`,
-      rel   : 'apple-touch-icon',
-      sizes : `${parts.ICON_SIZE}x${parts.ICON_SIZE}`
-    }],
-    ['meta', { content: ogTitle,                   property: 'og:title'           }],
-    ['meta', { content: description,               property: 'og:description'     }],
-    ['meta', { content: ogType,                    property: 'og:type'            }],
-    ['meta', { content: 'en_US',                   property: 'og:locale'          }],
-    ['meta', { content: ogImage,                   property: 'og:image'           }],
-    ['meta', { content: String(parts.CARD_WIDTH),  property: 'og:image:width'     }],
-    ['meta', { content: String(parts.CARD_HEIGHT), property: 'og:image:height'    }],
-    ['meta', { content: 'image/png',               property: 'og:image:type'      }],
-    ['meta', { content: ogAlt,                     property: 'og:image:alt'       }],
-    ['meta', { content: ogImage,                   name:     'twitter:image'      }],
-    ['meta', { content: ogAlt,                     name:     'twitter:image:alt'  }]
+    [
+      'link',
+      {
+        href: `/${TOUCH_ICON_PATH}`,
+        rel: 'apple-touch-icon',
+        sizes: `${parts.ICON_SIZE}x${parts.ICON_SIZE}`
+      }
+    ],
+    ['meta', { content: ogTitle, property: 'og:title' }],
+    ['meta', { content: description, property: 'og:description' }],
+    ['meta', { content: ogType, property: 'og:type' }],
+    ['meta', { content: 'en_US', property: 'og:locale' }],
+    ['meta', { content: ogImage, property: 'og:image' }],
+    ['meta', { content: String(parts.CARD_WIDTH), property: 'og:image:width' }],
+    ['meta', { content: String(parts.CARD_HEIGHT), property: 'og:image:height' }],
+    ['meta', { content: 'image/png', property: 'og:image:type' }],
+    ['meta', { content: ogAlt, property: 'og:image:alt' }],
+    ['meta', { content: ogImage, name: 'twitter:image' }],
+    ['meta', { content: ogAlt, name: 'twitter:image:alt' }]
   ]
   if (notFound) return head
-  const ogUrl  = canonicalUrl(pageData.relativePath)
+  const ogUrl = canonicalUrl(pageData.relativePath)
   const jsonLd = isLanding
     ? landingLd(ogUrl, version, description)
     : articleLd({ description, headline: title, image: ogImage, url: ogUrl })
-  head.push(
-    ['meta',   { content: ogUrl, property: 'og:url' }],
-    ['script', { type: 'application/ld+json' }, jsonLd]
-  )
+  head.push(['meta', { content: ogUrl, property: 'og:url' }], ['script', { type: 'application/ld+json' }, jsonLd])
   return head
 }

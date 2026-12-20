@@ -1,16 +1,16 @@
-import { ShikiMagicMovePrecompiled }                                          from '@shikijs/magic-move/vue'
-import { useIntersectionObserver }                                            from '@vueuse/core'
+import { ShikiMagicMovePrecompiled } from '@shikijs/magic-move/vue'
+import { useIntersectionObserver } from '@vueuse/core'
 import { computed, defineComponent, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
 import { ScrollRegion } from '../../../kit'
 
-import { data }                               from '../../../lib/landing/landing-typing-demo.data'
-import { useReducedMotion }                   from '../../../lib/composables/use-reduced-motion'
-import * as buffer                            from '../../../lib/landing/typing-demo-buffer'
+import { data } from '../../../lib/landing/landing-typing-demo.data'
+import { useReducedMotion } from '../../../lib/composables/use-reduced-motion'
+import * as buffer from '../../../lib/landing/typing-demo-buffer'
 import { createTypingMachine, MAGIC_MOVE_MS } from '../../../lib/landing/typing-state-machine'
-import type { Phase }                         from '../../../lib/landing/typing-state-machine'
-import { magicMoveOptions }                   from '../../../lib/markdown/magic-move-options'
-import { SCROLL_STOP }                        from '../../../lib/shared/constants'
+import type { Phase } from '../../../lib/landing/typing-state-machine'
+import { magicMoveOptions } from '../../../lib/markdown/magic-move-options'
+import { SCROLL_STOP } from '../../../lib/shared/constants'
 
 export const TypingDemo = defineComponent({
   name: 'TypingDemo',
@@ -19,26 +19,26 @@ export const TypingDemo = defineComponent({
     // component, which keeps the token keys the build assigned across every
     // typing tick.
     const morphOptions = magicMoveOptions(MAGIC_MOVE_MS)
-    const morphSteps   = [...data.pythonStateSteps]
+    const morphSteps = [...data.pythonStateSteps]
 
-    const editProgress     = ref(0)
-    const entryIndex       = ref(0)
-    const phase            = ref<Phase>('starting')
+    const editProgress = ref(0)
+    const entryIndex = ref(0)
+    const phase = ref<Phase>('starting')
     const pythonStateIndex = ref(0)
 
     const reducedMotion = useReducedMotion()
-    const rootRef       = shallowRef<HTMLElement | null>(null)
+    const rootRef = shallowRef<HTMLElement | null>(null)
 
     const machine = createTypingMachine({
-      entries       : data.entries,
-      onChange      : state => {
-        editProgress.value     = state.editProgress
-        entryIndex.value       = state.entryIndex
-        phase.value            = state.phase
+      entries: data.entries,
+      onChange: state => {
+        editProgress.value = state.editProgress
+        entryIndex.value = state.entryIndex
+        phase.value = state.phase
         pythonStateIndex.value = state.pythonStateIndex
       },
-      reducedMotion : () => reducedMotion.value,
-      resetRows     : data.resetRows
+      reducedMotion: () => reducedMotion.value,
+      resetRows: data.resetRows
     })
 
     const staticText = computed(() => {
@@ -110,15 +110,15 @@ export const TypingDemo = defineComponent({
             {{
               default: () => (
                 <code>
-                    <span class="text-text-3">{segments.value.before}</span>
-                    <span class="transition-colors">{segments.value.editingLineBefore}</span>
-                    <span class="transition-colors">
-                      {segments.value.editing}
-                      {showCaret.value ? <span aria-hidden="true" class="code-caret" /> : null}
-                    </span>
-                    <span class="transition-colors">{segments.value.editingLineAfter}</span>
-                    <span class="text-text-3">{segments.value.after}</span>
-                  </code>
+                  <span class="text-text-3">{segments.value.before}</span>
+                  <span class="transition-colors">{segments.value.editingLineBefore}</span>
+                  <span class="transition-colors">
+                    {segments.value.editing}
+                    {showCaret.value ? <span aria-hidden="true" class="code-caret" /> : null}
+                  </span>
+                  <span class="transition-colors">{segments.value.editingLineAfter}</span>
+                  <span class="text-text-3">{segments.value.after}</span>
+                </code>
               )
             }}
           </ScrollRegion>
@@ -138,7 +138,9 @@ export const TypingDemo = defineComponent({
           class="absolute top-12 right-12 hidden rounded-sm border-1 border-divider bg-bg px-14 py-6 font-mono text-label tracking-label text-text-2 uppercase transition-colors hover:border-brand-1 hover:text-brand-1 motion-reduce:block"
           onClick={machine.replay}
           type="button"
-        >Replay</button>
+        >
+          Replay
+        </button>
       </div>
     )
   }

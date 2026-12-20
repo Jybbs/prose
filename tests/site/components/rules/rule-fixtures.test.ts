@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 
-import { FixtureCard }  from '../../../../site/.vitepress/theme/components/fixtures/FixtureCard'
+import { FixtureCard } from '../../../../site/.vitepress/theme/components/fixtures/FixtureCard'
 import { RuleFixtures } from '../../../../site/.vitepress/theme/components/rules/RuleFixtures'
 
 vi.mock('../../../../site/.vitepress/lib/rules/rule-fixtures.data', () => ({
   data: {
     align_equals: {
-      canonical : 'basic_run',
-      examples  : ['nested', 'deep']
+      canonical: 'basic_run',
+      examples: ['nested', 'deep']
     }
   }
 }))
@@ -31,7 +31,9 @@ const cases = (): unknown[] =>
     .map(card => card.props('case'))
 
 describe('RuleFixtures', () => {
-  afterEach(() => { delete frontmatter.value.inlineFixtures })
+  afterEach(() => {
+    delete frontmatter.value.inlineFixtures
+  })
 
   it('leaves out an example its page embeds inline, which another page still renders', () => {
     frontmatter.value.inlineFixtures = ['align_equals/nested']

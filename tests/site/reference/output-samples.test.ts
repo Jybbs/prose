@@ -1,5 +1,5 @@
 import { FORMATS, splitRecords } from '../../../site/.vitepress/lib/reference/output-samples'
-import loader                    from '../../../site/.vitepress/lib/reference/output-samples.data'
+import loader from '../../../site/.vitepress/lib/reference/output-samples.data'
 
 const samples = await loader.load([])
 

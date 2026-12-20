@@ -1,8 +1,8 @@
 interface DismissedHover {
-  dismiss : () => void
-  enter   : (element: HTMLElement | null) => boolean
-  leave   : () => void
-  move    : (element: HTMLElement | null) => void
+  dismiss: () => void
+  enter: (element: HTMLElement | null) => boolean
+  leave: () => void
+  move: (element: HTMLElement | null) => void
 }
 
 // Holds the element under the pointer and the one a dismissal left the pointer
@@ -11,11 +11,15 @@ interface DismissedHover {
 // `move` lands outside it or `leave` runs, so a `mouseover` with no motion, such
 // as one a page sends as its content shifts under a still pointer, clears nothing.
 export function useDismissedHover(): DismissedHover {
-  let dismissed : HTMLElement | null = null
-  let pointed   : HTMLElement | null = null
+  let dismissed: HTMLElement | null = null
+  let pointed: HTMLElement | null = null
   return {
-    dismiss : () => { dismissed = pointed },
-    move    : element => { if (element !== dismissed) dismissed = null },
+    dismiss: () => {
+      dismissed = pointed
+    },
+    move: element => {
+      if (element !== dismissed) dismissed = null
+    },
 
     enter: element => {
       pointed = element
@@ -24,7 +28,7 @@ export function useDismissedHover(): DismissedHover {
 
     leave: () => {
       dismissed = null
-      pointed   = null
+      pointed = null
     }
   }
 }

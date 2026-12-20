@@ -5,27 +5,27 @@ import { mount } from '@vue/test-utils'
 import { familyEmblem, MOTIFS } from '../../../site/.vitepress/lib/shared/emblems'
 import { nib, NibBadge, NibSprite } from '../../../site/.vitepress/kit'
 
-const PAD    = 3
+const PAD = 3
 const RASTER = 480
 
-const sprite  = mount(NibSprite)
+const sprite = mount(NibSprite)
 const SYMBOLS = MOTIFS.flatMap(motif =>
-  (['large', 'small'] as const).map(size => ({ id: nib.nibId(motif, size), motif })))
+  (['large', 'small'] as const).map(size => ({ id: nib.nibId(motif, size), motif }))
+)
 
 // Measures the ink a symbol lays down on the 24-unit grid, the box around
 // every pixel at half alpha or more, without the jitter a large symbol's
 // filter adds.
-function inkBox(
-  { id, motif } : (typeof SYMBOLS)[number]
-): { cx: number, cy: number, height: number, width: number } {
-  const body   = sprite.get(`#${id}`).element.innerHTML.replace(/ filter="[^"]*"/, '')
-  const paths  = sprite.get(`#${nib.nibId(motif, 'paths')}`).element.outerHTML
-  const span   = 24 + 2 * PAD
-  const svg    = `<svg xmlns="http://www.w3.org/2000/svg" color="#000" `
-               + `width="${RASTER}" height="${RASTER}" viewBox="${-PAD} ${-PAD} ${span} ${span}">`
-               + `<defs>${paths}</defs>${body}</svg>`
+function inkBox({ id, motif }: (typeof SYMBOLS)[number]): { cx: number; cy: number; height: number; width: number } {
+  const body = sprite.get(`#${id}`).element.innerHTML.replace(/ filter="[^"]*"/, '')
+  const paths = sprite.get(`#${nib.nibId(motif, 'paths')}`).element.outerHTML
+  const span = 24 + 2 * PAD
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" color="#000" ` +
+    `width="${RASTER}" height="${RASTER}" viewBox="${-PAD} ${-PAD} ${span} ${span}">` +
+    `<defs>${paths}</defs>${body}</svg>`
   const pixels = new Resvg(svg, { font: { loadSystemFonts: false } }).render().pixels
-  const unit   = span / RASTER
+  const unit = span / RASTER
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
   for (let y = 0; y < RASTER; y++) {
     for (let x = 0; x < RASTER; x++) {
@@ -38,10 +38,10 @@ function inkBox(
   }
   const at = (px: number): number => px * unit - PAD
   return {
-    cx     : (at(x0) + at(x1)) / 2,
-    cy     : (at(y0) + at(y1)) / 2,
-    height : at(y1) - at(y0),
-    width  : at(x1) - at(x0)
+    cx: (at(x0) + at(x1)) / 2,
+    cy: (at(y0) + at(y1)) / 2,
+    height: at(y1) - at(y0),
+    width: at(x1) - at(x0)
   }
 }
 
@@ -57,8 +57,7 @@ describe('NibSprite', () => {
   })
 
   it.each(MOTIFS)('draws the small $label from its small drawing or from the nib copies', motif => {
-    expect(sprite.findAll(`#${nib.nibId(motif, 'small')} use`))
-      .toHaveLength(motif.small ? 0 : nib.NIB.small.length)
+    expect(sprite.findAll(`#${nib.nibId(motif, 'small')} use`)).toHaveLength(motif.small ? 0 : nib.NIB.small.length)
   })
 
   it.each(SYMBOLS)('sets $id 18 units tall, no wider than 22, centered on the grid', symbol => {
@@ -75,11 +74,12 @@ describe('NibBadge', () => {
   const emblem = familyEmblem('docs')
 
   it.each([
-    [14,   undefined],
-    [96,   undefined],
+    [14, undefined],
+    [96, undefined],
     [15.2, 'Docs']
   ])('renders the markup nibBadgeHtml writes at %s px, labeled %s', (size, label) => {
-    expect(mount(NibBadge, { props: { emblem, label, size } }).html({ raw: true }))
-      .toBe(nib.nibBadgeHtml(emblem, size, label))
+    expect(mount(NibBadge, { props: { emblem, label, size } }).html({ raw: true })).toBe(
+      nib.nibBadgeHtml(emblem, size, label)
+    )
   })
 })

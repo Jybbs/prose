@@ -1,18 +1,18 @@
 import { BADGE, orderLine, orderRelation } from '../../../site/.vitepress/lib/rules/order-line'
 
 const RULES = [
-  { after: [],         family: 'layout' as const,   slug: 'a' },
-  { after: [],         family: 'layout' as const,   slug: 'b' },
+  { after: [], family: 'layout' as const, slug: 'a' },
+  { after: [], family: 'layout' as const, slug: 'b' },
   { after: ['a', 'b'], family: 'ordering' as const, slug: 'c' },
-  { after: ['c'],      family: null,                slug: 'd' },
-  { after: ['c'],      family: 'lint' as const,     slug: 'e' }
+  { after: ['c'], family: null, slug: 'd' },
+  { after: ['c'], family: 'lint' as const, slug: 'e' }
 ]
 
 describe('orderLine', () => {
   const line = orderLine(RULES, 'c', 100)
 
   it('marks the rule at its own pass along the line', () => {
-    expect(line.here).toBe(BADGE / 2 + 2 * (100 - BADGE) / 4)
+    expect(line.here).toBe(BADGE / 2 + (2 * (100 - BADGE)) / 4)
   })
 
   it('sets the rules it runs after above the line and the rules running after it below', () => {
@@ -30,9 +30,10 @@ describe('orderLine', () => {
 
   it('opens a further row where every row already holds a badge within reach', () => {
     const crowded = [...RULES, { after: ['a', 'b', 'c'], family: null, slug: 'f' }]
-    const marks   = orderLine(crowded, 'f', 30).earlier
-    const clash   = marks.some((mark, nth) => marks.slice(nth + 1).some(other =>
-      other.y === mark.y && Math.abs(other.x - mark.x) < BADGE))
+    const marks = orderLine(crowded, 'f', 30).earlier
+    const clash = marks.some((mark, nth) =>
+      marks.slice(nth + 1).some(other => other.y === mark.y && Math.abs(other.x - mark.x) < BADGE)
+    )
     expect(new Set(marks.map(mark => mark.y)).size).toBe(3)
     expect(clash).toBe(false)
   })

@@ -6,9 +6,9 @@ const tiling = { rowStridePx: 100, stampPerColPx: 200, terminusGapPx: 40 }
 
 describe('heroGrid', () => {
   it.each([
-    { name: 'floors columns and rows at three', height: 0,    layerWidth: 0,    cols: 3, rows: 3  },
-    { name: 'scales columns by stamp width',    height: 0,    layerWidth: 1200, cols: 6, rows: 3  },
-    { name: 'scales rows by the row stride',    height: 1000, layerWidth: 0,    cols: 3, rows: 11 }
+    { name: 'floors columns and rows at three', height: 0, layerWidth: 0, cols: 3, rows: 3 },
+    { name: 'scales columns by stamp width', height: 0, layerWidth: 1200, cols: 6, rows: 3 },
+    { name: 'scales rows by the row stride', height: 1000, layerWidth: 0, cols: 3, rows: 11 }
   ])('$name', ({ height, layerWidth, cols, rows }) => {
     expect(heroGrid(height, layerWidth, tiling)).toStrictEqual({ cols, rows })
   })
@@ -29,9 +29,9 @@ describe('heroGrid', () => {
 
 describe('watermarkHeight', () => {
   it.each([
-    { name: 'is zero when the carousel is absent',      heroTop: 100, terminusTop: null, height: 0   },
-    { name: 'spans from the hero down less the gap',    heroTop: 100, terminusTop: 500,  height: 360 },
-    { name: 'goes negative when the carousel overlaps', heroTop: 0,   terminusTop: 30,   height: -10 }
+    { name: 'is zero when the carousel is absent', heroTop: 100, terminusTop: null, height: 0 },
+    { name: 'spans from the hero down less the gap', heroTop: 100, terminusTop: 500, height: 360 },
+    { name: 'goes negative when the carousel overlaps', heroTop: 0, terminusTop: 30, height: -10 }
   ])('$name', ({ heroTop, terminusTop, height }) => {
     expect(watermarkHeight(heroTop, terminusTop, tiling)).toBe(height)
   })

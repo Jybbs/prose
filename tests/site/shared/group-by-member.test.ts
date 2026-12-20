@@ -4,7 +4,14 @@ const MEMBERS = ['a', 'b', 'c'] as const
 
 describe('groupByMember', () => {
   it('groups each item under the key it yields', () => {
-    const out = groupByMember([{ id: 1, tag: 'a' }, { id: 2, tag: 'a' }], i => i.tag, MEMBERS)
+    const out = groupByMember(
+      [
+        { id: 1, tag: 'a' },
+        { id: 2, tag: 'a' }
+      ],
+      i => i.tag,
+      MEMBERS
+    )
     expect(out.a.map(i => i.id)).toStrictEqual([1, 2])
   })
 

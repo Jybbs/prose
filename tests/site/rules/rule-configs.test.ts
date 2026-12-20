@@ -1,4 +1,4 @@
-import loader        from '../../../site/.vitepress/lib/rules/rule-configs.data'
+import loader from '../../../site/.vitepress/lib/rules/rule-configs.data'
 import { RULE_DEFS } from '../schema'
 
 const configs = await loader.load([])
@@ -9,8 +9,9 @@ describe('derived rule configs', () => {
   })
 
   it.each(Object.keys(RULE_DEFS))('%s mirrors its schema keys and defaults', slug => {
-    expect(Object.fromEntries(configs[slug].map(row => [row.key, JSON.parse(row.default) as unknown])))
-      .toStrictEqual(RULE_DEFS[slug].default)
+    expect(Object.fromEntries(configs[slug].map(row => [row.key, JSON.parse(row.default) as unknown]))).toStrictEqual(
+      RULE_DEFS[slug].default
+    )
   })
 
   it.each(Object.keys(RULE_DEFS))('%s leads with enabled', slug => {

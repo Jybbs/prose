@@ -1,18 +1,23 @@
 // @vitest-environment happy-dom
-import { mount }              from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 
 import { provideAriaHidden } from '../../../site/.vitepress/lib/composables/use-aria-hidden'
-import { InlineRuleLink }    from '../../../site/.vitepress/theme/components/rules/InlineRuleLink'
+import { InlineRuleLink } from '../../../site/.vitepress/theme/components/rules/InlineRuleLink'
 
 vi.mock('../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }]))
+  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }])
+)
 
-const anchor = (hidden: boolean) => mount(
-  defineComponent({
-    setup: () => { provideAriaHidden(hidden); return () => h(InlineRuleLink, { slug: 'align-equals' }) }
-  })
-).get('.rule-link')
+const anchor = (hidden: boolean) =>
+  mount(
+    defineComponent({
+      setup: () => {
+        provideAriaHidden(hidden)
+        return () => h(InlineRuleLink, { slug: 'align-equals' })
+      }
+    })
+  ).get('.rule-link')
 
 describe('InlineRuleLink', () => {
   it('links the slug to its rule page', () => {

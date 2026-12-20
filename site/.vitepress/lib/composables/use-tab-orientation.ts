@@ -1,5 +1,5 @@
-import { useMediaQuery }    from '@vueuse/core'
-import { computed }         from 'vue'
+import { useMediaQuery } from '@vueuse/core'
+import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 
 export function useTabOrientation(): ComputedRef<'horizontal' | 'vertical'> {
@@ -9,5 +9,5 @@ export function useTabOrientation(): ComputedRef<'horizontal' | 'vertical'> {
   // after hydration rather than as a mismatch hydration leaves in place.
   const stacked = useMediaQuery('(width < 721px)', { ssrWidth: 1280 })
 
-  return computed(() => stacked.value ? 'horizontal' : 'vertical')
+  return computed(() => (stacked.value ? 'horizontal' : 'vertical'))
 }

@@ -1,11 +1,11 @@
 import type { Declaration } from '../catalog'
-import { PermalinkAnchor }  from './PermalinkAnchor'
+import { PermalinkAnchor } from './PermalinkAnchor'
 
 export const declaration: Declaration = {
-  examples : [
+  examples: [
     {
-      label  : 'Beside a line, shown on hover',
-      render : () => (
+      label: 'Beside a line, shown on hover',
+      render: () => (
         <p class="m-0 font-mono text-sm">
           kit
           <PermalinkAnchor anchor="permalinkanchor" label="PermalinkAnchor" />
@@ -13,5 +13,5 @@ export const declaration: Declaration = {
       )
     }
   ],
-  use      : 'Renders the link to a heading that the page styles beside each heading, named for the heading it opens.'
+  use: 'Renders the link to a heading that the page styles beside each heading, named for the heading it opens.'
 }

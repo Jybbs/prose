@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { deckTravel } from '../../../site/.vitepress/lib/rules/deck-travel'
-import { domTest }    from '../dom'
+import { domTest } from '../dom'
 
 // Builds a list of one card holding a deck the card's rect and the deck's
 // top place, the card growing over `--prose-duration-morph` on its morph curve.
-function listOf(): { card: HTMLElement, deck: HTMLElement, list: HTMLElement } {
+function listOf(): { card: HTMLElement; deck: HTMLElement; list: HTMLElement } {
   const list = document.createElement('ol')
-  list.innerHTML = '<li class="fixture-card" style="--prose-duration-morph: 0.4s; --prose-ease-morph: ease"><ol class="composition-cards-ticks"></ol></li>'
+  list.innerHTML =
+    '<li class="fixture-card" style="--prose-duration-morph: 0.4s; --prose-ease-morph: ease"><ol class="composition-cards-ticks"></ol></li>'
   document.body.replaceChildren(list)
   const card = list.querySelector<HTMLElement>('li')!
   return { card, deck: card.querySelector<HTMLElement>('ol')!, list }
@@ -17,20 +18,20 @@ const at = (el: HTMLElement, top: number) => {
 }
 
 describe('deckTravel', () => {
-  domTest('moves a deck from where it stood before the change, over the card\'s growth', async () => {
+  domTest("moves a deck from where it stood before the change, over the card's growth", async () => {
     const { card, deck, list } = listOf()
     at(card, 0)
     at(deck, 10)
     Object.defineProperty(card, 'clientHeight', { value: 300 })
     const animate = vi.spyOn(deck, 'animate')
     await deckTravel(list, () => Promise.resolve(at(deck, 200)))
-    expect(animate).toHaveBeenCalledWith(
-      [{ transform: 'translateY(-190px)' }, { transform: 'none' }],
-      { duration: 400, easing: 'ease' }
-    )
+    expect(animate).toHaveBeenCalledWith([{ transform: 'translateY(-190px)' }, { transform: 'none' }], {
+      duration: 400,
+      easing: 'ease'
+    })
   })
 
-  domTest('starts a deck no lower than the card\'s foot', async () => {
+  domTest("starts a deck no lower than the card's foot", async () => {
     const { card, deck, list } = listOf()
     at(card, 0)
     at(deck, 200)

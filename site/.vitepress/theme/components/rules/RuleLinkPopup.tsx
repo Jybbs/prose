@@ -1,10 +1,10 @@
 import { useEventListener, useTimeoutFn } from '@vueuse/core'
-import { defineComponent, shallowRef }    from 'vue'
+import { defineComponent, shallowRef } from 'vue'
 
-import { Popup }    from '../../../kit'
+import { Popup } from '../../../kit'
 import { RuleCard } from './RuleCard'
 
-import { useDismissedHover }               from '../../../lib/composables/use-dismissed-hover'
+import { useDismissedHover } from '../../../lib/composables/use-dismissed-hover'
 import { data as rules, type RenderedRule } from '../../../lib/rules/rules.data'
 
 const HIDE_MS = 120
@@ -14,15 +14,25 @@ const SHOW_MS = 80
 export const RuleLinkPopup = defineComponent({
   name: 'RuleLinkPopup',
   setup() {
-    const hover  = useDismissedHover()
-    const rule   = shallowRef<RenderedRule | null>(null)
+    const hover = useDismissedHover()
+    const rule = shallowRef<RenderedRule | null>(null)
     const target = shallowRef<HTMLElement | null>(null)
 
-    const reveal  = useTimeoutFn((link: HTMLElement, found: RenderedRule) => {
-      target.value = link
-      rule.value   = found
-    }, SHOW_MS, { immediate: false })
-    const conceal = useTimeoutFn(() => { rule.value = null }, HIDE_MS, { immediate: false })
+    const reveal = useTimeoutFn(
+      (link: HTMLElement, found: RenderedRule) => {
+        target.value = link
+        rule.value = found
+      },
+      SHOW_MS,
+      { immediate: false }
+    )
+    const conceal = useTimeoutFn(
+      () => {
+        rule.value = null
+      },
+      HIDE_MS,
+      { immediate: false }
+    )
 
     function hold(): void {
       reveal.stop()
@@ -72,12 +82,16 @@ export const RuleLinkPopup = defineComponent({
       conceal.start()
     }
 
-    useEventListener('focusin',     show)
-    useEventListener('focusout',    hide)
-    useEventListener('mouseover',   show)
-    useEventListener('mouseout',    hide)
-    useEventListener('pointermove', event => { hover.move(linkFrom(event)) })
-    useEventListener('mouseout',    event => { if (event.relatedTarget === null) hover.leave() })
+    useEventListener('focusin', show)
+    useEventListener('focusout', hide)
+    useEventListener('mouseover', show)
+    useEventListener('mouseout', hide)
+    useEventListener('pointermove', event => {
+      hover.move(linkFrom(event))
+    })
+    useEventListener('mouseout', event => {
+      if (event.relatedTarget === null) hover.leave()
+    })
 
     return () => (
       <Popup

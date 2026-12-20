@@ -1,17 +1,21 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent }      from 'vue'
+import { defineComponent } from 'vue'
 
 import type { VueWrapper } from '@vue/test-utils'
 
 import { useSearchRoles } from '../../../site/.vitepress/lib/composables/use-search-roles'
 
 const row = (index: number, selected: boolean) =>
-  `<li role="option" id="localsearch-item-${index}" aria-selected="${selected}">`
-  + `<a class="result" href="/page-${index}" aria-label="Result ${index}">Result ${index}</a></li>`
+  `<li role="option" id="localsearch-item-${index}" aria-selected="${selected}">` +
+  `<a class="result" href="/page-${index}" aria-label="Result ${index}">Result ${index}</a></li>`
 
-const BOX = '<div class="VPLocalSearchBox" role="button" aria-expanded="true" aria-haspopup="listbox">'
-  + '<kbd aria-label="Enter">Enter</kbd><ul class="results">' + row(0, true) + row(1, false) + '</ul></div>'
+const BOX =
+  '<div class="VPLocalSearchBox" role="button" aria-expanded="true" aria-haspopup="listbox">' +
+  '<kbd aria-label="Enter">Enter</kbd><ul class="results">' +
+  row(0, true) +
+  row(1, false) +
+  '</ul></div>'
 
 const settle = async () => {
   await flushPromises()
@@ -27,8 +31,17 @@ const openBox = async (): Promise<HTMLElement> => {
 const links = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('a.result')]
 
 describe('useSearchRoles', () => {
-  let wrapper : VueWrapper
-  beforeEach(() => { wrapper = mount(defineComponent({ setup: () => { useSearchRoles(); return () => null } })) })
+  let wrapper: VueWrapper
+  beforeEach(() => {
+    wrapper = mount(
+      defineComponent({
+        setup: () => {
+          useSearchRoles()
+          return () => null
+        }
+      })
+    )
+  })
   afterEach(() => {
     wrapper.unmount()
     document.body.replaceChildren()
@@ -57,7 +70,7 @@ describe('useSearchRoles', () => {
   })
 
   it('moves a selection written back to a row onto its link', async () => {
-    const box             = await openBox()
+    const box = await openBox()
     const [first, second] = links(box)
     first!.parentElement!.setAttribute('aria-selected', 'false')
     second!.parentElement!.setAttribute('aria-selected', 'true')

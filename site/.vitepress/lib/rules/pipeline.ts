@@ -1,12 +1,12 @@
 import { repoRoot, runProse } from '../shared/paths.ts'
-import { requireString }      from '../shared/require-string.ts'
+import { requireString } from '../shared/require-string.ts'
 
 interface PipelineEntry {
-  after          : readonly string[]
-  imperative     : string
-  position       : number
-  preserves_tree : boolean
-  slug           : string
+  after: readonly string[]
+  imperative: string
+  position: number
+  preserves_tree: boolean
+  slug: string
 }
 
 export function parsePipelineJson(text: string): readonly PipelineEntry[] {
@@ -25,15 +25,15 @@ export function parsePipelineJson(text: string): readonly PipelineEntry[] {
     if (!Array.isArray(after)) {
       throw new TypeError(`pipeline entry ${i} has invalid or missing after list`)
     }
-    const dependencies = after.map(
-      (name, j) => requireString(name, `pipeline entry ${i} dependency ${j} is not a slug`)
+    const dependencies = after.map((name, j) =>
+      requireString(name, `pipeline entry ${i} dependency ${j} is not a slug`)
     )
     return {
-      after          : dependencies,
-      imperative     : requireString(imperative, `pipeline entry ${i} has invalid or missing imperative`),
-      position       : position,
-      preserves_tree : preserves_tree,
-      slug           : requireString(slug, `pipeline entry ${i} has invalid or missing slug`)
+      after: dependencies,
+      imperative: requireString(imperative, `pipeline entry ${i} has invalid or missing imperative`),
+      position: position,
+      preserves_tree: preserves_tree,
+      slug: requireString(slug, `pipeline entry ${i} has invalid or missing slug`)
     }
   })
 }

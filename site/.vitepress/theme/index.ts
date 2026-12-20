@@ -1,7 +1,7 @@
-import type { Theme }           from 'vitepress'
-import DefaultTheme             from 'vitepress/theme'
+import type { Theme } from 'vitepress'
+import DefaultTheme from 'vitepress/theme'
 import { defineAsyncComponent } from 'vue'
-import type { Component }       from 'vue'
+import type { Component } from 'vue'
 
 import '@shikijs/magic-move/style.css'
 
@@ -12,9 +12,9 @@ import '@fontsource-variable/jetbrains-mono/wght-italic.css'
 import '@fontsource-variable/lora'
 import '@fontsource-variable/lora/wght-italic.css'
 
-import { Tool }               from '../kit'
+import { Tool } from '../kit'
 import { provideCurrentRule } from '../lib/composables/route'
-import { Layout }             from './components/layout/Layout'
+import { Layout } from './components/layout/Layout'
 
 import './styles/tailwind.css'
 import 'virtual:prose-palette.css'
@@ -39,11 +39,14 @@ import.meta.glob('../kit/styles/*.css', { eager: true })
 
 // A component carrying data that one page alone reads loads in a chunk of its
 // own, registered under its file name through the deferred glob.
-const components = import.meta.glob<Record<string, Component>>([
-  './components/{architecture,exit-codes,fixtures,glossary,guide,integrations,reference,rules,sandbox,suppression}/*.tsx',
-  '!./components/integrations/ActionsJob.tsx',
-  '!./components/reference/{DiffSample,OutputSamples}.tsx'
-], { eager: true })
+const components = import.meta.glob<Record<string, Component>>(
+  [
+    './components/{architecture,exit-codes,fixtures,glossary,guide,integrations,reference,rules,sandbox,suppression}/*.tsx',
+    '!./components/integrations/ActionsJob.tsx',
+    '!./components/reference/{DiffSample,OutputSamples}.tsx'
+  ],
+  { eager: true }
+)
 
 const deferred = import.meta.glob<Record<string, Component>>([
   './components/identity/Identity{Badges,Marks,Palette,Roles,Typefaces}.tsx',
@@ -63,10 +66,19 @@ export default {
     }
     for (const [path, load] of Object.entries(deferred)) {
       const name = path.slice(path.lastIndexOf('/') + 1, -'.tsx'.length)
-      app.component(name, defineAsyncComponent(async () => (await load())[name]))
+      app.component(
+        name,
+        defineAsyncComponent(async () => (await load())[name])
+      )
     }
-    app.component('ConfigForms', defineAsyncComponent(() => import('./components/base/ConfigForms')))
-    app.component('KitCatalog', defineAsyncComponent(() => import('../kit/KitCatalog')))
+    app.component(
+      'ConfigForms',
+      defineAsyncComponent(() => import('./components/base/ConfigForms'))
+    )
+    app.component(
+      'KitCatalog',
+      defineAsyncComponent(() => import('../kit/KitCatalog'))
+    )
     app.component('Tool', Tool)
   }
 } satisfies Theme

@@ -2,44 +2,47 @@
 import { mount } from '@vue/test-utils'
 
 import { GlossaryFolioIndex } from '../../../site/.vitepress/theme/components/glossary/GlossaryFolioIndex'
-import { useGlossaryFolio }   from '../../../site/.vitepress/lib/composables/use-glossary-folio'
+import { useGlossaryFolio } from '../../../site/.vitepress/lib/composables/use-glossary-folio'
 
 vi.mock('vitepress', () => ({
-  defineLoader : () => {},
-  useData      : () => ({ page: { value: { relativePath: 'reference/glossary.md' } } })
+  defineLoader: () => {},
+  useData: () => ({ page: { value: { relativePath: 'reference/glossary.md' } } })
 }))
 
 vi.mock('../../../site/.vitepress/lib/composables/use-glossary-folio', async () => {
   const { computed, ref } = await import('vue')
   const entries = [
-    { families: ['alignment'],          primaryFamily: 'alignment', slug: 'column' },
-    { families: ['engine', 'ordering'], primaryFamily: 'engine',    slug: 'pipeline' },
-    { families: ['ordering'],           primaryFamily: 'ordering',  slug: 'sort' }
+    { families: ['alignment'], primaryFamily: 'alignment', slug: 'column' },
+    { families: ['engine', 'ordering'], primaryFamily: 'engine', slug: 'pipeline' },
+    { families: ['ordering'], primaryFamily: 'ordering', slug: 'sort' }
   ]
   const folio = {
-    filtered : computed(() => entries),
-    grouped  : computed(() => entries.map(entry => [entry.slug[0]!.toUpperCase(), [entry]])),
-    ordered  : entries,
-    query    : ref(''),
-    selected : ref('column')
+    filtered: computed(() => entries),
+    grouped: computed(() => entries.map(entry => [entry.slug[0]!.toUpperCase(), [entry]])),
+    ordered: entries,
+    query: ref(''),
+    selected: ref('column')
   }
   return { useGlossaryFolio: () => folio }
 })
 
 const index = () => mount(GlossaryFolioIndex, { attachTo: document.body })
 
-const decks = (w: ReturnType<typeof index>) => w.findAll('.glossary-folio-row').map(row => [
-  row.get('.glossary-folio-row-slug').text(),
-  row.findAll('.glossary-folio-row-tile').map(tile => tile.attributes('data-family')),
-  row.find('.glossary-folio-row-deck').classes('is-stacked')
-])
+const decks = (w: ReturnType<typeof index>) =>
+  w
+    .findAll('.glossary-folio-row')
+    .map(row => [
+      row.get('.glossary-folio-row-slug').text(),
+      row.findAll('.glossary-folio-row-tile').map(tile => tile.attributes('data-family')),
+      row.find('.glossary-folio-row-deck').classes('is-stacked')
+    ])
 
 describe('GlossaryFolioIndex', () => {
-  it('ends each row in its term\'s family badges, stacking several as a deck', () => {
+  it("ends each row in its term's family badges, stacking several as a deck", () => {
     expect(decks(index())).toStrictEqual([
-      ['column',   ['alignment'],          false],
+      ['column', ['alignment'], false],
       ['pipeline', ['engine', 'ordering'], true],
-      ['sort',     ['ordering'],           false]
+      ['sort', ['ordering'], false]
     ])
   })
 
@@ -62,10 +65,10 @@ describe('GlossaryFolioIndex', () => {
 
   it.each([
     ['ArrowDown', 0, 1],
-    ['ArrowUp',   1, 0],
-    ['End',       0, 2],
-    ['Home',      2, 0],
-    ['ArrowUp',   0, 0]
+    ['ArrowUp', 1, 0],
+    ['End', 0, 2],
+    ['Home', 2, 0],
+    ['ArrowUp', 0, 0]
   ])('moves the focus under %s from row %i to row %i', async (key, from, to) => {
     const rows = index().findAll('.glossary-folio-row')
     await rows[from]!.trigger('keydown', { key })

@@ -5,16 +5,16 @@ import { FixtureLead } from './FixtureLead'
 import { useFixtureEntry } from '../../../lib/composables/use-fixture-entry'
 
 interface Step {
-  badge ?: 'changed' | 'settled'
-  html  ?: string
-  label  : string
+  badge?: 'changed' | 'settled'
+  html?: string
+  label: string
 }
 
 export const FixtureConvergence = defineComponent({
-  name  : 'FixtureConvergence',
-  props : {
-    case : { required: true, type: String },
-    rule : { required: true, type: String }
+  name: 'FixtureConvergence',
+  props: {
+    case: { required: true, type: String },
+    rule: { required: true, type: String }
   },
   setup(props) {
     const entry = useFixtureEntry(props)
@@ -45,16 +45,21 @@ export const FixtureConvergence = defineComponent({
             >
               <p class="flex items-baseline gap-10">
                 <span class="font-mono text-meta tracking-label-loose text-text-1 uppercase">{step.label}</span>
-                {step.badge ? <span class="change-chip px-8 py-2 group-data-[badge=settled]:border-celadon/40 group-data-[badge=settled]:text-celadon-soft-45">{step.badge === 'changed' ? 'Rewritten' : 'No change'}</span> : null}
+                {step.badge ? (
+                  <span class="change-chip px-8 py-2 group-data-[badge=settled]:border-celadon/40 group-data-[badge=settled]:text-celadon-soft-45">
+                    {step.badge === 'changed' ? 'Rewritten' : 'No change'}
+                  </span>
+                ) : null}
               </p>
-              {step.html
-                ? (
-                  <div
-                    class="fixture-converge-state overflow-hidden panel bg-code-block *:m-0"
-                    innerHTML={step.html}
-                  />
-                )
-                : <p class="fixture-converge-note text-meta text-text-2"> This run reads the previous output and rewrites nothing, so the file has reached its fixed point and every later run leaves it exactly as it stands. </p>}
+              {step.html ? (
+                <div class="fixture-converge-state overflow-hidden panel bg-code-block *:m-0" innerHTML={step.html} />
+              ) : (
+                <p class="fixture-converge-note text-meta text-text-2">
+                  {' '}
+                  This run reads the previous output and rewrites nothing, so the file has reached its fixed point and
+                  every later run leaves it exactly as it stands.{' '}
+                </p>
+              )}
             </li>
           ))}
         </ol>

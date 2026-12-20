@@ -15,52 +15,52 @@ export type Phase =
   | 'starting'
 
 export interface MachineState {
-  editProgress     : number
-  entryIndex       : number
-  phase            : Phase
-  pythonStateIndex : number
+  editProgress: number
+  entryIndex: number
+  phase: Phase
+  pythonStateIndex: number
 }
 
 interface TypingMachine {
-  boot        : () => void
-  dispose     : () => void
-  freezeAtEnd : () => void
-  replay      : () => void
-  setInView   : (visible: boolean) => void
+  boot: () => void
+  dispose: () => void
+  freezeAtEnd: () => void
+  replay: () => void
+  setInView: (visible: boolean) => void
 }
 
 interface TypingTimings {
-  editBackspaceMsPerChar : number
-  holdAfterResetMs       : number
-  holdAtEndMs            : number
-  holdBetweenEditsMs     : number
-  magicMoveMs            : number
-  resetMsPerStep         : number
-  shiftAfterTypedMs      : number
-  shiftHoldMs            : number
-  typeMsPerChar          : number
+  editBackspaceMsPerChar: number
+  holdAfterResetMs: number
+  holdAtEndMs: number
+  holdBetweenEditsMs: number
+  magicMoveMs: number
+  resetMsPerStep: number
+  shiftAfterTypedMs: number
+  shiftHoldMs: number
+  typeMsPerChar: number
 }
 
 interface MachineOptions {
-  entries       : readonly LandingTypingDemoEntry[]
-  onChange      : (state: Readonly<MachineState>) => void
-  reducedMotion : () => boolean
-  resetRows     : readonly LandingTypingDemoResetRow[]
-  timings      ?: TypingTimings
+  entries: readonly LandingTypingDemoEntry[]
+  onChange: (state: Readonly<MachineState>) => void
+  reducedMotion: () => boolean
+  resetRows: readonly LandingTypingDemoResetRow[]
+  timings?: TypingTimings
 }
 
 export const MAGIC_MOVE_MS = 420
 
 const TYPING_TIMINGS: TypingTimings = {
-  editBackspaceMsPerChar : 70,
-  holdAfterResetMs       : 1200,
-  holdAtEndMs            : 3500,
-  holdBetweenEditsMs     : 650,
-  magicMoveMs            : MAGIC_MOVE_MS,
-  resetMsPerStep         : 32,
-  shiftAfterTypedMs      : 34,
-  shiftHoldMs            : 480,
-  typeMsPerChar          : 22
+  editBackspaceMsPerChar: 70,
+  holdAfterResetMs: 1200,
+  holdAtEndMs: 3500,
+  holdBetweenEditsMs: 650,
+  magicMoveMs: MAGIC_MOVE_MS,
+  resetMsPerStep: 32,
+  shiftAfterTypedMs: 34,
+  shiftHoldMs: 480,
+  typeMsPerChar: 22
 }
 
 // The typing loop as a plain timer-driven machine, each tick mutating the
@@ -71,20 +71,20 @@ export function createTypingMachine(options: MachineOptions): TypingMachine {
   const { entries, onChange, reducedMotion, resetRows, timings = TYPING_TIMINGS } = options
 
   const resetBackspaceSteps = Math.max(...resetRows.map(row => row.end.length))
-  const resetTypeSteps      = Math.max(...resetRows.map(row => row.prelude.length))
+  const resetTypeSteps = Math.max(...resetRows.map(row => row.prelude.length))
 
   const state: MachineState = {
-    editProgress     : 0,
-    entryIndex       : 0,
-    phase            : 'starting',
-    pythonStateIndex : 0
+    editProgress: 0,
+    entryIndex: 0,
+    phase: 'starting',
+    pythonStateIndex: 0
   }
 
-  let inView          = false
-  let pendingCallback : (() => void) | null = null
+  let inView = false
+  let pendingCallback: (() => void) | null = null
   let pendingInterval = 0
-  let running         = false
-  let timer           : ReturnType<typeof setTimeout> | undefined
+  let running = false
+  let timer: ReturnType<typeof setTimeout> | undefined
 
   function set(partial: Partial<MachineState>): void {
     Object.assign(state, partial)
@@ -93,9 +93,9 @@ export function createTypingMachine(options: MachineOptions): TypingMachine {
 
   function start(): void {
     running = true
-    timer   = setTimeout(() => {
+    timer = setTimeout(() => {
       running = false
-      const callback  = pendingCallback
+      const callback = pendingCallback
       pendingCallback = null
       callback?.()
     }, pendingInterval)
@@ -195,10 +195,10 @@ export function createTypingMachine(options: MachineOptions): TypingMachine {
   function freezeAtEnd(): void {
     const last = entries.at(-1)!
     set({
-      editProgress     : editPlan(last.from, last.to).toCore.length,
-      entryIndex       : entries.length - 1,
-      phase            : 'reducedMotion',
-      pythonStateIndex : entries.length
+      editProgress: editPlan(last.from, last.to).toCore.length,
+      entryIndex: entries.length - 1,
+      phase: 'reducedMotion',
+      pythonStateIndex: entries.length
     })
   }
 

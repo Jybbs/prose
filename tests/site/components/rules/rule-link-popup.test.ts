@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick }               from 'vue'
+import { nextTick } from 'vue'
 
-import { Popup }         from '../../../../site/.vitepress/kit'
+import { Popup } from '../../../../site/.vitepress/kit'
 import { RuleLinkPopup } from '../../../../site/.vitepress/theme/components/rules/RuleLinkPopup'
 
 const DELAY = { hide: 120, show: 80 }
 
 vi.mock('../../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../../rules-data-stub')).rulesDataStub([{ family: 'lint', slug: 'line-overflow' }]))
+  (await import('../../rules-data-stub')).rulesDataStub([{ family: 'lint', slug: 'line-overflow' }])
+)
 
 const stubs = { teleport: true, RuleCard: { template: '<div class="rule-card"><span class="rule-card-slug" /></div>' } }
 
@@ -27,18 +28,19 @@ const escape = async (): Promise<void> => {
 
 // Sends a pointer event, its `relatedTarget` null where the pointer leaves the window.
 const pointer = (
-  target  : Element,
-  type    : 'mouseout' | 'mouseover' | 'pointermove',
-  related : Element | null = document.body
+  target: Element,
+  type: 'mouseout' | 'mouseover' | 'pointermove',
+  related: Element | null = document.body
 ): void => {
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: related }))
 }
 
 // Mounts the popup beside one rule link and opens its card through the link.
-async function opened(): Promise<{ link: Element, wrapper: VueWrapper }> {
-  document.body.innerHTML = '<a class="rule-link" data-rule="line-overflow" href="#">'
-                          + '<span class="badge"></span>Line Overflow</a><button></button>'
-  const link    = document.querySelector('a')!
+async function opened(): Promise<{ link: Element; wrapper: VueWrapper }> {
+  document.body.innerHTML =
+    '<a class="rule-link" data-rule="line-overflow" href="#">' +
+    '<span class="badge"></span>Line Overflow</a><button></button>'
+  const link = document.querySelector('a')!
   const wrapper = mount(RuleLinkPopup, { attachTo: document.body, global: { stubs } })
   pointer(link, 'mouseover')
   await after(DELAY.show)
@@ -46,8 +48,12 @@ async function opened(): Promise<{ link: Element, wrapper: VueWrapper }> {
 }
 
 describe('RuleLinkPopup', () => {
-  beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('closes the card on Escape and leaves focus where it is', async () => {
     const { wrapper } = await opened()
@@ -134,7 +140,7 @@ describe('RuleLinkPopup', () => {
 
   it('opens no card for a pointer that leaves its link inside the show delay', async () => {
     document.body.innerHTML = '<a class="rule-link" data-rule="line-overflow"></a>'
-    const link    = document.querySelector('a')!
+    const link = document.querySelector('a')!
     const wrapper = mount(RuleLinkPopup, { attachTo: document.body, global: { stubs } })
     pointer(link, 'mouseover')
     pointer(link, 'mouseout')
@@ -152,7 +158,7 @@ describe('RuleLinkPopup', () => {
 
   it('opens the card once focus reaches its link and closes it once focus leaves', async () => {
     document.body.innerHTML = '<a class="rule-link" data-rule="line-overflow"></a>'
-    const link    = document.querySelector('a')!
+    const link = document.querySelector('a')!
     const wrapper = mount(RuleLinkPopup, { attachTo: document.body, global: { stubs } })
     link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     await after(DELAY.show)

@@ -3,7 +3,7 @@
 // whitespace-only line comes back unstyled, the way shiki leaves a token no
 // theme rule matches.
 export function codeHighlighter(): Promise<{
-  codeToTokens: (text: string) => { tokens: { content: string, htmlStyle?: object }[][] }
+  codeToTokens: (text: string) => { tokens: { content: string; htmlStyle?: object }[][] }
 }> {
   return Promise.resolve({
     codeToTokens: (text: string) => ({

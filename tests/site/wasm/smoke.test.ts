@@ -2,7 +2,7 @@ import init, { __wbg_reset_state, format, panic_for_test } from './pkg/prose_was
 
 await init()
 
-const SORTED   = 'import a\nimport b\n\nprint(a, b)\n'
+const SORTED = 'import a\nimport b\n\nprint(a, b)\n'
 const UNSORTED = 'import b\nimport a\n\nprint(a, b)\n'
 
 describe('prose_wasm', () => {
@@ -11,13 +11,15 @@ describe('prose_wasm', () => {
   })
 
   it('returns the findings as structured records', () => {
-    expect(format('', 'import os\n\nos.getcwd()\n', true).diagnostics)
-      .toContainEqual(expect.objectContaining({ code: 'bare-imports' }))
+    expect(format('', 'import os\n\nos.getcwd()\n', true).diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'bare-imports' })
+    )
   })
 
   it('surfaces an unknown config key as a notice', () => {
-    expect(format('no-such-key = 1', 'x = 1\n', true).config_notices)
-      .toStrictEqual(['warning: unknown key `no-such-key` in [tool.prose]'])
+    expect(format('no-such-key = 1', 'x = 1\n', true).config_notices).toStrictEqual([
+      'warning: unknown key `no-such-key` in [tool.prose]'
+    ])
   })
 
   it.each([true, false])('marshals the rule-slug vectors with settle %s', settle => {

@@ -5,17 +5,17 @@ import { LoopEncoder, maskUnchanged } from '../../../site/.vitepress/lib/readme/
 import { readGif } from '../gif'
 
 const HEIGHT = 4
-const WIDTH  = 6
+const WIDTH = 6
 
 // Fills a frame with `ground`, then paints the pixels from `from` to `to` in `ink`.
 function frame(ground: number[], ink: number[], from = 0, to = 0): Uint8Array {
   const rgba = new Uint8Array(WIDTH * HEIGHT * 4)
-  for (let at = 0; at < WIDTH * HEIGHT; at++) rgba.set([...at >= from && at < to ? ink : ground, 255], at * 4)
+  for (let at = 0; at < WIDTH * HEIGHT; at++) rgba.set([...(at >= from && at < to ? ink : ground), 255], at * 4)
   return rgba
 }
 
 const GROUND = [255, 255, 255]
-const INK    = [138, 128, 203]
+const INK = [138, 128, 203]
 const FRAMES = [frame(GROUND, INK), frame(GROUND, INK, 2, 9), frame(GROUND, INK, 2, 9), frame(GROUND, INK, 5, 7)]
 
 // Encodes `frames` against a palette drawn from all of them.
@@ -41,7 +41,7 @@ describe('LoopEncoder', () => {
     const [first, ...later] = readGif(encode(FRAMES)).frames
     expect(first!.fields & 1).toBe(0)
     later.forEach(({ fields, transparent }) => {
-      expect(fields).toBe(1 << 2 | 1)
+      expect(fields).toBe((1 << 2) | 1)
       expect(transparent).toBe(LoopEncoder.palette(FRAMES).length)
     })
   })
@@ -51,9 +51,9 @@ describe('LoopEncoder', () => {
   })
 
   it('maps one color to one palette entry whatever shares its rgb565 bin', () => {
-    const ground  = [36, 41, 46]
+    const ground = [36, 41, 46]
     const encoder = new LoopEncoder(20, HEIGHT, WIDTH, [frame(ground, [41, 42, 46], 0, 1)])
-    const plain   = encoder.index(frame(ground, ground))
+    const plain = encoder.index(frame(ground, ground))
     const binMate = encoder.index(frame(ground, [39, 42, 47], 0, 1))
     expect(binMate.subarray(1)).toStrictEqual(plain.subarray(1))
   })
@@ -65,7 +65,9 @@ describe('LoopEncoder', () => {
   })
 
   it('quantizes to at most 255 colors, leaving the last index for transparency', () => {
-    const ramp = Uint8Array.from({ length: 4096 * 4 }, (_, at) => at % 4 === 3 ? 255 : (at >> 2 >> 4 * (at % 4) & 15) << 4)
+    const ramp = Uint8Array.from({ length: 4096 * 4 }, (_, at) =>
+      at % 4 === 3 ? 255 : (((at >> 2) >> (4 * (at % 4))) & 15) << 4
+    )
     expect(LoopEncoder.palette([ramp]).length).toBeLessThanOrEqual(255)
   })
 
@@ -79,9 +81,24 @@ describe('LoopEncoder', () => {
 describe('readGif', () => {
   it('reports no delay for a frame no graphic control block precedes', () => {
     const image = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0]
-    const gif   = Uint8Array.of(
-      ...Buffer.from('GIF89a', 'latin1'), 1, 0, 1, 0, 0, 0, 0,
-      0x21, 0xf9, 4, 1, 2, 0, 0, 0, ...image,
+    const gif = Uint8Array.of(
+      ...Buffer.from('GIF89a', 'latin1'),
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0x21,
+      0xf9,
+      4,
+      1,
+      2,
+      0,
+      0,
+      0,
+      ...image,
       ...image,
       0x3b
     )

@@ -1,9 +1,9 @@
 vi.mock('../../../site/.vitepress/lib/glossary/glossary.data', () => ({
   data: {
     entries: {
-      apple:  { aliases: ['fruit'], initial: 'A', slug: 'apple'  },
-      banana: { aliases: [],        initial: 'B', slug: 'banana' },
-      cherry: { aliases: [],        initial: 'C', slug: 'cherry' }
+      apple: { aliases: ['fruit'], initial: 'A', slug: 'apple' },
+      banana: { aliases: [], initial: 'B', slug: 'banana' },
+      cherry: { aliases: [], initial: 'C', slug: 'cherry' }
     }
   }
 }))
@@ -13,7 +13,7 @@ import { useGlossaryFolio } from '../../../site/.vitepress/lib/composables/use-g
 const folio = useGlossaryFolio()
 
 beforeEach(() => {
-  folio.query.value    = ''
+  folio.query.value = ''
   folio.selected.value = folio.ordered[0]!.slug
 })
 

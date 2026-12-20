@@ -1,33 +1,33 @@
-import { useData }                        from 'vitepress'
+import { useData } from 'vitepress'
 import { computed, defineComponent, ref } from 'vue'
 
 import { NibBadge, Tabs } from '../../../kit'
 import type { TabsScope } from '../../../kit'
 
 import { COMPOSITION_RULE, fixtureEntry, fixtureTrail } from '../../../lib/fixtures/entry'
-import { changeValues }                               from '../../../lib/fixtures/gauge'
-import { data as rules }                              from '../../../lib/rules/rules.data'
-import { familyEmblem }                               from '../../../lib/shared/emblems'
-import { FixtureLead }                                from '../fixtures/FixtureLead'
+import { changeValues } from '../../../lib/fixtures/gauge'
+import { data as rules } from '../../../lib/rules/rules.data'
+import { familyEmblem } from '../../../lib/shared/emblems'
+import { FixtureLead } from '../fixtures/FixtureLead'
 
 const WRITTEN = '0'
 
 // Lays a composition case's rules out as one trail in pipeline order, each step
 // showing the case formatted with `--select` naming the rules up to it.
 export const CompositionTrail = defineComponent({
-  name  : 'CompositionTrail',
-  props : {
-    case : { required: true, type: String }
+  name: 'CompositionTrail',
+  props: {
+    case: { required: true, type: String }
   },
   setup(props) {
     const { frontmatter } = useData()
 
     const entry = computed(() => fixtureEntry(frontmatter.value, COMPOSITION_RULE, props.case))
     const trail = computed(() => fixtureTrail(frontmatter.value, props.case))
-    const step  = ref(String(trail.value.rules.length))
+    const step = ref(String(trail.value.rules.length))
 
     const changes = computed(() => new Set(changeValues(trail.value.steps)))
-    const states  = computed(() => trail.value.steps.map(at => trail.value.outputs[at]!))
+    const states = computed(() => trail.value.steps.map(at => trail.value.outputs[at]!))
     const through = computed(() => Number(step.value))
 
     // Every step's line stacks in one grid cell, so the cell holds the height of
@@ -40,11 +40,22 @@ export const CompositionTrail = defineComponent({
     return () => (
       <section class="my-1-25rem">
         <FixtureLead nodes={entry.value.descriptionNodes} />
-        <Tabs label="Rules in pipeline order" modelValue={step.value} onUpdate:modelValue={next => { step.value = next }}>
+        <Tabs
+          label="Rules in pipeline order"
+          modelValue={step.value}
+          onUpdate:modelValue={next => {
+            step.value = next
+          }}
+        >
           {{
             default: (tabs: TabsScope<string>) => (
               <div {...tabs.list} class="mb-12 toggle-row flex-wrap items-center gap-2">
-                <button {...tabs.trigger(WRITTEN)} aria-controls={undefined} class="composition-trail-step toggle-pill data-still:line-through" type="button">
+                <button
+                  {...tabs.trigger(WRITTEN)}
+                  aria-controls={undefined}
+                  class="composition-trail-step toggle-pill data-still:line-through"
+                  type="button"
+                >
                   As written
                 </button>
                 {trail.value.rules.map((slug, at) => {
@@ -59,7 +70,9 @@ export const CompositionTrail = defineComponent({
                       data-still={!changes.value.has(at + 1) || undefined}
                       type="button"
                     >
-                      {family ? <NibBadge class="text-family-nib-chip" emblem={familyEmblem(family)} size={13} /> : null}
+                      {family ? (
+                        <NibBadge class="text-family-nib-chip" emblem={familyEmblem(family)} size={13} />
+                      ) : null}
                       {slug}
                     </button>
                   )

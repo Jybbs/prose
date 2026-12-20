@@ -7,7 +7,7 @@ describe('renderer', () => {
   })
 
   it('renders a fenced code block to highlighted HTML', async () => {
-    const md  = await renderer.getRenderer()
+    const md = await renderer.getRenderer()
     const out = await renderer.renderFencedHtml(md, 'x = 1', 'python')
     expect(out).toContain('<pre')
     expect(out).toContain('<span class="sd-')
@@ -19,7 +19,7 @@ describe('renderer', () => {
   })
 
   it('replaces an inline field with its walked node tree', async () => {
-    const md  = await renderer.getRenderer()
+    const md = await renderer.getRenderer()
     const out = renderer.inlineNodeField(md, [{ note: 'see `prose`' }], 'note')
     expect(out[0]).not.toHaveProperty('note')
     expect(out[0].noteNodes).toStrictEqual([
@@ -29,13 +29,13 @@ describe('renderer', () => {
   })
 
   it('walks an array-valued field to one node tree per entry', async () => {
-    const md  = await renderer.getRenderer()
+    const md = await renderer.getRenderer()
     const out = renderer.inlineNodeField(md, [{ tags: ['`a`', '`b`'] }], 'tags')
     expect(out[0].tagsNodes).toStrictEqual([[{ kind: 'code', text: 'a' }], [{ kind: 'code', text: 'b' }]])
   })
 
   it('replaces a fenced field with its rendered counterpart', async () => {
-    const md  = await renderer.getRenderer()
+    const md = await renderer.getRenderer()
     const out = await renderer.renderFencedField(md, [{ code: 'x = 1', language: 'python' }], 'code')
     expect(out[0]).not.toHaveProperty('code')
     expect(out[0].codeHtml).toContain('<pre')

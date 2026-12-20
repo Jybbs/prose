@@ -1,8 +1,8 @@
-import { parse }                  from 'postcss'
+import { parse } from 'postcss'
 import type { AtRule, Container } from 'postcss'
 
 import { perScheme, SCHEMES } from '../shared/palette.ts'
-import type { Scheme }        from '../shared/palette.ts'
+import type { Scheme } from '../shared/palette.ts'
 
 const REFERENCE = 'var('
 
@@ -11,7 +11,8 @@ const REFERENCE = 'var('
 // reading no block a media query holds.
 function scopeOf(block: Container | undefined): readonly Scheme[] {
   if (block?.type === 'atrule') return (block as AtRule).name === 'theme' ? SCHEMES : []
-  if (block?.type !== 'rule' || block.parent?.type === 'atrule' && (block.parent as AtRule).name === 'media') return []
+  if (block?.type !== 'rule' || (block.parent?.type === 'atrule' && (block.parent as AtRule).name === 'media'))
+    return []
   const { selector } = block as Container & { selector: string }
   return selector === ':root' ? SCHEMES : selector === '.dark' ? ['dark'] : []
 }
@@ -39,7 +40,7 @@ export class Cascade {
     const at = value.lastIndexOf(REFERENCE)
     if (at < 0) return value
     let depth = 1
-    let end   = at + REFERENCE.length
+    let end = at + REFERENCE.length
     for (; depth > 0; end++) depth += value[end] === '(' ? 1 : value[end] === ')' ? -1 : 0
     const [name, ...fallback] = value.slice(at + REFERENCE.length, end - 1).split(',')
     const held = this.schemes[scheme].get(name!.trim()) ?? fallback.join(',').trim()

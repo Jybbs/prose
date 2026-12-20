@@ -1,13 +1,13 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import type { PageData } from 'vitepress'
 
-import { injectFixtures }       from '../../../site/.vitepress/lib/config/inject-fixtures'
+import { injectFixtures } from '../../../site/.vitepress/lib/config/inject-fixtures'
 import type { PageFixtureSets } from '../../../site/.vitepress/lib/fixtures/page-cases'
-import * as walker              from '../../../site/.vitepress/lib/fixtures/walker'
-import { CASES, FIXTURES }      from '../corpus'
-import { supportTest }          from '../support'
+import * as walker from '../../../site/.vitepress/lib/fixtures/walker'
+import { CASES, FIXTURES } from '../corpus'
+import { supportTest } from '../support'
 
 const SETS: PageFixtureSets = { composition: { byRule: {}, cases: [] }, ruleFixtures: {} }
 
@@ -27,14 +27,14 @@ describe('injectFixtures', () => {
   })
 
   supportTest('records the case a page embeds inline', async ({ tmpDir }) => {
-    const tag  = `<Fixture rule="${CANONICAL.rule}" case="${CANONICAL.caseName}" />`
+    const tag = `<Fixture rule="${CANONICAL.rule}" case="${CANONICAL.caseName}" />`
     const data = page(tmpDir, 'inline.md', tag)
     await injectFixtures(data, FIXTURES, SETS, tmpDir)
     expect(data.frontmatter.inlineFixtures).toStrictEqual([CANONICAL.id])
   })
 
   supportTest('records no inline case where a page only lays out its rule', async ({ tmpDir }) => {
-    const set  = { canonical: CANONICAL.caseName, examples: [] }
+    const set = { canonical: CANONICAL.caseName, examples: [] }
     const sets = { ...SETS, ruleFixtures: { [CANONICAL.rule]: set } }
     const data = page(tmpDir, 'layout.md', `<RuleLayout rule="${CANONICAL.rule}">`)
     await injectFixtures(data, FIXTURES, sets, tmpDir)

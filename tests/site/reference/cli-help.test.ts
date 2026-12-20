@@ -1,5 +1,5 @@
 import * as help from '../../../site/.vitepress/lib/reference/cli-help'
-import { HELP }   from '../schema'
+import { HELP } from '../schema'
 
 const ONE_LINE = `Rewrite files
 
@@ -42,7 +42,13 @@ describe('parseHelp', () => {
       { help: 'Files to format, or `-` to read stdin. Omit when using `--stdin`', name: 'PATH...' }
     ])
     expect(page.options).toStrictEqual([
-      { default: 'auto', help: 'When to use colored output', name: '--color', value: 'WHEN', values: ['auto', 'always', 'never'] },
+      {
+        default: 'auto',
+        help: 'When to use colored output',
+        name: '--color',
+        value: 'WHEN',
+        values: ['auto', 'always', 'never']
+      },
       { help: 'Reduce the summary to a bare count line', name: '--quiet', short: 'q' },
       { help: 'Show a unified diff', name: '--diff' }
     ])
@@ -51,17 +57,26 @@ describe('parseHelp', () => {
   it('reads the layout setting help below its flag, with a listed value set', () => {
     const page = help.parseHelp(LONG)
     expect(page.options).toStrictEqual([
-      { default: 'stdio', help: 'Transport the server speaks over. Only stdio is supported', name: '--transport', value: 'TRANSPORT', values: ['stdio'] },
+      {
+        default: 'stdio',
+        help: 'Transport the server speaks over. Only stdio is supported',
+        name: '--transport',
+        value: 'TRANSPORT',
+        values: ['stdio']
+      },
       { help: 'Print extra diagnostic information', name: '--verbose' }
     ])
-    expect([...page.commands]).toStrictEqual([['clean', 'Clear every cached entry'], ['info', 'Print the cache directory']])
+    expect([...page.commands]).toStrictEqual([
+      ['clean', 'Clear every cached entry'],
+      ['info', 'Print the cache directory']
+    ])
   })
 })
 
 describe('closed', () => {
   it.each([
     ['Show a unified diff', 'Show a unified diff.'],
-    ['Read stdin.',         'Read stdin.']
+    ['Read stdin.', 'Read stdin.']
   ])('closes %j as %j', (text, sentence) => {
     expect(help.closed(text)).toBe(sentence)
   })
@@ -88,9 +103,9 @@ describe('helpLine', () => {
 
 describe('withValues', () => {
   it.each([
-    ['Output format for diagnostics',  ['text', 'json'], 'Output format for diagnostics, `text` or `json`'],
-    ['Pick one.',                      ['a', 'b', 'c'],  'Pick one, `a`, `b`, or `c`'],
-    ['Read stdin.',                    undefined,        'Read stdin.']
+    ['Output format for diagnostics', ['text', 'json'], 'Output format for diagnostics, `text` or `json`'],
+    ['Pick one.', ['a', 'b', 'c'], 'Pick one, `a`, `b`, or `c`'],
+    ['Read stdin.', undefined, 'Read stdin.']
   ])('appends to %j the values %j', (sentence, values, expected) => {
     expect(help.withValues(sentence, values)).toBe(expected)
   })

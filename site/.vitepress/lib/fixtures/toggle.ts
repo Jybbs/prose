@@ -3,12 +3,12 @@ import fs from 'node:fs/promises'
 import matter from 'gray-matter'
 
 import type { FixtureFlags } from './entry.ts'
-import { readLintFindings }  from './lint-findings.ts'
-import { snapshotPath }      from './walker.ts'
+import { readLintFindings } from './lint-findings.ts'
+import { snapshotPath } from './walker.ts'
 
 interface FixtureToggleState extends FixtureFlags {
-  inputRaw : string
-  output   : string
+  inputRaw: string
+  output: string
 }
 
 // Reads a fixture's input, its snapshot, and its lint findings, deriving
@@ -18,12 +18,12 @@ interface FixtureToggleState extends FixtureFlags {
 // against the input.
 export async function readFixtureToggle(inputPath: string): Promise<FixtureToggleState> {
   const [inputRaw, snapRaw] = await Promise.all([
-    fs.readFile(inputPath,               'utf8'),
+    fs.readFile(inputPath, 'utf8'),
     fs.readFile(snapshotPath(inputPath), 'utf8')
   ])
-  const output        = matter(snapRaw).content.trimEnd() + '\n'
+  const output = matter(snapRaw).content.trimEnd() + '\n'
   const changesSource = inputRaw !== output
-  const hasFindings   = readLintFindings(inputPath).length > 0
+  const hasFindings = readLintFindings(inputPath).length > 0
   return {
     changesSource,
     hasFindings,

@@ -1,44 +1,42 @@
 import { computed, defineComponent, Fragment, shallowRef } from 'vue'
 
 import { useCarouselMeasurement } from '../../../../lib/composables/use-carousel-measurement'
-import { useCarouselVelocity }    from '../../../../lib/composables/use-carousel-velocity'
-import { useReducedMotion }       from '../../../../lib/composables/use-reduced-motion'
-import { data as landing }        from '../../../../lib/landing/landing.data'
-import { data as rules }          from '../../../../lib/rules/rules.data'
-import { LandingSection }         from '../LandingSection'
-import { SurfaceCardBase }        from './SurfaceCardBase'
+import { useCarouselVelocity } from '../../../../lib/composables/use-carousel-velocity'
+import { useReducedMotion } from '../../../../lib/composables/use-reduced-motion'
+import { data as landing } from '../../../../lib/landing/landing.data'
+import { data as rules } from '../../../../lib/rules/rules.data'
+import { LandingSection } from '../LandingSection'
+import { SurfaceCardBase } from './SurfaceCardBase'
 
 const BASE_SPEED_PX_PER_SEC = 32
 
-const EDGE_MARGIN_PX        = 32
+const EDGE_MARGIN_PX = 32
 
-const MAGNET_GAIN           = 4
+const MAGNET_GAIN = 4
 
-const MAX_PULL_PX_PER_SEC   = BASE_SPEED_PX_PER_SEC * 8
+const MAX_PULL_PX_PER_SEC = BASE_SPEED_PX_PER_SEC * 8
 
 export const Surfaces = defineComponent({
   name: 'Surfaces',
   setup() {
-    const surfaceCards = computed(() =>
-      landing.surfaces.map(s => ({ ...s, rules: rules.byFamily[s.family] ?? [] }))
-    )
+    const surfaceCards = computed(() => landing.surfaces.map(s => ({ ...s, rules: rules.byFamily[s.family] ?? [] })))
 
     const ruleCount = computed(() => rules.list.length)
 
-    const heading = computed(() =>
-      `<strong>${surfaceCards.value.length}</strong> rule families. <em>${ruleCount.value}</em> rules.`
+    const heading = computed(
+      () => `<strong>${surfaceCards.value.length}</strong> rule families. <em>${ruleCount.value}</em> rules.`
     )
 
-    const trackRef      = shallowRef<HTMLElement | null>(null)
-    const viewportRef   = shallowRef<HTMLElement | null>(null)
+    const trackRef = shallowRef<HTMLElement | null>(null)
+    const viewportRef = shallowRef<HTMLElement | null>(null)
     const reducedMotion = useReducedMotion()
 
     const { fits, halfWidth } = useCarouselMeasurement(trackRef, viewportRef, () => surfaceCards.value.length)
     const { offset, onPointerLeave, onPointerMove } = useCarouselVelocity(viewportRef, halfWidth, fits, {
-      baseSpeedPxPerSec : BASE_SPEED_PX_PER_SEC,
-      edgeMarginPx      : EDGE_MARGIN_PX,
-      magnetGain        : MAGNET_GAIN,
-      maxPullPxPerSec   : MAX_PULL_PX_PER_SEC,
+      baseSpeedPxPerSec: BASE_SPEED_PX_PER_SEC,
+      edgeMarginPx: EDGE_MARGIN_PX,
+      magnetGain: MAGNET_GAIN,
+      maxPullPxPerSec: MAX_PULL_PX_PER_SEC,
       reducedMotion
     })
 
@@ -85,7 +83,9 @@ export const Surfaces = defineComponent({
             <a
               class="mt-18 inline-flex items-center rounded-sm border-1 border-divider bg-bg-soft px-12 py-4 kicker text-text-2 transition-colors hover:border-brand-1 hover:bg-bg hover:text-brand-1 focus-visible:border-brand-1 focus-visible:bg-bg focus-visible:text-brand-1"
               href="/rules/"
-            >All rules</a>
+            >
+              All rules
+            </a>
           )
         }}
       </LandingSection>

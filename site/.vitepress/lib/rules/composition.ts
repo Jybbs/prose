@@ -1,16 +1,16 @@
 import path from 'node:path'
 
 import { COMPOSITION_RULE } from '../fixtures/entry.ts'
-import * as walker          from '../fixtures/walker.ts'
+import * as walker from '../fixtures/walker.ts'
 
 export interface CompositionCase {
-  case  : string
-  rules : readonly string[]
+  case: string
+  rules: readonly string[]
 }
 
 export interface CompositionData {
-  byRule : Record<string, readonly string[]>
-  cases  : readonly CompositionCase[]
+  byRule: Record<string, readonly string[]>
+  cases: readonly CompositionCase[]
 }
 
 // Inverts the per-case rule list, each rule's cases holding the order the
@@ -34,7 +34,7 @@ export function readCompositionCases(dir: string): CompositionCase[] {
   const cases: CompositionCase[] = []
   for (const caseName of walker.subdirNames(dir)) {
     const caseDir = path.join(dir, caseName)
-    const rules   = walker.readCaseConfig(path.join(caseDir, walker.INPUT_FILE)).harness?.rules
+    const rules = walker.readCaseConfig(path.join(caseDir, walker.INPUT_FILE)).harness?.rules
     if (rules === undefined) {
       throw new Error(`composition: ${caseName}/${walker.CONFIG_FILE} missing [harness].rules`)
     }

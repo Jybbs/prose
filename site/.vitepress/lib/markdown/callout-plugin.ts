@@ -4,10 +4,10 @@ import type { MarkdownIt } from 'markdown-it'
 // its margin, a section mark for a tip, a pilcrow for an info, and a dagger
 // for a warning or a danger.
 export const KINDS = {
-  danger  : { label: 'Danger',  mark: '†' },
-  info    : { label: 'Info',    mark: '¶' },
-  tip     : { label: 'Tip',     mark: '§' },
-  warning : { label: 'Warning', mark: '†' }
+  danger: { label: 'Danger', mark: '†' },
+  info: { label: 'Info', mark: '¶' },
+  tip: { label: 'Tip', mark: '§' },
+  warning: { label: 'Warning', mark: '†' }
 } as const
 
 // Opens each callout on one line of its kind word, a middle dot, and the title
@@ -19,17 +19,21 @@ export function calloutPlugin(md: MarkdownIt): void {
   for (const [kind, { label, mark }] of Object.entries(KINDS)) {
     md.renderer.rules[`container_${kind}_open`] = (tokens, idx, _options, env) => {
       const token = tokens[idx]!
-      const info  = token.info.trim().slice(kind.length).trim()
-      const title = info && md.renderInline(info, {
-        frontmatter : env?.frontmatter,
-        references  : env?.references
-      })
+      const info = token.info.trim().slice(kind.length).trim()
+      const title =
+        info &&
+        md.renderInline(info, {
+          frontmatter: env?.frontmatter,
+          references: env?.references
+        })
       token.attrJoin('class', `${kind} custom-block`)
-      return `<div ${md.renderer.renderAttrs(token).trim()}><p class="custom-block-title">`
-           + `<span class="callout-mark" aria-hidden="true">${mark}</span>`
-           + `<span class="callout-kind">${label}</span>`
-           + (title && `<span class="middle-dot" aria-hidden="true">·</span><span class="callout-title">${title}</span>`)
-           + '</p>\n'
+      return (
+        `<div ${md.renderer.renderAttrs(token).trim()}><p class="custom-block-title">` +
+        `<span class="callout-mark" aria-hidden="true">${mark}</span>` +
+        `<span class="callout-kind">${label}</span>` +
+        (title && `<span class="middle-dot" aria-hidden="true">·</span><span class="callout-title">${title}</span>`) +
+        '</p>\n'
+      )
     }
   }
 }

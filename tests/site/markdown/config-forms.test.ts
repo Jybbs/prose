@@ -1,16 +1,19 @@
 import { createMarkdownRenderer } from 'vitepress'
 
 import { configFormsPlugin, pyprojectForm } from '../../../site/.vitepress/lib/markdown/config-forms-plugin'
-import { pagesDir }                         from '../../../site/.vitepress/lib/shared/paths'
+import { pagesDir } from '../../../site/.vitepress/lib/shared/paths'
 
 const md = await createMarkdownRenderer(pagesDir(import.meta.url), {
-  config: renderer => { renderer.use(configFormsPlugin) }
+  config: renderer => {
+    renderer.use(configFormsPlugin)
+  }
 })
 
 describe('pyprojectForm', () => {
   it('opens root keys under `[tool.prose]` and prefixes every table header', () => {
-    expect(pyprojectForm('a = 1\n\n[rules]\nb = false\n\n[[overrides]]\npaths = ["x"]\n'))
-      .toBe('[tool.prose]\na = 1\n\n[tool.prose.rules]\nb = false\n\n[[tool.prose.overrides]]\npaths = ["x"]')
+    expect(pyprojectForm('a = 1\n\n[rules]\nb = false\n\n[[overrides]]\npaths = ["x"]\n')).toBe(
+      '[tool.prose]\na = 1\n\n[tool.prose.rules]\nb = false\n\n[[tool.prose.overrides]]\npaths = ["x"]'
+    )
   })
 
   it('adds no root header to a body opening on a table', () => {
@@ -22,8 +25,9 @@ describe('pyprojectForm', () => {
   })
 
   it('prefixes an indented header and leaves a value line opening on `[` as written', () => {
-    expect(pyprojectForm('[rules]\n  [rules.align-equals]\nfirst-party = [\n["a", "b"],\n]'))
-      .toBe('[tool.prose.rules]\n  [tool.prose.rules.align-equals]\nfirst-party = [\n["a", "b"],\n]')
+    expect(pyprojectForm('[rules]\n  [rules.align-equals]\nfirst-party = [\n["a", "b"],\n]')).toBe(
+      '[tool.prose.rules]\n  [tool.prose.rules.align-equals]\nfirst-party = [\n["a", "b"],\n]'
+    )
   })
 })
 

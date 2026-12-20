@@ -1,33 +1,33 @@
 import { defineComponent, shallowRef, Transition } from 'vue'
-import type { PropType }                           from 'vue'
+import type { PropType } from 'vue'
 
-import { PORT_WORDS, type Port }              from '../../../lib/architecture/ports'
-import { useGlideWash }                       from '../../../lib/composables/use-glide-wash'
+import { PORT_WORDS, type Port } from '../../../lib/architecture/ports'
+import { useGlideWash } from '../../../lib/composables/use-glide-wash'
 import type { PrimitiveLayer, PrimitiveSlug } from '../../../lib/shared/registries'
-import { primitiveRoute }                     from '../../../lib/shared/routes'
+import { primitiveRoute } from '../../../lib/shared/routes'
 
 interface BandEntry {
-  layer : PrimitiveLayer
-  name  : string
-  slug  : PrimitiveSlug
+  layer: PrimitiveLayer
+  name: string
+  slug: PrimitiveSlug
 }
 
 interface Band {
-  entries : readonly BandEntry[]
-  key     : PrimitiveLayer
-  numeral : string
+  entries: readonly BandEntry[]
+  key: PrimitiveLayer
+  numeral: string
 }
 
 export const PrimitivesCompositionGrid = defineComponent({
-  name  : 'PrimitivesCompositionGrid',
-  props : {
-    bands   : { required: true, type: Array as PropType<readonly Band[]> },
-    focused : { required: true, type: null as unknown as PropType<PrimitiveSlug | null> },
-    ports   : { required: true, type: Map as PropType<ReadonlyMap<string, Port>> }
+  name: 'PrimitivesCompositionGrid',
+  props: {
+    bands: { required: true, type: Array as PropType<readonly Band[]> },
+    focused: { required: true, type: null as unknown as PropType<PrimitiveSlug | null> },
+    ports: { required: true, type: Map as PropType<ReadonlyMap<string, Port>> }
   },
-  emits : {
-    blur  : () => true,
-    focus : (slug: PrimitiveSlug) => typeof slug === 'string'
+  emits: {
+    blur: () => true,
+    focus: (slug: PrimitiveSlug) => typeof slug === 'string'
   },
   setup(props, { emit }) {
     function tileState(slug: PrimitiveSlug): 'active' | 'related' | 'mute' | 'idle' {
@@ -56,7 +56,9 @@ export const PrimitivesCompositionGrid = defineComponent({
                 <span
                   aria-hidden="true"
                   class="font-display text-1-5rem leading-none font-500 text-layer-ink italic select-none"
-                >{band.numeral}</span>
+                >
+                  {band.numeral}
+                </span>
               </span>
               <span class="band-name">{band.key}</span>
               <span aria-hidden="true" class="hairline" />
@@ -86,16 +88,17 @@ export const PrimitivesCompositionGrid = defineComponent({
                     leaveToClass="opacity-0"
                   >
                     {{
-                      default: () => (
+                      default: () =>
                         tileState(entry.slug) === 'related' && (
-                            <span
-                              aria-hidden="true"
-                              class="absolute -top-7 left-6 z-3 port-tab bg-layer-ink"
-                              data-dir={props.ports.get(entry.slug)}
-                              key={props.ports.get(entry.slug)}
-                            >{PORT_WORDS[props.ports.get(entry.slug)!]}</span>
-                          )
-                      )
+                          <span
+                            aria-hidden="true"
+                            class="absolute -top-7 left-6 z-3 port-tab bg-layer-ink"
+                            data-dir={props.ports.get(entry.slug)}
+                            key={props.ports.get(entry.slug)}
+                          >
+                            {PORT_WORDS[props.ports.get(entry.slug)!]}
+                          </span>
+                        )
                     }}
                   </Transition>
                 </li>

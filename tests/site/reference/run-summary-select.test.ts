@@ -8,9 +8,10 @@ const options = [
   { id: 'b', mono: 'BB' }
 ]
 
-const mountSelect = (modelValue: string) => mount(RunSummarySelect, {
-  props: { label: 'Verbosity', modelValue, options }
-})
+const mountSelect = (modelValue: string) =>
+  mount(RunSummarySelect, {
+    props: { label: 'Verbosity', modelValue, options }
+  })
 
 describe('RunSummarySelect', () => {
   it('wires the label onto the trigger and the listbox', () => {

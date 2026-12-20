@@ -1,4 +1,4 @@
-import { h }                      from 'vue'
+import { h } from 'vue'
 import type { VNode, VNodeChild } from 'vue'
 
 import type { Emblem, Fit, Motif } from '../../lib/shared/emblems.ts'
@@ -8,19 +8,19 @@ import type { Emblem, Fit, Motif } from '../../lib/shared/emblems.ts'
 // turbulence, so a stroke crossing the diagonal widens like a broad nib's. A
 // small drawing takes one 1.8-unit stroke, its heavy strokes 2.5 units.
 export const NIB = {
-  jitter : { baseFrequency: 0.7, numOctaves: 2, scale: 0.35, seed: 4, seedStep: 17 },
-  large  : [-0.55, -0.28, 0, 0.28, 0.55],
-  sizes  : { large: 22 },
-  small  : [-0.6, -0.3, 0, 0.3, 0.6],
-  stroke : { heavy: 2.5, nib: 0.62, small: 1.8 }
+  jitter: { baseFrequency: 0.7, numOctaves: 2, scale: 0.35, seed: 4, seedStep: 17 },
+  large: [-0.55, -0.28, 0, 0.28, 0.55],
+  sizes: { large: 22 },
+  small: [-0.6, -0.3, 0, 0.3, 0.6],
+  stroke: { heavy: 2.5, nib: 0.62, small: 1.8 }
 } as const
 
 // Sets the round, unfilled stroke every drawing takes in the ink color.
 export const STROKE = {
-  'fill'            : 'none',
-  'stroke'          : 'currentColor',
-  'stroke-linecap'  : 'round',
-  'stroke-linejoin' : 'round'
+  fill: 'none',
+  stroke: 'currentColor',
+  'stroke-linecap': 'round',
+  'stroke-linejoin': 'round'
 } as const
 
 type NibSize = 'large' | 'small'
@@ -34,7 +34,9 @@ export function diagonal(fit: Fit, offset: number): string {
 // Scales `drawing` into the badge box `fit` sets, stroking it `units` wide at
 // that scale.
 export function fitted(fit: Fit, units: number, drawing: VNodeChild): VNode {
-  return h('g', { transform: fitTransform(fit) }, [h('g', { ...STROKE, 'stroke-width': perScale(fit, units) }, [drawing])])
+  return h('g', { transform: fitTransform(fit) }, [
+    h('g', { ...STROKE, 'stroke-width': perScale(fit, units) }, [drawing])
+  ])
 }
 
 export function fitTransform(fit: Fit): string {
@@ -45,8 +47,10 @@ export function fitTransform(fit: Fit): string {
 // markdown rule emits where no component mounts.
 export function nibBadgeHtml(emblem: Emblem, px: number, label?: string): string {
   const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'
-  return `<svg class="nib-badge" width="${px}" height="${px}" viewBox="0 0 24 24" ${a11y}>`
-    + `<use href="#${nibId(emblem.motif, nibSize(px))}"></use></svg>`
+  return (
+    `<svg class="nib-badge" width="${px}" height="${px}" viewBox="0 0 24 24" ${a11y}>` +
+    `<use href="#${nibId(emblem.motif, nibSize(px))}"></use></svg>`
+  )
 }
 
 // Names each element the sprite declares for a motif, the two symbols a badge

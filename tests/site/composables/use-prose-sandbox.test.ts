@@ -1,19 +1,19 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils'
-import { effectScope }     from 'vue'
+import { effectScope } from 'vue'
 
-import { useProseSandbox }                        from '../../../site/.vitepress/lib/composables/use-prose-sandbox'
+import { useProseSandbox } from '../../../site/.vitepress/lib/composables/use-prose-sandbox'
 import type { ProseSandbox, ProseSandboxOptions } from '../../../site/.vitepress/lib/composables/use-prose-sandbox'
-import type { LintFinding }                       from '../../../site/.vitepress/lib/fixtures/lint-findings'
-import type { SandboxSchema }                     from '../../../site/.vitepress/lib/sandbox/config-schema.data'
-import type { ProseFormat, ProseWasm }            from '../../../site/.vitepress/lib/sandbox/load-module'
-import type { SandboxCase }                       from '../../../site/.vitepress/lib/sandbox/pool.data'
-import { encodeShare }                            from '../../../site/.vitepress/lib/sandbox/share-link'
-import { mountSetup }                             from '../dom'
-import { supportTest }                            from '../support'
+import type { LintFinding } from '../../../site/.vitepress/lib/fixtures/lint-findings'
+import type { SandboxSchema } from '../../../site/.vitepress/lib/sandbox/config-schema.data'
+import type { ProseFormat, ProseWasm } from '../../../site/.vitepress/lib/sandbox/load-module'
+import type { SandboxCase } from '../../../site/.vitepress/lib/sandbox/pool.data'
+import { encodeShare } from '../../../site/.vitepress/lib/sandbox/share-link'
+import { mountSetup } from '../dom'
+import { supportTest } from '../support'
 
 type Formatter = ProseWasm['format']
-type Loader    = () => Promise<ProseWasm>
+type Loader = () => Promise<ProseWasm>
 
 const STORAGE_KEY = 'prose-sandbox'
 
@@ -22,26 +22,34 @@ const STORAGE_KEY = 'prose-sandbox'
 function memoryStorage(): Storage {
   const map = new Map<string, string>()
   return {
-    clear      : () => { map.clear() },
-    getItem    : key => map.get(key) ?? null,
-    key        : index => [...map.keys()][index] ?? null,
-    get length() { return map.size },
-    removeItem : key => { map.delete(key) },
-    setItem    : (key, value) => { map.set(key, value) }
+    clear: () => {
+      map.clear()
+    },
+    getItem: key => map.get(key) ?? null,
+    key: index => [...map.keys()][index] ?? null,
+    get length() {
+      return map.size
+    },
+    removeItem: key => {
+      map.delete(key)
+    },
+    setItem: (key, value) => {
+      map.set(key, value)
+    }
   } as Storage
 }
 
 const SCHEMA: SandboxSchema = {
-  codeLineLength : 88,
+  codeLineLength: 88,
   lengths: [
-    { default: 88, key: 'code-line-length',      label: 'Code' },
+    { default: 88, key: 'code-line-length', label: 'Code' },
     { default: 76, key: 'docstring-line-length', label: 'Docstring' }
   ],
   rules: [
     {
-      family : 'alignment',
-      slug   : 'align-equals',
-      facets : [
+      family: 'alignment',
+      slug: 'align-equals',
+      facets: [
         { default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' },
         { default: 16, hintHtml: 'The width-spread budget.', key: 'max-shift', kind: 'int', label: 'Max Shift' },
         { default: true, hintHtml: '', key: 'condense', kind: 'bool', label: 'Condense' },
@@ -49,9 +57,9 @@ const SCHEMA: SandboxSchema = {
       ]
     },
     {
-      family : 'formatting',
-      slug   : 'space-statements',
-      facets : [{ default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' }]
+      family: 'formatting',
+      slug: 'space-statements',
+      facets: [{ default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' }]
     }
   ]
 }
@@ -61,28 +69,37 @@ const CASES: readonly SandboxCase[] = [
   { id: 'b', source: 'seed b', title: 'Case B' }
 ]
 
-const ENABLED   = SCHEMA.rules[0].facets[0]
+const ENABLED = SCHEMA.rules[0].facets[0]
 const MAX_SHIFT = SCHEMA.rules[0].facets[1]
 
 const NOTICES = ['warning: unknown key `no-such-key` in [tool.prose]']
 
 const FINDING: LintFinding = {
-  code: 'x', end_location: { column: 1, row: 1 }, location: { column: 1, row: 1 }, message: 'm'
+  code: 'x',
+  end_location: { column: 1, row: 1 },
+  location: { column: 1, row: 1 },
+  message: 'm'
 }
 
 const record = (overrides: Partial<ProseFormat> = {}): ProseFormat => ({
-  config_notices : [],
-  diagnostics    : [],
-  fired_rules    : [],
-  formatted      : 'OUT',
-  unstable_rules : [],
+  config_notices: [],
+  diagnostics: [],
+  fired_rules: [],
+  formatted: 'OUT',
+  unstable_rules: [],
   ...overrides
 })
 
-const formatting = (overrides: Partial<ProseFormat> = {}): Formatter => () => record(overrides)
+const formatting =
+  (overrides: Partial<ProseFormat> = {}): Formatter =>
+  () =>
+    record(overrides)
 
-const moduleWith = (format: Formatter, reset = () => {}): ProseWasm =>
-  ({ __wbg_reset_state: reset, default: () => Promise.resolve(), format })
+const moduleWith = (format: Formatter, reset = () => {}): ProseWasm => ({
+  __wbg_reset_state: reset,
+  default: () => Promise.resolve(),
+  format
+})
 
 const okLoader: Loader = () => Promise.resolve(moduleWith(formatting()))
 
@@ -95,11 +112,13 @@ describe('useProseSandbox', () => {
     window.history.replaceState(null, '', window.location.pathname)
   })
 
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('starts on a picked case and reports the formatted output', async () => {
     const load = vi.fn<Loader>(okLoader)
-    const api  = sandbox(load, { pick: () => 1 })
+    const api = sandbox(load, { pick: () => 1 })
     await api.start()
     expect(api.source.value).toBe('seed b')
     expect(api.formatted.value).toBe('OUT')
@@ -109,7 +128,7 @@ describe('useProseSandbox', () => {
 
   it('loads the module once and reuses it across runs', async () => {
     const load = vi.fn<Loader>(okLoader)
-    const api  = sandbox(load)
+    const api = sandbox(load)
     await api.start()
     await api.start()
     expect(load).toHaveBeenCalledOnce()
@@ -117,7 +136,7 @@ describe('useProseSandbox', () => {
 
   it('shares one instantiation across concurrent cold formats', async () => {
     const load = vi.fn<Loader>(okLoader)
-    const api  = sandbox(load)
+    const api = sandbox(load)
     await Promise.all([api.start(), api.start()])
     expect(load).toHaveBeenCalledOnce()
   })
@@ -168,10 +187,11 @@ describe('useProseSandbox', () => {
     // Only the `max-shift = 1` extreme changes the output, so the int facet
     // has impact, the flipped bool does not, and the unprobeable string list
     // fails open.
-    const format: Formatter = config => record({
-      fired_rules : ['align-equals', 'space-statements'],
-      formatted   : config.includes('max-shift = 1') ? 'SHIFTED' : 'OUT'
-    })
+    const format: Formatter = config =>
+      record({
+        fired_rules: ['align-equals', 'space-statements'],
+        formatted: config.includes('max-shift = 1') ? 'SHIFTED' : 'OUT'
+      })
     const api = sandbox(() => Promise.resolve(moduleWith(format)))
     await api.start()
     await vi.waitFor(() => {
@@ -181,10 +201,11 @@ describe('useProseSandbox', () => {
   })
 
   it('counts a bool facet as impactful when its flip changes the findings', async () => {
-    const format: Formatter = config => record({
-      diagnostics : config.includes('condense = false') ? [FINDING] : [],
-      fired_rules : ['align-equals']
-    })
+    const format: Formatter = config =>
+      record({
+        diagnostics: config.includes('condense = false') ? [FINDING] : [],
+        fired_rules: ['align-equals']
+      })
     const api = sandbox(() => Promise.resolve(moduleWith(format)))
     await api.start()
     await expect.poll(() => api.facetImpact.value['align-equals']).toContain('condense')
@@ -227,10 +248,10 @@ describe('useProseSandbox', () => {
 
   it('caches the probe results per source and replays them without new runs', async () => {
     const format = vi.fn<Formatter>((config, src) =>
-      record({ fired_rules: src === 'seed a' ? ['align-equals'] : ['space-statements'] }))
+      record({ fired_rules: src === 'seed a' ? ['align-equals'] : ['space-statements'] })
+    )
     const api = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 5 })
-    const probeRuns = () =>
-      format.mock.calls.filter(call => call[0].includes('align-equals')).length
+    const probeRuns = () => format.mock.calls.filter(call => call[0].includes('align-equals')).length
     await api.start()
     await expect.poll(() => api.facetImpact.value['align-equals']).toBeDefined()
     const initialProbes = probeRuns()
@@ -244,7 +265,12 @@ describe('useProseSandbox', () => {
 
   it('surfaces a parse or config error and keeps the instance', async () => {
     const load = vi.fn<Loader>(() =>
-      Promise.resolve(moduleWith(() => { throw new Error('no parse') })))
+      Promise.resolve(
+        moduleWith(() => {
+          throw new Error('no parse')
+        })
+      )
+    )
     const api = sandbox(load)
     await api.start()
     expect(api.error.value).toBe('no parse')
@@ -253,7 +279,12 @@ describe('useProseSandbox', () => {
   })
 
   it('renders a non-Error throw as its string form', async () => {
-    const load: Loader = () => Promise.resolve(moduleWith(() => { throw 'raw failure' }))
+    const load: Loader = () =>
+      Promise.resolve(
+        moduleWith(() => {
+          throw 'raw failure'
+        })
+      )
     const api = sandbox(load)
     await api.start()
     expect(api.error.value).toBe('raw failure')
@@ -268,13 +299,15 @@ describe('useProseSandbox', () => {
 
   it('recovers from a panic trap by resetting the instance in place', async () => {
     let trapped = true
-    const reset = vi.fn<() => void>(() => { trapped = false })
-    const wasm  = moduleWith(() => {
+    const reset = vi.fn<() => void>(() => {
+      trapped = false
+    })
+    const wasm = moduleWith(() => {
       if (trapped) throw new WebAssembly.RuntimeError('unreachable')
       return record({ formatted: 'RECOVERED' })
     }, reset)
     const load = vi.fn<Loader>(() => Promise.resolve(wasm))
-    const api  = sandbox(load)
+    const api = sandbox(load)
     await api.start()
     expect(api.error.value).toMatch(/internal error/)
     expect(reset).toHaveBeenCalledOnce()
@@ -305,15 +338,13 @@ describe('useProseSandbox', () => {
 
   it('stays on the only case when the pool holds one', () => {
     const single = [{ id: 'x', source: 'lone', title: 'Only' }]
-    const api = mountSetup(() =>
-      useProseSandbox({ cases: single, schema: SCHEMA, load: okLoader }))
+    const api = mountSetup(() => useProseSandbox({ cases: single, schema: SCHEMA, load: okLoader }))
     api.refresh()
     expect(api.source.value).toBe('lone')
   })
 
   it('the default picker lands on a real, different case', () => {
-    const api = mountSetup(() =>
-      useProseSandbox({ cases: CASES, schema: SCHEMA, load: okLoader }))
+    const api = mountSetup(() => useProseSandbox({ cases: CASES, schema: SCHEMA, load: okLoader }))
     const before = api.source.value
     api.refresh()
     expect(CASES.map(c => c.source)).toContain(api.source.value)
@@ -406,8 +437,8 @@ describe('useProseSandbox', () => {
   it('debounces rapid edits into a single format', async () => {
     vi.useFakeTimers()
     const format = vi.fn<Formatter>(formatting())
-    const load   = vi.fn<Loader>(() => Promise.resolve(moduleWith(format)))
-    const api    = sandbox(load, { debounceMs: 50 })
+    const load = vi.fn<Loader>(() => Promise.resolve(moduleWith(format)))
+    const api = sandbox(load, { debounceMs: 50 })
     api.source.value = 'a'
     api.source.value = 'ab'
     api.source.value = 'abc'
@@ -422,14 +453,14 @@ describe('useProseSandbox', () => {
   it('drops a debounced format still queued when the sandbox unmounts', async () => {
     vi.useFakeTimers()
     const format = vi.fn<Formatter>(formatting())
-    const scope  = effectScope()
+    const scope = effectScope()
     scope.run(() => {
       useProseSandbox({
-        cases      : CASES,
-        debounceMs : 50,
-        load       : () => Promise.resolve(moduleWith(format)),
-        pick       : () => 0,
-        schema     : SCHEMA
+        cases: CASES,
+        debounceMs: 50,
+        load: () => Promise.resolve(moduleWith(format)),
+        pick: () => 0,
+        schema: SCHEMA
       }).source.value = 'edited'
     })
     await flushPromises()
@@ -442,7 +473,7 @@ describe('useProseSandbox', () => {
   it('formats a rule toggle without waiting out the typing debounce', async () => {
     vi.useFakeTimers()
     const format = vi.fn<Formatter>(formatting())
-    const api    = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
+    const api = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
     api.setFacet('align-equals', ENABLED, false)
     api.setFacet('space-statements', SCHEMA.rules[1].facets[0], false)
     await flushPromises()
@@ -456,7 +487,7 @@ describe('useProseSandbox', () => {
   it('formats a drawn example without waiting out the typing debounce', async () => {
     vi.useFakeTimers()
     const format = vi.fn<Formatter>(formatting())
-    const api    = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
+    const api = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
     api.refresh()
     await flushPromises()
     expect(format).toHaveBeenCalledOnce()
@@ -466,11 +497,10 @@ describe('useProseSandbox', () => {
   it('skips the debounced re-format over the pair the toggle already published', async () => {
     vi.useFakeTimers()
     const format = vi.fn<Formatter>(formatting({ diagnostics: [FINDING] }))
-    const api    = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
+    const api = sandbox(() => Promise.resolve(moduleWith(format)), { debounceMs: 250 })
     api.setFacet('align-equals', ENABLED, false)
     await flushPromises()
-    const displayRuns = () => format.mock.calls
-      .filter(call => call[0].includes('align-equals = false')).length
+    const displayRuns = () => format.mock.calls.filter(call => call[0].includes('align-equals = false')).length
     expect(displayRuns()).toBe(1)
     const findings = api.diagnostics.value
     await vi.advanceTimersByTimeAsync(250)
@@ -552,10 +582,7 @@ describe('useProseSandbox', () => {
   })
 
   it('tolerates a corrupt saved config without throwing', async () => {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ configToml: 'not = = valid [', source: 'saved source' })
-    )
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ configToml: 'not = = valid [', source: 'saved source' }))
     const api = sandbox(okLoader)
     await api.start()
     expect(api.source.value).toBe('saved source')

@@ -1,26 +1,26 @@
 import { computed, defineComponent, useId, useModel } from 'vue'
-import type { PropType }                             from 'vue'
+import type { PropType } from 'vue'
 
-import { Slider }           from '../../../kit'
+import { Slider } from '../../../kit'
 import type { SliderScope } from '../../../kit'
 
 import type { FixtureGauge } from '../../../lib/fixtures/entry'
-import * as gauge            from '../../../lib/fixtures/gauge'
+import * as gauge from '../../../lib/fixtures/gauge'
 
 // Steps one numeric setting along a ruler, a taller tick standing at each value
 // where the case's output changes and a hollow diamond at the setting's default.
 export const SettingGauge = defineComponent({
-  name  : 'SettingGauge',
-  props : {
-    gauge      : { required: true, type: Object as PropType<FixtureGauge> },
-    modelValue : { required: true, type: Number }
+  name: 'SettingGauge',
+  props: {
+    gauge: { required: true, type: Object as PropType<FixtureGauge> },
+    modelValue: { required: true, type: Number }
   },
-  emits : { 'update:modelValue': (value: number) => typeof value === 'number' },
+  emits: { 'update:modelValue': (value: number) => typeof value === 'number' },
   setup(props) {
     const trackId = useId()
-    const value   = useModel(props, 'modelValue')
+    const value = useModel(props, 'modelValue')
 
-    const last  = computed(() => props.gauge.steps.length - 1)
+    const last = computed(() => props.gauge.steps.length - 1)
     const marks = computed(() => [0, props.gauge.default, last.value])
     const ticks = computed(() => gauge.gaugeTicks(props.gauge.steps))
 
@@ -46,7 +46,9 @@ export const SettingGauge = defineComponent({
             data-end={at === 0 ? 'start' : at === marks.value.length - 1 ? 'end' : undefined}
             key={mark}
             style={{ left: pct(mark) }}
-          >{mark}</span>
+          >
+            {mark}
+          </span>
         ))}
         <Slider
           control={trackId}
@@ -54,7 +56,9 @@ export const SettingGauge = defineComponent({
           max={last.value}
           min={0}
           modelValue={value.value}
-          onChange={next => { value.value = next }}
+          onChange={next => {
+            value.value = next
+          }}
         >
           {{
             default: ({ thumb }: SliderScope) => (
@@ -63,7 +67,10 @@ export const SettingGauge = defineComponent({
                 class="fixture-gauge-stop pin-to-pct group absolute top-0 w-0 cursor-ew-resize touch-none outline-none"
                 style={{ '--pct': gauge.gaugePct(props.gauge.steps, value.value) }}
               >
-                <span aria-hidden="true" class="fixture-gauge-marker absolute bottom-0 w-1 bg-text-2 group-hover:bg-text-1" />
+                <span
+                  aria-hidden="true"
+                  class="fixture-gauge-marker absolute bottom-0 w-1 bg-text-2 group-hover:bg-text-1"
+                />
                 <span class="fixture-gauge-chip clamp-to-pct ruler-chip top-0 left-0 group-focus-visible:focus-ring absolute group-hover:border-text-2">
                   <span class="font-mono text-meta tracking-0-05em text-text-2">{props.gauge.setting}</span>
                   <span class="font-mono text-0-68rem tabular-nums text-text-1">{value.value}</span>

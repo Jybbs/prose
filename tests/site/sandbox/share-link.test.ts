@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import * as shareLink       from '../../../site/.vitepress/lib/sandbox/share-link'
+import * as shareLink from '../../../site/.vitepress/lib/sandbox/share-link'
 import type { SharedState } from '../../../site/.vitepress/lib/sandbox/share-link'
 
 describe('share-link', () => {
@@ -26,7 +26,7 @@ describe('share-link', () => {
   })
 
   it('rejects a seeded payload whose configToml is not a string', async () => {
-    const state   = { configToml: 7, source: 'x = 1\n' } as unknown as SharedState
+    const state = { configToml: 7, source: 'x = 1\n' } as unknown as SharedState
     const payload = await shareLink.encodeShare(state)
     await expect(shareLink.decodeShare(`${shareLink.HASH_PREFIX}${payload}`)).resolves.toBeNull()
   })
@@ -39,16 +39,15 @@ describe('share-link', () => {
 // Removes a platform method for one case, which sends the encoder's and the
 // decoder's feature test down its missing branch.
 async function withoutMethod<T extends object>(
-  owner : T,
-  key   : keyof T & string,
-  run   : () => Promise<unknown>
+  owner: T,
+  key: keyof T & string,
+  run: () => Promise<unknown>
 ): Promise<unknown> {
   const held = owner[key]
   Reflect.deleteProperty(owner, key)
   try {
     return await run()
-  }
-  finally {
+  } finally {
     Object.defineProperty(owner, key, { configurable: true, value: held, writable: true })
   }
 }

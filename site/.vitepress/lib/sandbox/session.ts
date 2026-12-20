@@ -1,8 +1,8 @@
-import { sectionRoute }     from '../shared/routes'
+import { sectionRoute } from '../shared/routes'
 import type { SandboxCase } from './pool.data'
-import * as shareLink       from './share-link'
+import * as shareLink from './share-link'
 
-export type SavedSession = { configToml: string, source: string }
+export type SavedSession = { configToml: string; source: string }
 
 export const STORAGE_KEY = 'prose-sandbox'
 
@@ -36,14 +36,8 @@ export async function sharedSeed(cases: readonly SandboxCase[]): Promise<SavedSe
 
 // Builds a link reproducing the current session, compact when the source is an
 // untouched pool case, leaving the address bar itself alone.
-export function shareUrl(
-  cases      : readonly SandboxCase[],
-  configToml : string,
-  source     : string
-): Promise<string | null> {
+export function shareUrl(cases: readonly SandboxCase[], configToml: string, source: string): Promise<string | null> {
   if (typeof window === 'undefined') return Promise.resolve(null)
   const match = cases.find(entry => entry.source === source)
-  return hashUrl(
-    window.location.href.split('#')[0],
-    match ? { case: match.id, configToml } : { configToml, source })
+  return hashUrl(window.location.href.split('#')[0], match ? { case: match.id, configToml } : { configToml, source })
 }

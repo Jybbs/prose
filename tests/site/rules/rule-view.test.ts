@@ -2,16 +2,16 @@ import * as ruleView from '../../../site/.vitepress/lib/rules/rule-view'
 
 vi.mock('../../../site/.vitepress/lib/rules/composition.data', () => ({
   data: {
-    byRule : { 'align-equals': ['alpha_case', 'beta_case'] },
-    cases  : [{ case: 'alpha_case' }, { case: 'beta_case' }, { case: 'gamma_case' }]
+    byRule: { 'align-equals': ['alpha_case', 'beta_case'] },
+    cases: [{ case: 'alpha_case' }, { case: 'beta_case' }, { case: 'gamma_case' }]
   }
 }))
 
 vi.mock('../../../site/.vitepress/lib/rules/rule-fixtures.data', () => ({
   data: {
     align_equals: {
-      canonical : 'basic_run',
-      examples  : ['nested', 'deep']
+      canonical: 'basic_run',
+      examples: ['nested', 'deep']
     }
   }
 }))
@@ -19,8 +19,9 @@ vi.mock('../../../site/.vitepress/lib/rules/rule-fixtures.data', () => ({
 const cardCases = (frontmatter: Record<string, unknown>, rule?: string): string[] =>
   ruleView.pageCompositionCases(frontmatter, rule).map(entry => entry.case)
 
-const exampleCases = (frontmatter: Record<string, unknown>): string[] =>
-  [...ruleView.pageExamples(frontmatter, 'align_equals')]
+const exampleCases = (frontmatter: Record<string, unknown>): string[] => [
+  ...ruleView.pageExamples(frontmatter, 'align_equals')
+]
 
 describe('casesForRule', () => {
   it('resolves a fixture directory name to its kebab-case slug', () => {
@@ -35,14 +36,13 @@ describe('casesForRule', () => {
 describe('fixturesForRule', () => {
   it('returns the canonical case and examples registered for a rule', () => {
     expect(ruleView.fixturesForRule('align_equals')).toStrictEqual({
-      canonical : 'basic_run',
-      examples  : ['nested', 'deep']
+      canonical: 'basic_run',
+      examples: ['nested', 'deep']
     })
   })
 
   it('names the unregistered rule when the lookup misses', () => {
-    expect(() => ruleView.fixturesForRule('align-equals'))
-      .toThrow(/Rule "align-equals" not registered/)
+    expect(() => ruleView.fixturesForRule('align-equals')).toThrow(/Rule "align-equals" not registered/)
   })
 })
 
@@ -62,8 +62,10 @@ describe('pageCompositionCases', () => {
   })
 
   it('keeps a case whose name an inline embed of another rule shares', () => {
-    expect(cardCases({ inlineFixtures: ['align_equals/beta_case'] }, 'align_equals'))
-      .toStrictEqual(['alpha_case', 'beta_case'])
+    expect(cardCases({ inlineFixtures: ['align_equals/beta_case'] }, 'align_equals')).toStrictEqual([
+      'alpha_case',
+      'beta_case'
+    ])
   })
 })
 
@@ -77,7 +79,6 @@ describe('pageExamples', () => {
   })
 
   it('keeps an example whose name an inline embed of another rule shares', () => {
-    expect(exampleCases({ inlineFixtures: ['composition/nested'] }))
-      .toStrictEqual(['nested', 'deep'])
+    expect(exampleCases({ inlineFixtures: ['composition/nested'] })).toStrictEqual(['nested', 'deep'])
   })
 })

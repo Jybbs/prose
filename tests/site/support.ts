@@ -1,52 +1,55 @@
-import fs   from 'node:fs'
-import os   from 'node:os'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
-import { parse as parseCss, type Root }    from 'postcss'
+import { parse as parseCss, type Root } from 'postcss'
 import { test as base, type MockInstance } from 'vitest'
 
 import { siteDir, vitepressThemeDir } from '../../site/.vitepress/lib/shared/paths'
 
 interface SupportFixtures {
-  tmpDir : string
-  warn   : MockInstance
+  tmpDir: string
+  warn: MockInstance
 }
 
 // Asserts a discovery's slug index and its list agree on membership and order.
 export function expectSlugIndex(
-  index : (dir: string) => ReadonlyMap<string, unknown>,
-  list  : (dir: string) => ReadonlyArray<{ slug: string }>,
-  dir   : string
+  index: (dir: string) => ReadonlyMap<string, unknown>,
+  list: (dir: string) => ReadonlyArray<{ slug: string }>,
+  dir: string
 ): void {
   expect([...index(dir).keys()]).toStrictEqual(list(dir).map(entry => entry.slug))
 }
 
 // Parses every stylesheet under the kit and the theme in path order, each
 // beside its path within the site.
-export function siteSheets(): { file: string, root: Root }[] {
-  const site  = siteDir(import.meta.url)
+export function siteSheets(): { file: string; root: Root }[] {
+  const site = siteDir(import.meta.url)
   const files = fs.globSync('.vitepress/{kit,theme}/**/*.css', { cwd: site })
   return files.toSorted().map(file => ({
-    file : file,
-    root : parseCss(fs.readFileSync(path.join(site, file), 'utf8'))
+    file: file,
+    root: parseCss(fs.readFileSync(path.join(site, file), 'utf8'))
   }))
 }
 
-export const fixtureDir = (metaDir: string, ...parts: string[]): string =>
-  path.join(metaDir, 'fixtures', ...parts)
+export const fixtureDir = (metaDir: string, ...parts: string[]): string => path.join(metaDir, 'fixtures', ...parts)
 
 // Reads each declaration a stylesheet makes under `selector`, an `@utility`
 // block counting as its class selector for the declarations directly inside it.
 export function declared(file: string | URL, selector: string): Record<string, string> {
   const props: Record<string, string> = {}
-  const root  = parseCss(fs.readFileSync(file, 'utf8'))
+  const root = parseCss(fs.readFileSync(file, 'utf8'))
   root.walkRules(rule => {
     if (rule.selector !== selector) return
-    rule.walkDecls(decl => { props[decl.prop] = decl.value })
+    rule.walkDecls(decl => {
+      props[decl.prop] = decl.value
+    })
   })
   root.walkAtRules('utility', rule => {
     if (`.${rule.params}` !== selector) return
-    rule.each(node => { if (node.type === 'decl') props[node.prop] = node.value })
+    rule.each(node => {
+      if (node.type === 'decl') props[node.prop] = node.value
+    })
   })
   return props
 }
@@ -57,7 +60,10 @@ export function vitepressVar(prop: string, selector: string): string {
   const vars = path.join(vitepressThemeDir(import.meta.url), 'styles/vars.css')
   let value = ''
   parseCss(fs.readFileSync(vars, 'utf8')).walkRules(rule => {
-    if (rule.selector === selector) rule.walkDecls(prop, decl => { value = decl.value })
+    if (rule.selector === selector)
+      rule.walkDecls(prop, decl => {
+        value = decl.value
+      })
   })
   return value
 }

@@ -2,9 +2,9 @@
 import { mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
-import * as kit         from '../../../site/.vitepress/kit'
+import * as kit from '../../../site/.vitepress/kit'
 import { declarations } from '../../../site/.vitepress/kit/catalog'
-import KitCatalog       from '../../../site/.vitepress/kit/KitCatalog'
+import KitCatalog from '../../../site/.vitepress/kit/KitCatalog'
 
 vi.mock('../../../site/.vitepress/lib/composables/route', () => ({ useCurrentRule: () => ({ value: null }) }))
 
@@ -30,23 +30,27 @@ describe('kit catalog', () => {
     expect(examples).not.toHaveLength(0)
   })
 
-  it.each([...declarations].flatMap(([name, { examples }]) =>
-    examples.map(({ render }, index) => [`${name} ${index + 1}`, render] as const)))(
-    'renders example %s into markup',
-    (_name, render) => {
-      expect(mount(defineComponent({ render })).html()).not.toBe('')
-    }
-  )
+  it.each(
+    [...declarations].flatMap(([name, { examples }]) =>
+      examples.map(({ render }, index) => [`${name} ${index + 1}`, render] as const)
+    )
+  )('renders example %s into markup', (_name, render) => {
+    expect(mount(defineComponent({ render })).html()).not.toBe('')
+  })
 
   it('renders a section for each declaration beside its source', () => {
     const wrapper = mount(KitCatalog)
-    expect(wrapper.findAll('section > h2').map(heading => heading.attributes('id')))
-      .toStrictEqual([...declarations.keys()].map(name => name.toLowerCase()))
+    expect(wrapper.findAll('section > h2').map(heading => heading.attributes('id'))).toStrictEqual(
+      [...declarations.keys()].map(name => name.toLowerCase())
+    )
     expect(wrapper.find('section b').text()).toBe([...declarations.keys()][0])
   })
 
   it('leaves the example heading out of the page outline', () => {
-    expect(mount(KitCatalog).findAll('h2.ignore-header').map(heading => heading.attributes('id')))
-      .toStrictEqual(['doc-heading-example'])
+    expect(
+      mount(KitCatalog)
+        .findAll('h2.ignore-header')
+        .map(heading => heading.attributes('id'))
+    ).toStrictEqual(['doc-heading-example'])
   })
 })

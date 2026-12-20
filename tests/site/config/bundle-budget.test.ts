@@ -1,10 +1,10 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import config                               from '../../../site/.vitepress/config'
+import config from '../../../site/.vitepress/config'
 import { checkBundleBudget, measureBundle } from '../../../site/.vitepress/lib/config/bundle-budget'
-import { buildOgCards }                     from '../../../site/.vitepress/lib/og/render/build'
-import { supportTest }                      from '../support'
+import { buildOgCards } from '../../../site/.vitepress/lib/og/render/build'
+import { supportTest } from '../support'
 
 import type { readPublishedVersion } from '../../../site/.vitepress/lib/shared/published-version'
 
@@ -39,17 +39,18 @@ describe('checkBundleBudget', () => {
 
   supportTest.for([
     {
-      budget  : { css: 9, js: 20 },
-      message : "the built site's css measures 10 bytes against a budget of 9"
+      budget: { css: 9, js: 20 },
+      message: "the built site's css measures 10 bytes against a budget of 9"
     },
     {
-      budget  : { css: 10, js: 19 },
-      message : "the built site's js measures 20 bytes against a budget of 19"
+      budget: { css: 10, js: 19 },
+      message: "the built site's js measures 20 bytes against a budget of 19"
     },
     {
-      budget  : { css: 9, js: 19 },
-      message : "the built site's css measures 10 bytes against a budget of 9 and the built site's js "
-              + 'measures 20 bytes against a budget of 19'
+      budget: { css: 9, js: 19 },
+      message:
+        "the built site's css measures 10 bytes against a budget of 9 and the built site's js " +
+        'measures 20 bytes against a budget of 19'
     }
   ])('names each kind a bundle grows past, against $budget', ({ budget, message }, { tmpDir }) => {
     write(tmpDir, 'a.css', 10)
@@ -60,8 +61,11 @@ describe('checkBundleBudget', () => {
 
 describe('the markdown highlighter the config runs', () => {
   it('passes the lint flags, the whole-line tokens, and the token classes', () => {
-    expect(config.markdown?.codeTransformers?.map(transformer => transformer.name))
-      .toStrictEqual(['prose:lint-flag', 'prose:whole-line-tokens', 'prose:token-classes'])
+    expect(config.markdown?.codeTransformers?.map(transformer => transformer.name)).toStrictEqual([
+      'prose:lint-flag',
+      'prose:whole-line-tokens',
+      'prose:token-classes'
+    ])
   })
 })
 

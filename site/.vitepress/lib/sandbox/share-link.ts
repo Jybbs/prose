@@ -1,6 +1,6 @@
 export const HASH_PREFIX = '#1.'
 
-export type SharedState = { case?: string, configToml: string, source?: string }
+export type SharedState = { case?: string; configToml: string; source?: string }
 
 export async function decodeShare(hash: string): Promise<SharedState | null> {
   if (!hash.startsWith(HASH_PREFIX)) return null
@@ -9,7 +9,7 @@ export async function decodeShare(hash: string): Promise<SharedState | null> {
   try {
     const packed = Uint8Array.fromBase64(hash.slice(HASH_PREFIX.length), { alphabet: 'base64url' })
     const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-    const state  = JSON.parse(await new Response(stream).text()) as SharedState
+    const state = JSON.parse(await new Response(stream).text()) as SharedState
     const seeded = typeof state.source === 'string' || typeof state.case === 'string'
     return seeded && typeof state.configToml === 'string' ? state : null
   } catch {
@@ -24,7 +24,7 @@ export async function decodeShare(hash: string): Promise<SharedState | null> {
 export async function encodeShare(state: SharedState): Promise<string | null> {
   if (typeof CompressionStream === 'undefined') return null
   if (typeof Uint8Array.prototype.toBase64 !== 'function') return null
-  const bytes  = new TextEncoder().encode(JSON.stringify(state))
+  const bytes = new TextEncoder().encode(JSON.stringify(state))
   const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))
   const packed = new Uint8Array(await new Response(stream).arrayBuffer())
   return packed.toBase64({ alphabet: 'base64url', omitPadding: true })

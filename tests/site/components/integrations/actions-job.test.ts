@@ -9,7 +9,9 @@ vi.mock('../../../../site/.vitepress/lib/integrations/actions-job.data', async (
   return {
     data: {
       formats,
-      workflows: Object.fromEntries(job.everyChoice(formats).map(choice => [job.choiceKey(choice), `<pre>${job.choiceKey(choice)}</pre>`]))
+      workflows: Object.fromEntries(
+        job.everyChoice(formats).map(choice => [job.choiceKey(choice), `<pre>${job.choiceKey(choice)}</pre>`])
+      )
     }
   }
 })

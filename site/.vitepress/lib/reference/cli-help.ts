@@ -1,4 +1,4 @@
-import { runProse }    from '../shared/paths.ts'
+import { runProse } from '../shared/paths.ts'
 import { stripSuffix } from '../shared/strip-suffix.ts'
 
 // The subcommands whose `--help` the site reads, keyed by the words after
@@ -10,23 +10,23 @@ export type HelpCommand = (typeof HELP_COMMANDS)[number]
 // One argument or option row a `--help` page prints, with clap's trailing
 // `[default: …]` and `[possible values: …]` brackets lifted out of `help`.
 export interface HelpEntry {
-  default? : string
-  help     : string
-  name     : string
-  short?   : string
-  value?   : string
-  values?  : readonly string[]
+  default?: string
+  help: string
+  name: string
+  short?: string
+  value?: string
+  values?: readonly string[]
 }
 
 export interface HelpPage {
-  arguments : readonly HelpEntry[]
-  commands  : ReadonlyMap<string, string>
-  options   : readonly HelpEntry[]
+  arguments: readonly HelpEntry[]
+  commands: ReadonlyMap<string, string>
+  options: readonly HelpEntry[]
 }
 
 const BRACKET = /\s*\[(default|possible values): ([^\]]*)\]/g
-const LISTED  = /\s*Possible values:/
-const ENTRY   = /^ {2}(?:-(\w), )?\s*(--[\w-]+|\[?[A-Z_]+\]?(?:\.\.\.)?|<[A-Z_]+>)(?: <([A-Z_]+)>)?(?: {2,}(.*))?$/
+const LISTED = /\s*Possible values:/
+const ENTRY = /^ {2}(?:-(\w), )?\s*(--[\w-]+|\[?[A-Z_]+\]?(?:\.\.\.)?|<[A-Z_]+>)(?: <([A-Z_]+)>)?(?: {2,}(.*))?$/
 const SECTION = /^([A-Z][\w ]*):$/
 
 const VALUE_LIST = new Intl.ListFormat('en', { type: 'disjunction' })
@@ -36,13 +36,14 @@ const VALUE_LIST = new Intl.ListFormat('en', { type: 'disjunction' })
 // value carries its own help.
 function entryFrom(name: string, short: string | undefined, value: string | undefined, text: string): HelpEntry {
   const [prose, listed] = text.split(LISTED)
-  const brackets        = Object.fromEntries([...text.matchAll(BRACKET)].map(([, kind, body]) => [kind, body]))
-  const values          = listed === undefined
-    ? brackets['possible values']?.split(', ')
-    : [...listed.matchAll(/- ([\w-]+):/g)].map(([, listedValue]) => listedValue)
+  const brackets = Object.fromEntries([...text.matchAll(BRACKET)].map(([, kind, body]) => [kind, body]))
+  const values =
+    listed === undefined
+      ? brackets['possible values']?.split(', ')
+      : [...listed.matchAll(/- ([\w-]+):/g)].map(([, listedValue]) => listedValue)
   return {
-    help : prose.replaceAll(BRACKET, '').replaceAll(/\s+/g, ' ').trim(),
-    name : name.replaceAll(/[[\]<>]/g, ''),
+    help: prose.replaceAll(BRACKET, '').replaceAll(/\s+/g, ' ').trim(),
+    name: name.replaceAll(/[[\]<>]/g, ''),
     ...(short === undefined ? {} : { short }),
     ...(value === undefined ? {} : { value }),
     ...(brackets.default === undefined ? {} : { default: brackets.default }),
@@ -55,8 +56,8 @@ function entryFrom(name: string, short: string | undefined, value: string | unde
 export function parseHelp(text: string): HelpPage {
   const sections = new Map<string, HelpEntry[]>()
   const commands = new Map<string, string>()
-  let section    = ''
-  let pending: { name: string, short?: string, value?: string, lines: string[] } | undefined
+  let section = ''
+  let pending: { name: string; short?: string; value?: string; lines: string[] } | undefined
 
   const flush = (): void => {
     if (pending === undefined) return
@@ -94,10 +95,12 @@ export function parseHelp(text: string): HelpPage {
 
 // Reads the `--help` page of every command the site documents.
 export function readHelp(root: string): Record<HelpCommand, HelpPage> {
-  return Object.fromEntries(HELP_COMMANDS.map(command => [
-    command,
-    parseHelp(runProse(root, [...command.split(' ').filter(Boolean), '--help']))
-  ])) as Record<HelpCommand, HelpPage>
+  return Object.fromEntries(
+    HELP_COMMANDS.map(command => [
+      command,
+      parseHelp(runProse(root, [...command.split(' ').filter(Boolean), '--help']))
+    ])
+  ) as Record<HelpCommand, HelpPage>
 }
 
 // Returns a help text closed with the period clap drops from a single-paragraph
@@ -109,14 +112,11 @@ export function closed(help: string): string {
 // Returns the help text `prose <words>` prints for the subcommand the last
 // word names, or for the flag a key such as `--select <slug>` opens on beside
 // the values clap lists for it, throwing where no help page prints a line for it.
-export function helpLine(
-  pages : Record<HelpCommand, HelpPage>,
-  key   : string
-): Pick<HelpEntry, 'help' | 'values'> {
+export function helpLine(pages: Record<HelpCommand, HelpPage>, key: string): Pick<HelpEntry, 'help' | 'values'> {
   const words = key.split(' ')
   if (words[0] === 'prose') {
     const parent = words.slice(1, -1).join(' ') as HelpCommand
-    const help   = pages[parent]?.commands.get(words.at(-1)!)
+    const help = pages[parent]?.commands.get(words.at(-1)!)
     if (help === undefined) throw new Error(`prose ${parent} --help prints no line for \`${key}\``)
     return { help }
   }

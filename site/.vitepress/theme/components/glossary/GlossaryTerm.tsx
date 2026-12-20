@@ -1,27 +1,28 @@
-import { useRoute }                  from 'vitepress'
+import { useRoute } from 'vitepress'
 import { computed, defineComponent } from 'vue'
 
-import { nib, Popup }             from '../../../kit'
+import { nib, Popup } from '../../../kit'
 import type { PopupTriggerScope } from '../../../kit'
 
-import { useAriaHidden }    from '../../../lib/composables/use-aria-hidden'
+import { useAriaHidden } from '../../../lib/composables/use-aria-hidden'
 import { data as glossary } from '../../../lib/glossary/glossary.data'
-import { familyEmblem }     from '../../../lib/shared/emblems'
-import { lookup }           from '../../../lib/shared/lookup'
-import { stripSuffix }      from '../../../lib/shared/strip-suffix'
+import { familyEmblem } from '../../../lib/shared/emblems'
+import { lookup } from '../../../lib/shared/lookup'
+import { stripSuffix } from '../../../lib/shared/strip-suffix'
 
-const LINK_CLASS = '-mx-16 mt-12 -mb-12 block border-t-1 border-t-divider px-16 py-6 '
-                 + 'text-right font-mono text-label tracking-meta text-text-1 uppercase no-underline'
+const LINK_CLASS =
+  '-mx-16 mt-12 -mb-12 block border-t-1 border-t-divider px-16 py-6 ' +
+  'text-right font-mono text-label tracking-meta text-text-1 uppercase no-underline'
 
 export const GlossaryTerm = defineComponent({
-  name  : 'GlossaryTerm',
-  props : {
-    slug : { required: true, type: String }
+  name: 'GlossaryTerm',
+  props: {
+    slug: { required: true, type: String }
   },
   setup(props, { slots }) {
     const ariaHidden = useAriaHidden()
-    const entry      = lookup(glossary.entries, props.slug, 'Glossary entry')
-    const route      = useRoute()
+    const entry = lookup(glossary.entries, props.slug, 'Glossary entry')
+    const route = useRoute()
 
     const families = entry.families
 
@@ -62,11 +63,7 @@ export const GlossaryTerm = defineComponent({
         {{
           default: () => <div innerHTML={tooltipHtml.value} />,
           trigger: ({ props: trigger }: PopupTriggerScope) => (
-            <span
-              {...trigger}
-              class="glossary-anchor underline-draw"
-              tabindex={ariaHidden.value ? -1 : 0}
-            >
+            <span {...trigger} class="glossary-anchor underline-draw" tabindex={ariaHidden.value ? -1 : 0}>
               {slots.default?.()}
             </span>
           )

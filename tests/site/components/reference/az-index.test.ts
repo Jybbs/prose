@@ -5,19 +5,19 @@ import { AzIndex } from '../../../../site/.vitepress/theme/components/reference/
 
 vi.mock('../../../../site/.vitepress/lib/tokens/tokens.data', () => ({
   data: ['check', 'diff'].map(sort => ({
-    blurbNodes  : [],
-    destination : { title: 'CLI' },
-    domain      : 'cli-flag',
-    href        : '/reference/cli',
-    key         : `--${sort}`,
+    blurbNodes: [],
+    destination: { title: 'CLI' },
+    domain: 'cli-flag',
+    href: '/reference/cli',
+    key: `--${sort}`,
     sort
   }))
 }))
 
 describe('AzIndex', () => {
   it('marks only the key its card describes as current', async () => {
-    const wrapper         = mount(AzIndex)
-    const [check, diff]   = wrapper.findAll('a.az-index-key-btn')
+    const wrapper = mount(AzIndex)
+    const [check, diff] = wrapper.findAll('a.az-index-key-btn')
     expect(check!.attributes('aria-current')).toBeUndefined()
     await check!.trigger('mouseenter')
     await flushPromises()

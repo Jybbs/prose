@@ -3,12 +3,12 @@ import { defineLoader } from 'vitepress'
 import { getRenderer, renderFencedField } from '../markdown/renderer.ts'
 
 interface EditorConfig {
-  caption  : string
-  codeHtml : string
-  language : string
-  name     : string
-  slug     : string
-  target   : string
+  caption: string
+  codeHtml: string
+  language: string
+  name: string
+  slug: string
+  target: string
 }
 
 declare const data: readonly EditorConfig[]
@@ -18,8 +18,8 @@ type EditorConfigSource = Omit<EditorConfig, 'codeHtml'> & { code: string }
 
 const SOURCES: readonly EditorConfigSource[] = [
   {
-    caption  : 'after-save-hook',
-    code     : `(defun prose-format-on-save ()
+    caption: 'after-save-hook',
+    code: `(defun prose-format-on-save ()
   (when (derived-mode-p 'python-base-mode)
     (call-process "prose" nil nil nil
                   "format" buffer-file-name)
@@ -29,14 +29,14 @@ const SOURCES: readonly EditorConfigSource[] = [
 
 (add-hook 'after-save-hook
           #'prose-format-on-save)`,
-    language : 'elisp',
-    name     : 'Emacs',
-    slug     : 'emacs',
-    target   : 'init.el'
+    language: 'elisp',
+    name: 'Emacs',
+    slug: 'emacs',
+    target: 'init.el'
   },
   {
-    caption  : 'auto-format',
-    code     : `[language-server.prose]
+    caption: 'auto-format',
+    code: `[language-server.prose]
 command = "prose"
 args    = ["server"]
 
@@ -45,34 +45,34 @@ name             = "python"
 auto-format      = true
 formatter        = { command = "prose", args = ["format", "-"] }
 language-servers = ["prose", "ty", "ruff", "jedi", "pylsp"]`,
-    language : 'toml',
-    name     : 'Helix',
-    slug     : 'helix',
-    target   : 'languages.toml'
+    language: 'toml',
+    name: 'Helix',
+    slug: 'helix',
+    target: 'languages.toml'
   },
   {
-    caption  : 'File Watchers',
-    code     : `File type         : Python
+    caption: 'File Watchers',
+    code: `File type         : Python
 Scope             : Project Files
 Program           : prose
 Arguments         : format $FilePath$
 Working directory : $ProjectFileDir$`,
-    language : 'text',
-    name     : 'JetBrains',
-    slug     : 'jetbrains',
-    target   : 'Watcher dialog'
+    language: 'text',
+    name: 'JetBrains',
+    slug: 'jetbrains',
+    target: 'Watcher dialog'
   },
   {
-    caption  : 'autocmd BufWritePost',
-    code     : `autocmd BufWritePost *.py silent! !prose format %`,
-    language : 'vim',
-    name     : 'Neovim',
-    slug     : 'neovim',
-    target   : 'init.vim'
+    caption: 'autocmd BufWritePost',
+    code: `autocmd BufWritePost *.py silent! !prose format %`,
+    language: 'vim',
+    name: 'Neovim',
+    slug: 'neovim',
+    target: 'init.vim'
   },
   {
-    caption  : 'SublimeOnSaveBuild',
-    code     : `{
+    caption: 'SublimeOnSaveBuild',
+    code: `{
   "build_systems": [{
     "name"        : "prose",
     "shell_cmd"   : "prose format \\"$file\\"",
@@ -83,14 +83,14 @@ Working directory : $ProjectFileDir$`,
     "filename_filter": "\\\\.py$"
   }
 }`,
-    language : 'json',
-    name     : 'Sublime Text',
-    slug     : 'sublime',
-    target   : '<Project>.sublime-project'
+    language: 'json',
+    name: 'Sublime Text',
+    slug: 'sublime',
+    target: '<Project>.sublime-project'
   },
   {
-    caption  : 'emeraldwalk.runonsave',
-    code     : `{
+    caption: 'emeraldwalk.runonsave',
+    code: `{
   "emeraldwalk.runonsave": {
     "commands": [
       {
@@ -100,10 +100,10 @@ Working directory : $ProjectFileDir$`,
     ]
   }
 }`,
-    language : 'json',
-    name     : 'VS Code',
-    slug     : 'vscode',
-    target   : 'settings.json'
+    language: 'json',
+    name: 'VS Code',
+    slug: 'vscode',
+    target: 'settings.json'
   }
 ]
 

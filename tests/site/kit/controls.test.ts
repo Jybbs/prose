@@ -1,60 +1,93 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount }    from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 
 import { Disclosure, Listbox, Popup, Slider, Tabs } from '../../../site/.vitepress/kit'
-import type { DisclosureScope }                     from '../../../site/.vitepress/kit/controls/Disclosure'
-import type { TabsScope }                           from '../../../site/.vitepress/kit/controls/Tabs'
+import type { DisclosureScope } from '../../../site/.vitepress/kit/controls/Disclosure'
+import type { TabsScope } from '../../../site/.vitepress/kit/controls/Tabs'
 
 const OPTIONS = [{ id: 'one' }, { id: 'two' }] as const
 
 const TabsHost = defineComponent(() => {
   const selected = ref('one')
-  return () => h(Tabs<string>, {
-    label                 : 'Views',
-    modelValue            : selected.value,
-    'onUpdate:modelValue' : value => { selected.value = value }
-  }, {
-    default: (scope: TabsScope<string>) => [
-      h('div', { ...scope.list, class: 'list' }, OPTIONS.map(({ id }) => h('button', { ...scope.trigger(id), class: 'tab' }, id))),
-      h('div', { ...scope.content(selected.value), class: 'panel' }, selected.value)
-    ]
-  })
+  return () =>
+    h(
+      Tabs<string>,
+      {
+        label: 'Views',
+        modelValue: selected.value,
+        'onUpdate:modelValue': value => {
+          selected.value = value
+        }
+      },
+      {
+        default: (scope: TabsScope<string>) => [
+          h(
+            'div',
+            { ...scope.list, class: 'list' },
+            OPTIONS.map(({ id }) => h('button', { ...scope.trigger(id), class: 'tab' }, id))
+          ),
+          h('div', { ...scope.content(selected.value), class: 'panel' }, selected.value)
+        ]
+      }
+    )
 })
 
 const DisclosureHost = defineComponent(() => {
   const open = ref(false)
-  return () => h(Disclosure, { open: open.value, 'onUpdate:open': value => { open.value = value } }, {
-    default: (scope: DisclosureScope) => [
-      h('button', { ...scope.trigger, class: 'trigger' }),
-      h('div', { ...scope.content, class: 'body' })
-    ]
-  })
+  return () =>
+    h(
+      Disclosure,
+      {
+        open: open.value,
+        'onUpdate:open': value => {
+          open.value = value
+        }
+      },
+      {
+        default: (scope: DisclosureScope) => [
+          h('button', { ...scope.trigger, class: 'trigger' }),
+          h('div', { ...scope.content, class: 'body' })
+        ]
+      }
+    )
 })
 
-const mountListbox = () => mount(Listbox<{ id: string }>, {
-  props : { label: 'Outcome', modelValue: 'one', options: OPTIONS },
-  slots : {
-    default: scope => [
-      h('button', { ...scope.trigger, class: 'trigger' }),
-      h('div', scope.positioner, h('ul', { ...scope.content, class: 'list' }, OPTIONS.map(option =>
-        h('li', { ...scope.item(option), class: 'option' }, option.id))))
-    ]
-  }
-})
+const mountListbox = () =>
+  mount(Listbox<{ id: string }>, {
+    props: { label: 'Outcome', modelValue: 'one', options: OPTIONS },
+    slots: {
+      default: scope => [
+        h('button', { ...scope.trigger, class: 'trigger' }),
+        h(
+          'div',
+          scope.positioner,
+          h(
+            'ul',
+            { ...scope.content, class: 'list' },
+            OPTIONS.map(option => h('li', { ...scope.item(option), class: 'option' }, option.id))
+          )
+        )
+      ]
+    }
+  })
 
 const popupsIn = (theme: string) => document.querySelectorAll(`[data-popup="${theme}"] .z-10000`)
 
 // Fakes the clock for each test in the calling `describe`, so `vi.runAllTimersAsync`
 // runs the frames and timeouts the machine focuses and dismisses on.
 const holdClock = (): void => {
-  beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 }
 
 describe('Tabs', () => {
   it.each(['click', 'focus', 'mouseenter'])('selects a tab on %s', async event => {
-    const wrapper         = mount(TabsHost)
+    const wrapper = mount(TabsHost)
     const [first, second] = wrapper.findAll('.tab')
     await second.trigger(event)
     expect(second.attributes('aria-selected')).toBe('true')
@@ -90,11 +123,12 @@ describe('Disclosure', () => {
 })
 
 describe('Slider', () => {
-  const mountSlider = (attachTo?: HTMLElement) => mount(Slider, {
-    attachTo,
-    props : { control: 'track', label: 'Code', max: 180, min: 30, modelValue: 88 },
-    slots : { default: scope => h('button', { ...scope.thumb, class: 'thumb' }) }
-  })
+  const mountSlider = (attachTo?: HTMLElement) =>
+    mount(Slider, {
+      attachTo,
+      props: { control: 'track', label: 'Code', max: 180, min: 30, modelValue: 88 },
+      slots: { default: scope => h('button', { ...scope.thumb, class: 'thumb' }) }
+    })
 
   it('names the thumb through its label and leaves its placing to the slot', () => {
     const thumb = mountSlider().get('.thumb')
@@ -105,9 +139,9 @@ describe('Slider', () => {
 
   it.each([
     ['ArrowRight', 89],
-    ['ArrowLeft',  87],
-    ['Home',       30],
-    ['End',        180]
+    ['ArrowLeft', 87],
+    ['Home', 30],
+    ['End', 180]
   ])('reports %s as %i through change and then commit', async (key, value) => {
     const wrapper = mountSlider(document.body)
     await wrapper.get('.thumb').trigger('focusin')
@@ -120,13 +154,15 @@ describe('Slider', () => {
 
   it('reports the point a drag reaches on the track, then commits on release', async () => {
     const track = document.createElement('div')
-    track.id                    = 'track'
+    track.id = 'track'
     track.getBoundingClientRect = () => new DOMRect(0, 0, 150, 10)
     document.body.append(track)
 
     const wrapper = mountSlider(track)
     await wrapper.get('.thumb').trigger('pointerdown', { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
-    document.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, clientX: 120, clientY: 5, pointerId: 1 }))
+    document.dispatchEvent(
+      new PointerEvent('pointermove', { button: 0, buttons: 1, clientX: 120, clientY: 5, pointerId: 1 })
+    )
     await flushPromises()
     expect(wrapper.emitted('change')!.at(-1)).toStrictEqual([150])
     expect(wrapper.emitted('commit')).toBeUndefined()
@@ -165,21 +201,24 @@ describe('Listbox', () => {
   it('leaves each option out of the tab order', async () => {
     const wrapper = mountListbox()
     await wrapper.get('.trigger').trigger('click')
-    expect(wrapper.findAll('.option').map(option => option.attributes('tabindex'))).toStrictEqual(OPTIONS.map(() => '-1'))
+    expect(wrapper.findAll('.option').map(option => option.attributes('tabindex'))).toStrictEqual(
+      OPTIONS.map(() => '-1')
+    )
   })
 })
 
 describe('Popup', () => {
   holdClock()
 
-  const mountPopup = (theme: string, props: { anchor?: HTMLElement, open?: boolean, passive?: boolean } = {}) => mount(Popup, {
-    attachTo : document.body,
-    props    : { label: 'A note', theme, ...props },
-    slots    : {
-      default : () => h('a', { class: 'more', href: '/more' }, 'Read more'),
-      trigger : scope => h('span', { ...scope.props, class: 'anchor', tabindex: 0 })
-    }
-  })
+  const mountPopup = (theme: string, props: { anchor?: HTMLElement; open?: boolean; passive?: boolean } = {}) =>
+    mount(Popup, {
+      attachTo: document.body,
+      props: { label: 'A note', theme, ...props },
+      slots: {
+        default: () => h('a', { class: 'more', href: '/more' }, 'Read more'),
+        trigger: scope => h('span', { ...scope.props, class: 'anchor', tabindex: 0 })
+      }
+    })
 
   const focused = async (selector: string) => {
     await vi.runAllTimersAsync()

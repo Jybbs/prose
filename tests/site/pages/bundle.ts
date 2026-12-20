@@ -1,25 +1,29 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import type { Browser, BrowserContext, BrowserContextOptions, Page, ViewportSize } from 'playwright'
-import { inject }                                                                  from 'vitest'
+import { inject } from 'vitest'
 
 export const OPEN_CARD = '[role="dialog"]:visible'
 
-export const PAGES = fs.globSync('**/*.html', { cwd: path.resolve(import.meta.dirname, '../../../site/.vitepress/dist') }).toSorted()
+export const PAGES = fs
+  .globSync('**/*.html', { cwd: path.resolve(import.meta.dirname, '../../../site/.vitepress/dist') })
+  .toSorted()
 
-export const WIDE : ViewportSize = { height: 800, width: 1280 }
+export const WIDE: ViewportSize = { height: 800, width: 1280 }
 
 const MAX_OPEN_TABS = 8
-let openTabs        = 0
-const waiting       : (() => void)[] = []
+let openTabs = 0
+const waiting: (() => void)[] = []
 
 async function acquireTab(): Promise<void> {
   if (openTabs < MAX_OPEN_TABS) {
     openTabs++
     return
   }
-  await new Promise<void>(resolve => { waiting.push(resolve) })
+  await new Promise<void>(resolve => {
+    waiting.push(resolve)
+  })
 }
 
 function releaseTab(): void {
@@ -34,7 +38,8 @@ export async function bundleContext(browser: Browser, options: BrowserContextOpt
   const { origin } = new URL(baseURL)
   const context = await browser.newContext({ ...options, baseURL, reducedMotion: 'reduce' })
   await context.route('**/*', route =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+  )
   return context
 }
 
@@ -49,23 +54,17 @@ export async function load(page: Page, file: string): Promise<void> {
 
 // Opens the page in the context, capping concurrent open tabs, and returns what
 // `measure` reads from it.
-export async function open<T>(
-  context : BrowserContext,
-  file    : string,
-  measure : (page: Page) => Promise<T>
-): Promise<T> {
+export async function open<T>(context: BrowserContext, file: string, measure: (page: Page) => Promise<T>): Promise<T> {
   await acquireTab()
   let page: Page | undefined
   try {
     page = await context.newPage()
     await load(page, file)
     return await measure(page)
-  }
-  finally {
+  } finally {
     try {
       await page?.close()
-    }
-    finally {
+    } finally {
       releaseTab()
     }
   }
