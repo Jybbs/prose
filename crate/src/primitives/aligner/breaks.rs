@@ -22,6 +22,14 @@ pub(crate) struct Breakable {
     pub(crate) opener: usize,
 }
 
+/// A statement value's joined width and breakable form. The flag
+/// records whether the opening bracket sits inside the value.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Layout {
+    pub(crate) breakable: Option<(Breakable, bool)>,
+    pub(crate) joined: Option<usize>,
+}
+
 /// A statement row as the rules seated ahead of the alignment leave it:
 /// `shift` how far an earlier column moves everything past the row's
 /// name, and `holds` set where the row breaks only where
@@ -140,10 +148,6 @@ impl Cuts<'_> {
 /// cutting a run leaves, compared in that order.
 type Score = (usize, usize, usize);
 
-/// The width a layout rule joins a value to, and its breakable form
-/// beside whether that form opens inside the value.
-pub(crate) type Layout = (Option<usize>, Option<(Breakable, bool)>);
-
 /// Computes [`operator_columns`](super::operator_columns) for a run of
 /// statements sharing a baseline. Each statement shifts its row, and
 /// `layout` measures the value where the line cap can force a cut. A value
@@ -179,9 +183,9 @@ pub(crate) fn breaking_columns(
                 .saturating_add_signed(widenings.delta(member) + statement.shift)
         };
         let padding = padding_width(member, widest, widest_op, settings.buffer);
-        let (width, row) = layout(index, &|code| emitted(code) + padding > cap.line_length);
-        joined.push(width);
-        rows.push(row.map(|(row, inside)| {
+        let layout = layout(index, &|code| emitted(code) + padding > cap.line_length);
+        joined.push(layout.joined);
+        rows.push(layout.breakable.map(|(row, inside)| {
             let code = emitted(row.code);
             let pad = if statement.holds || inside {
                 settings.buffer

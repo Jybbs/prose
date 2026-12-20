@@ -212,6 +212,7 @@ pub(super) struct Run<'src> {
     pub(super) seated: bool,
 }
 
+/// Builds one run per group, retaining its source rows, scope, and seating.
 fn runs(
     groups: Vec<Vec<aligner::Member>>,
     rows: Rows<'_>,

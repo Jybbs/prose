@@ -32,7 +32,7 @@ pub(crate) use emit::{
     space_padding_edit, written_columns, written_groups,
 };
 pub(crate) use grouping::{
-    Slot, adjacent_member_groups, keyed_line_adjacent_groups, line_adjacent_groups,
+    Slot, adjacent_member_groups, keyed_line_adjacent_groups, line_adjacent_groups, shared_rows,
 };
 pub(crate) use holds::{is_alignment_candidate, is_held, retain_unheld};
 pub(crate) use members::{
@@ -118,6 +118,12 @@ impl Member {
         } else {
             self.carried_rows(source)
         }
+    }
+
+    /// The token column when this row stands alone, after any `shift`
+    /// from an earlier alignment.
+    pub(crate) fn singleton_column(self, settings: Settings, shift: isize) -> usize {
+        self.baseline + self.settled_width.saturating_add_signed(shift) + settings.suffix_len(1)
     }
 
     /// This member's alignment slot, bridging the run when its row is
@@ -211,7 +217,7 @@ impl Settings {
     /// Returns the gap width before the aligned token for a group of
     /// `member_count` rows, zero for a stripped singleton and the
     /// settings' buffer otherwise.
-    pub(crate) fn suffix_len(self, member_count: usize) -> usize {
+    fn suffix_len(self, member_count: usize) -> usize {
         if member_count == 1 && self.strip_singleton {
             0
         } else {

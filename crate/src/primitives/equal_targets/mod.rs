@@ -52,12 +52,7 @@ pub(crate) fn keyword_groups(
         return Vec::new();
     }
     let args: Vec<_> = call.arguments.iter_source_order().collect();
-    let shared_start: Vec<bool> = (0..args.len())
-        .map(|i| {
-            (i > 0 && source.same_line(args[i - 1].start(), args[i].start()))
-                || (i + 1 < args.len() && source.same_line(args[i].start(), args[i + 1].start()))
-        })
-        .collect();
+    let shared_start = aligner::shared_rows(source, &args, Ranged::start);
     let mut index = 0;
     aligner::adjacent_member_groups(source, args, break_after_multiline, |arg| {
         let shared = shared_start[index];

@@ -71,8 +71,8 @@ impl<'src, 'm> Measure<'src, 'm> {
         }
     }
 
-    /// Measures a multiline value once for both the colon and equals
-    /// runs. Only the value's own bracket may open a multiline row.
+    /// Measures the joined code and opening bracket widths from the
+    /// start of a multiline value. Only the value's own bracket qualifies.
     fn breakable(
         &self,
         expr: &Expr,
@@ -199,7 +199,8 @@ impl<'src, 'm> Measure<'src, 'm> {
 
     /// Reports whether `stmt` spans rows only through a value a layout rule
     /// joins onto one row or breaks open, the choice
-    /// [`aligner::breaking_columns`] makes.
+    /// [`aligner::breaking_columns`] makes. Caches the measurement for
+    /// both the colon and equals runs.
     pub(super) fn joins(&self, stmt: &Stmt) -> bool {
         assigned_value(stmt).is_some_and(|value| {
             self.source.contains_line_break(value.range())
@@ -254,7 +255,7 @@ impl<'src, 'm> Measure<'src, 'm> {
                 + settled_slice_width(self.source, self.padding, range)
                 + self.tail(range.end());
             if !can_overflow(code) {
-                return (None, None);
+                return aligner::Layout::default();
             }
             let breakable = self.opener(expr, range).map(|(opener, inside)| {
                 (
@@ -265,20 +266,29 @@ impl<'src, 'm> Measure<'src, 'm> {
                     inside,
                 )
             });
-            return (None, breakable);
+            return aligner::Layout {
+                breakable,
+                joined: None,
+            };
         }
         let measured = self.multiline.borrow().get(&expr.start()).copied();
         if let Some(mut row) = measured.unwrap_or_else(|| self.breakable(expr, parent, range)) {
             row.code += column;
             row.opener += column;
-            return (Some(row.code), Some((row, false)));
+            return aligner::Layout {
+                breakable: Some((row, false)),
+                joined: Some(row.code),
+            };
         }
         let tail = self.source.row_tail_width(range.end());
         let joined = self
             .one_row()
             .rejoined(self.source, expr, parent, column, tail)
             .map(|form| column + display_width(&form) + tail);
-        (joined, None)
+        aligner::Layout {
+            breakable: None,
+            joined,
+        }
     }
 }
 
@@ -288,22 +298,18 @@ mod tests {
 
     use crate::{
         config::Config,
+        primitives::aligner,
         testing::{first_value, parse},
     };
 
-    /// Returns the widths [`Measure::statement_layout`] measures for the first
-    /// statement of `src` under the default configuration, its value opening
-    /// at column 4, beside whether its bracket sits inside the value.
-    fn breakable(src: &str) -> Option<(usize, usize, bool)> {
+    /// Measures the first statement of `src` with its value at column 4.
+    fn statement_layout(src: &str, can_overflow: impl FnOnce(usize) -> bool) -> aligner::Layout {
         let source = parse(src);
         let stmt = &source.ast().body[0];
         Config::default()
             .equals_reservations()
             .measured(&source, |measure| {
-                measure
-                    .statement_layout(first_value(&source), stmt.into(), 4, |_| true)
-                    .1
-                    .map(|(row, inside)| (row.code, row.opener, inside))
+                measure.statement_layout(first_value(&source), stmt.into(), 4, can_overflow)
             })
     }
 
@@ -321,7 +327,11 @@ mod tests {
         #[case] src: &str,
         #[case] expected: Option<(usize, usize, bool)>,
     ) {
-        assert_eq!(breakable(src), expected);
+        let layout = statement_layout(src, |_| true);
+        let widths = layout
+            .breakable
+            .map(|(row, inside)| (row.code, row.opener, inside));
+        assert_eq!(widths, expected);
     }
 
     #[rstest]
@@ -338,5 +348,14 @@ mod tests {
             .equals_reservations()
             .measured(&source, |measure| measure.joins(&source.ast().body[0]));
         assert_eq!(joins, expected);
+    }
+
+    #[test]
+    fn statement_layout_skips_the_opener_when_a_single_line_call_fits() {
+        let layout = |cap| statement_layout("x = frob(a, b)\n", |code| code > cap);
+        let fits = layout(14);
+        assert!(fits.joined.is_none());
+        assert!(fits.breakable.is_none());
+        assert!(layout(13).breakable.is_some());
     }
 }

@@ -52,7 +52,7 @@ pub(super) fn columns(
     if !candidate {
         return members
             .iter()
-            .map(|m| m.baseline + m.settled_width + settings.suffix_len(1))
+            .map(|m| m.singleton_column(settings, 0))
             .collect();
     }
     let extents = emitted_extents(source, members, settings, widenings, joined);

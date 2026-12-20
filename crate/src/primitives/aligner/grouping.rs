@@ -58,7 +58,7 @@ where
     let mut prev_end: Option<TextSize> = None;
     let mut prev_multiline = false;
     let items: Vec<T> = items.into_iter().collect();
-    let shared = shared_rows(source, &items);
+    let shared = shared_rows(source, &items, Ranged::end);
     for (i, item) in items.into_iter().enumerate() {
         let range = item.range();
         let slot = classify(item);
@@ -150,6 +150,23 @@ where
     })
 }
 
+/// Flags both neighbors whenever the next item starts on the same
+/// source row as the previous item's `anchor` (its start or end).
+pub(crate) fn shared_rows<T: Ranged>(
+    source: &Source,
+    items: &[T],
+    anchor: impl Fn(&T) -> TextSize,
+) -> Vec<bool> {
+    let mut shared = vec![false; items.len()];
+    for (i, pair) in items.windows(2).enumerate() {
+        if source.same_line(anchor(&pair[0]), pair[1].start()) {
+            shared[i] = true;
+            shared[i + 1] = true;
+        }
+    }
+    shared
+}
+
 /// Moves the in-progress run into `groups` when it holds at least one
 /// member, leaving `current` empty for the next run.
 fn flush_run<M>(groups: &mut Vec<Vec<M>>, current: &mut Vec<M>) {
@@ -200,18 +217,6 @@ where
     }
     flush_run(&mut groups, &mut current);
     groups
-}
-
-/// One flag per item, set where the item shares a source row with the
-/// sibling on either side of it.
-fn shared_rows<T: Ranged>(source: &Source, items: &[T]) -> Vec<bool> {
-    let touching: Vec<bool> = items
-        .windows(2)
-        .map(|pair| source.same_line(pair[0].end(), pair[1].start()))
-        .collect();
-    Vec::from_fn(items.len(), |i| {
-        i.checked_sub(1).is_some_and(|p| touching[p]) || touching.get(i).is_some_and(|&t| t)
-    })
 }
 
 #[cfg(test)]

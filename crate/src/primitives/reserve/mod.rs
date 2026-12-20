@@ -467,9 +467,7 @@ impl Reservations {
                 for &member in &run.members {
                     if let Some(at) = place(member) {
                         let shift = if body { colon(member).shift } else { 0 };
-                        let column = member.baseline
-                            + member.settled_width.saturating_add_signed(shift)
-                            + settings.suffix_len(1);
+                        let column = member.singleton_column(settings, shift);
                         seat(base + index, member, at, column, &mut seated);
                     }
                 }
@@ -1096,6 +1094,30 @@ mod tests {
         let value = u32::try_from(text.find("field(init").expect("the row carries a call"))
             .expect("the text fits u32");
         assert_eq!(landed_under(&config, text, &[value]), vec![expected]);
+    }
+
+    #[test]
+    fn columns_buffer_a_lone_class_assignment_when_methods_reorder() {
+        let text = "class K:\n    x=1\n    def z(self): pass\n    def a(self): pass\n";
+        let source = parse(text);
+        let mut config = capped(88);
+        config.rules.alphabetize_siblings.enabled = true;
+        let seatings = AlphabetizeSiblings::from_config(&config).seatings(&source);
+        let first = crate::testing::at(text, "x=1").start();
+        assert_eq!(seatings[&first], [(0, false), (2, true), (1, true)]);
+
+        let columns = config.equals_reservations().columns(&source);
+        let [run] = columns.runs.as_slice() else {
+            panic!("expected a single assignment run");
+        };
+        assert!(!run.seated);
+        assert_eq!(
+            columns.column_in(&source, crate::testing::at(text, "1").start()),
+            8
+        );
+
+        config.rules.alphabetize_siblings.enabled = false;
+        assert_eq!(columns, config.equals_reservations().columns(&source));
     }
 
     #[test]
