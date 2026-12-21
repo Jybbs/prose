@@ -23,11 +23,16 @@ baseline_tree() {
 }
 
 built_binary() {
-  local profile="${PROSE_DELTA_PROFILE:-profiling}"
-  grep -q "^\[profile\.$profile\]" Cargo.toml || {
-    echo "$PWD defines no $profile profile, building release instead" >&2
-    profile=release
-  }
+  local profile requested="${PROSE_DELTA_PROFILE:-profiling}"
+  profile=$(python -c '
+import sys, tomllib
+with open("Cargo.toml", "rb") as manifest:
+    profiles = tomllib.load(manifest).get("profile", {})
+print(sys.argv[1] if sys.argv[1] in profiles else "release")
+' "$requested") || return
+  if [[ $profile != "$requested" ]]; then
+    echo "$PWD defines no $requested profile, building release instead" >&2
+  fi
   probe_binary prose "$profile"
 }
 

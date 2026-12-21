@@ -79,8 +79,9 @@ def test_cruft_passes_where_a_test_reads_every_snapshot(
 
     assert (finished.returncode, finished.stderr) == (0, "")
     assert finished.stdout.splitlines() == [
-        "cargo insta test --exclude prose_wasm --unreferenced=ignore --workspace",
-        "cargo test --locked --package prose_wasm"
+        "cargo insta test --exclude prose_wasm --test-runner nextest "
+        "--unreferenced=ignore --workspace",
+        "cargo nextest run --locked --package prose_wasm"
     ]
 
 

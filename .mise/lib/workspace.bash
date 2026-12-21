@@ -18,12 +18,12 @@ doctests() {
 }
 
 split_proof() {
-  "$@" \
+  cargo nextest run \
+    ${PROSE_PROOF_PROFILE:+--cargo-profile "$PROSE_PROOF_PROFILE"} \
     --exclude prose_wasm \
     --locked \
-    --workspace \
-    ${PROSE_PROOF_PROFILE:+--profile "$PROSE_PROOF_PROFILE"} \
-    "${PROOF_TARGETS[@]/#/--test=}"
+    "${PROOF_TARGETS[@]/#/--test=}" \
+    --workspace
 }
 
 split_suite() {

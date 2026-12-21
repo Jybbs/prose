@@ -33,6 +33,7 @@ describe('the mark files', () => {
   it('reads logo.svg as the P alone in its own box', () => {
     const logo = readDrawing(read('logo.svg'))
     expect(logo.markup.match(/<path /g)).toHaveLength(1)
+    expect(logo.markup.endsWith('/></g>')).toBe(true)
     expect(logo.viewBox).not.toBe(marks.parts.nib.viewBox)
   })
 })

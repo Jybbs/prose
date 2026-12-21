@@ -64,7 +64,7 @@ jobs:
             name       : ☂️ Coverage
             shared-key : prose-coverage
           - command    : mise run rust:probe
-            tools      : rust mr-boxington
+            tools      : rust mr-boxington cargo-nextest
             name       : 🔦 Probe
             shared-key : prose-probe-workspace
 

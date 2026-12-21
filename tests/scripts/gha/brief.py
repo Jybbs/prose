@@ -149,7 +149,7 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
     jobs = load(f".github/workflows/{workflow}.yml")["jobs"]
     rows = jobs[job]["strategy"]["matrix"]["include"]
     row  = next(row for row in rows if "rust:upload" in row[field].split())
-    assert {"python", "ruff"} <= set(row["tools"].split())
+    assert {"cargo-nextest", "python", "ruff"} <= set(row["tools"].split())
 
 
 def test_a_tools_row_installs_uv_for_its_summary():
@@ -165,7 +165,12 @@ def test_a_tools_row_installs_uv_for_its_summary():
             path = f".github/workflows/{workflow}.yml"
         )["jobs"][job]["strategy"]["matrix"]
         for row in matrix["include"]:
-            assert "uv" in row["tools"].split()
+            tools = set(row["tools"].split())
+            assert "uv" in tools
+            if row["task"] in {"repo:audit", "site:lint"}:
+                assert "ripgrep" in tools
+            if row["task"].startswith("rust:proof"):
+                assert "cargo-nextest" in tools
 
 
 def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():

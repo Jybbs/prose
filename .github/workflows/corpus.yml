@@ -88,7 +88,7 @@ jobs:
         with:
           save       : *no-save
           shared-key : prose-probe-workspace
-          tools      : rust mr-boxington python aqua:jqlang/jq
+          tools      : rust mr-boxington python aqua:jqlang/jq cargo-nextest
 
       - &interpreter
         name : Key the caches to the pinned interpreter

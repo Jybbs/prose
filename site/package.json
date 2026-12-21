@@ -69,7 +69,7 @@
     "smol-toml"                           : "1.9.1",
     "tailwindcss"                         : "4.3.5",
     "title-case"                          : "4.3.2",
-    "typescript"                          : "7.1.0-beta",
+    "typescript"                          : "7.1.2",
     "vite"                                : "8.3.8",
     "vitepress"                           : "2.0.0-alpha.21",
     "vitepress-plugin-group-icons"        : "1.8.2",

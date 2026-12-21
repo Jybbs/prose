@@ -1,11 +1,14 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE depends     = ["site:bake"]
-#MISE description = "Lint the docs-site TypeScript with `oxlint`"
+#MISE description = "Check the site TypeScript with `oxfmt` and `oxlint`"
 #MISE sources     = ["@group:site"]
 
 oxlint -c site/.vitepress/.oxlintrc.json site/.vitepress tests/site "$@"
+oxfmt --check --config site/.vitepress/.oxfmtrc.json \
+  'site/.vitepress/**/*.{ts,tsx}' 'tests/site/**/*.{ts,tsx}'
 
-if grep -Enr --exclude-dir=dist --exclude-dir=node_modules \
+if rg --glob '!dist/' --glob '!node_modules/' --hidden --line-number --no-heading \
+  --no-ignore --with-filename \
   '(eslint|oxlint)-disable' site/.vitepress tests/site >&2
 then
   echo "site:lint: remove the disable comments and fix the source or config" >&2

@@ -5,10 +5,36 @@ comment under the paths it lints.
 
 from collections.abc import Callable
 from pathlib         import Path
-from pytest          import mark, param
+from pytest          import fixture, mark, param
 from subprocess      import run
 
 TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/site/lint"
+
+
+@fixture(autouse=True)
+def clean_format(stand_in: Callable[..., Path]):
+    """
+    Requires the site formatting check to use the same settings as the hook.
+    """
+    stand_in(
+        "oxfmt",
+        '[ "$*" = "--check --config site/.vitepress/.oxfmtrc.json '
+        'site/.vitepress/**/*.{ts,tsx} tests/site/**/*.{ts,tsx}" ]\n'
+    )
+
+
+def test_lint_exits_with_the_status_oxfmt_fails_with(
+    stand_in : Callable[..., Path],
+    workdir  : Callable[..., Path]
+):
+    """
+    Pins that a formatting failure fails the task even where lint passes.
+    """
+    stand_in("oxfmt", "exit 4\n")
+    stand_in("oxlint", "exit 0\n")
+    workdir({"site/.vitepress/clean.ts": "", "tests/site/clean.test.ts": ""})
+
+    assert run([TASK], check=False).returncode == 4
 
 
 def test_lint_exits_with_the_status_oxlint_fails_with(
@@ -34,7 +60,7 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
 @mark.parametrize(
     "path",
     [
-        param("site/.vitepress/lib/seeded.ts", id = "site"),
+        param("site/.vitepress/lib/a file.ts", id = "site"),
         param("tests/site/seeded.test.ts", id = "tests")
     ]
 )

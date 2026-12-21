@@ -24,6 +24,7 @@ from pytest          import (
 from shlex      import quote
 from shutil     import rmtree
 from subprocess import CompletedProcess, run
+from sys        import executable
 from tempfile   import mkdtemp
 from types      import ModuleType
 
@@ -244,7 +245,12 @@ def delta(
     )
     stand_in(
         "python",
-        f'case "$2" in *sysconfig*) echo {quote(str(corpus))} ;; *) echo 3.15 ;; esac\n'
+        'case "$2" in\n'
+        f"  *sysconfig*) echo {quote(str(corpus))} ;;\n"
+        "  *sys.version_info*) echo 3.15 ;;\n"
+        f'  *tomllib*) exec {quote(executable)} "$@" ;;\n'
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
+        "esac\n"
     )
 
     def formatter(value: str) -> str:

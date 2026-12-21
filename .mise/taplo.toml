@@ -1,0 +1,11 @@
+[formatting]
+align_entries        = true
+array_auto_collapse  = false
+array_auto_expand    = false
+array_trailing_comma = false
+
+[[rule]]
+include = ["crate/*.toml", "tests/**/*.toml"]
+
+[rule.formatting]
+indent_string = "    "

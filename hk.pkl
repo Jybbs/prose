@@ -18,6 +18,11 @@ local checks = new Mapping<String, Step> {
         glob = "**/*.toml"
         check = "RUST_LOG=warn taplo check {{ files }}"
     }
+    ["taplo-format"] {
+        glob = "**/*.toml"
+        check = "RUST_LOG=warn taplo fmt --check --config .mise/taplo.toml {{ files }}"
+        fix = "RUST_LOG=warn taplo fmt --config .mise/taplo.toml {{ files }}"
+    }
     ["oxfmt"] {
         glob = "**/*.{ts,tsx}"
         check = "oxfmt --config site/.vitepress/.oxfmtrc.json --check {{ files }}"
