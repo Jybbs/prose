@@ -61,6 +61,7 @@ def test_lint_exits_with_the_status_oxlint_fails_with(
     "path",
     [
         param("site/.vitepress/lib/a file.ts", id = "site"),
+        param("site/.vitepress/lib/.hidden.ts", id = "hidden"),
         param("tests/site/seeded.test.ts", id = "tests")
     ]
 )

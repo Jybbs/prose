@@ -1,7 +1,7 @@
 """
 Pins that `rust:mutations` checks its variants concurrently, prints each
-variant's report whole and in variant order, and fails where one variant
-fails.
+variant's report whole and in variant order, prints only the defect lines
+of a failing variant, and fails where one variant fails.
 """
 
 from collections.abc import Callable
