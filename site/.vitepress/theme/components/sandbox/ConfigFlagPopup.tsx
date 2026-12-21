@@ -116,7 +116,7 @@ export const ConfigFlagPopup = defineComponent({
     }
 
     useEventListener('pointermove', event => {
-      hover.move(flagFrom(event))
+      if (hover.move(flagFrom(event))) show(event)
     })
 
     expose({ close, hide, press, show })

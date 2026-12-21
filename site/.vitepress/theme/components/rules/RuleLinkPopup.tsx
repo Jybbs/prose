@@ -71,7 +71,7 @@ export const RuleLinkPopup = defineComponent({
     // Closes the card on Escape or an interaction outside it, leaving focus
     // where it is.
     function dismiss(): void {
-      conceal.stop()
+      hold()
       hover.dismiss()
       rule.value = null
     }
@@ -87,7 +87,7 @@ export const RuleLinkPopup = defineComponent({
     useEventListener('mouseover', show)
     useEventListener('mouseout', hide)
     useEventListener('pointermove', event => {
-      hover.move(linkFrom(event))
+      if (hover.move(linkFrom(event))) show(event)
     })
     useEventListener('mouseout', event => {
       if (event.relatedTarget === null) hover.leave()

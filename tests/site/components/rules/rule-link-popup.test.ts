@@ -35,16 +35,16 @@ const pointer = (
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: related }))
 }
 
-// Mounts the popup beside one rule link and opens its card through the link.
-async function opened(): Promise<{ link: Element; wrapper: VueWrapper }> {
+// Mounts the popup beside two rule links and opens the first card.
+async function opened(): Promise<{ link: Element; other: Element; wrapper: VueWrapper }> {
   document.body.innerHTML =
     '<a class="rule-link" data-rule="line-overflow" href="#">' +
-    '<span class="badge"></span>Line Overflow</a><button></button>'
-  const link = document.querySelector('a')!
+    '<span class="badge"></span>Line Overflow</a><a data-rule="line-overflow" href="#">Other</a><button></button>'
+  const [link, other] = document.querySelectorAll('a')
   const wrapper = mount(RuleLinkPopup, { attachTo: document.body, global: { stubs } })
   pointer(link, 'mouseover')
   await after(DELAY.show)
-  return { link, wrapper }
+  return { link, other, wrapper }
 }
 
 describe('RuleLinkPopup', () => {
@@ -88,16 +88,35 @@ describe('RuleLinkPopup', () => {
   })
 
   it('opens nothing as the page shifts another link under a still pointer and back', async () => {
-    const { link, wrapper } = await opened()
+    const { link, other, wrapper } = await opened()
     await escape()
-    const other = document.createElement('a')
-    other.dataset.rule = 'line-overflow'
-    document.body.append(other)
     pointer(link, 'mouseout')
     pointer(other, 'mouseover')
+    await after(DELAY.show)
+    expect(cardOf(wrapper).exists()).toBe(false)
     pointer(other, 'mouseout')
     pointer(link, 'mouseover')
     await after(DELAY.show)
+    expect(cardOf(wrapper).exists()).toBe(false)
+  })
+
+  it('opens the neighboring card once the pointer moves onto its link after Escape', async () => {
+    const { link, other, wrapper } = await opened()
+    await escape()
+    pointer(link, 'mouseout')
+    pointer(other, 'mouseover')
+    pointer(other, 'pointermove')
+    await after(DELAY.show)
+    expect(cardOf(wrapper).exists()).toBe(true)
+  })
+
+  it('cancels a neighboring card already waiting to open on Escape', async () => {
+    const { link, other, wrapper } = await opened()
+    await vi.runAllTimersAsync()
+    pointer(link, 'mouseout')
+    pointer(other, 'mouseover')
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+    await vi.runAllTimersAsync()
     expect(cardOf(wrapper).exists()).toBe(false)
   })
 
