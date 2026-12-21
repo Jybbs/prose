@@ -60,7 +60,7 @@ jobs:
             save       : 'false'
             shared-key : prose-wasm
           - command    : mise run rust:upload
-            tools      : rust mr-boxington aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
+            tools      : rust mr-boxington python aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
             shared-key : prose-coverage
           - command    : mise run rust:probe

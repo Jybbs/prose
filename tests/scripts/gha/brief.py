@@ -134,6 +134,24 @@ def test_a_failed_publish_fails_the_gate_beside_a_published_one(
     assert summary.count("❌") == 1
 
 
+@mark.parametrize(
+    ("workflow", "job", "field"),
+    [("ci", "check", "task"), ("warm", "checks", "command")]
+)
+def test_a_rust_coverage_row_installs_python_for_the_import_probes(
+    workflow : str,
+    job      : str,
+    field    : str
+):
+    """
+    The import probes in the covered suite need the project's pinned Python.
+    """
+    jobs = load(f".github/workflows/{workflow}.yml")["jobs"]
+    rows = jobs[job]["strategy"]["matrix"]["include"]
+    row  = next(row for row in rows if "rust:upload" in row[field].split())
+    assert "python" in row["tools"].split()
+
+
 def test_a_tools_row_installs_uv_for_its_summary():
     """
     Asserts that `provision-cargo` installs uv beside the tools a row names,
