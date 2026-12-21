@@ -212,6 +212,20 @@ it('finds the built pages', () => {
   expect(PAGES, 'the sweep reads the bundle `mise run site:press` builds').toContain('reference/kit.html')
 })
 
+it('keeps the audit media settings when another suite connects', async () => {
+  await open(await contexts.dark, 'index.html', async page => {
+    const peer = await connect('chromium')
+    try {
+      const matches = await page.evaluate(
+        () => matchMedia('(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)').matches
+      )
+      expect(matches).toBe(true)
+    } finally {
+      await peer.close()
+    }
+  })
+})
+
 describe.each(SCHEMES)('the built pages in the %s scheme', scheme => {
   it.concurrent.for(PAGES)('%s has no axe violations', async (file, { expect }) => {
     await expect(audited(file)[scheme]).resolves.toStrictEqual([])

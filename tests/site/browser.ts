@@ -9,5 +9,7 @@ export type Engine = keyof typeof ENGINES
 export function connect(engine: Engine): Promise<Browser> {
   if (engine === 'webkit') return webkit.connect(inject(engine))
   const { cdp, endpoint } = inject(engine)
-  return cdp ? chromium.connectOverCDP(endpoint) : chromium.connect(endpoint)
+  // A CDP client sees other suites' pages in its default context. Applying
+  // defaults there resets their color scheme and reduced motion preferences.
+  return cdp ? chromium.connectOverCDP(endpoint, { noDefaults: true }) : chromium.connect(endpoint)
 }
