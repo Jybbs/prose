@@ -94,7 +94,7 @@ jobs:
             name       : 🪃 Browser
             shared-key : prose-wasm
           - task       : rust:upload
-            tools      : uv rust mr-boxington python aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
+            tools      : uv rust mr-boxington python ruff aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
             shared-key : prose-coverage
 

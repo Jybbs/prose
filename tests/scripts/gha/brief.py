@@ -138,18 +138,18 @@ def test_a_failed_publish_fails_the_gate_beside_a_published_one(
     ("workflow", "job", "field"),
     [("ci", "check", "task"), ("warm", "checks", "command")]
 )
-def test_a_rust_coverage_row_installs_python_for_the_import_probes(
+def test_a_rust_coverage_row_installs_the_integration_test_tools(
     workflow : str,
     job      : str,
     field    : str
 ):
     """
-    The import probes in the covered suite need the project's pinned Python.
+    The import probes run Python, and the formatter stability tests run Ruff.
     """
     jobs = load(f".github/workflows/{workflow}.yml")["jobs"]
     rows = jobs[job]["strategy"]["matrix"]["include"]
     row  = next(row for row in rows if "rust:upload" in row[field].split())
-    assert "python" in row["tools"].split()
+    assert {"python", "ruff"} <= set(row["tools"].split())
 
 
 def test_a_tools_row_installs_uv_for_its_summary():
