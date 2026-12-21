@@ -82,6 +82,7 @@ def test_mutations_prints_each_report_whole_in_variant_order(
     assert -1 not in found
     assert found == sorted(found)
 
+
 def test_mutations_prints_the_defect_lines_alone(
     monkeypatch : MonkeyPatch,
     stand_in    : Callable[..., Path],

@@ -26,9 +26,9 @@ def cruft(
     Writes a stand-in `cargo` printing each command it receives, with
     `cargo metadata` printing a workspace of the one member `a crate` and
     `cargo insta` appending each path in `READ`, the last first, to the list
-    `INSTA_SNAPSHOT_REFERENCES_FILE` names, run from `a crate` as `cargo` runs
-    a test binary and spelled through `a crate/..` as a test target outside
-    its package's folder spells it.
+    `INSTA_SNAPSHOT_REFERENCES_FILE` names, run from `a crate` as `cargo`
+    runs a test binary and spelled through `a crate/..` as a test target
+    outside its package's folder spells it.
 
     Returns:
         A function running the task in a scratch tree holding each snapshot
@@ -59,7 +59,7 @@ def cruft(
             f'[ "$1" = metadata ] && exec echo {quote(metadata)}\n'
             'echo "cargo $*"\n'
             '[ "$1" = insta ] || exit 0\n'
-            "cd \"a crate\"\n"
+            'cd "a crate"\n'
             f"printf '{lines}\\n' >> \"$INSTA_SNAPSHOT_REFERENCES_FILE\"\n"
             f"exit {status}\n"
         )
