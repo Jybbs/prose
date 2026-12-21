@@ -1,22 +1,22 @@
 import { defineComponent } from 'vue'
-import type { PropType }   from 'vue'
+import type { PropType } from 'vue'
 
-import { Switch }   from '../base/Switch'
+import { Switch } from '../base/Switch'
 import { RuleCard } from '../rules/RuleCard'
 
 import type { Facet, RuleControl } from '../../../lib/composables/use-chip-panel'
-import type { ProseSandbox }       from '../../../lib/composables/use-prose-sandbox'
-import type { RenderedRule }       from '../../../lib/rules/rules.data'
+import type { ProseSandbox } from '../../../lib/composables/use-prose-sandbox'
+import type { RenderedRule } from '../../../lib/rules/rules.data'
 
 export const SandboxPlate = defineComponent({
-  name  : 'SandboxPlate',
-  props : {
-    card    : { required: true, type: [Object, null] as PropType<RenderedRule | null> },
-    facets  : { required: true, type: Array as PropType<readonly Facet[]> },
-    rule    : { required: true, type: Object as PropType<RuleControl> },
-    sandbox : { required: true, type: Object as PropType<ProseSandbox> }
+  name: 'SandboxPlate',
+  props: {
+    card: { required: true, type: [Object, null] as PropType<RenderedRule | null> },
+    facets: { required: true, type: Array as PropType<readonly Facet[]> },
+    rule: { required: true, type: Object as PropType<RuleControl> },
+    sandbox: { required: true, type: Object as PropType<ProseSandbox> }
   },
-  emits : { close: () => true },
+  emits: { close: () => true },
   setup(props, { emit }) {
     function boolValue(facet: Facet): boolean {
       return props.sandbox.facetValue(props.rule.slug, facet) === true
@@ -32,9 +32,13 @@ export const SandboxPlate = defineComponent({
     }
 
     function writeText(facet: Facet, raw: string): void {
-      const value = facet.kind === 'stringList'
-        ? raw.split(',').map(part => part.trim()).filter(Boolean)
-        : raw
+      const value =
+        facet.kind === 'stringList'
+          ? raw
+              .split(',')
+              .map(part => part.trim())
+              .filter(Boolean)
+          : raw
       props.sandbox.setFacet(props.rule.slug, facet, value)
     }
 
@@ -45,9 +49,9 @@ export const SandboxPlate = defineComponent({
         data-family={props.rule.family || null}
       >
         <div class="relative">
-          {props.card
-            ? <RuleCard clickable={false} rule={props.card} />
-            : (
+          {props.card ? (
+            <RuleCard clickable={false} rule={props.card} />
+          ) : (
             <div class="px-16 py-12">
               <span class="font-mono text-kicker-sm tracking-kicker text-text-1 uppercase">{props.rule.slug}</span>
             </div>
@@ -74,31 +78,31 @@ export const SandboxPlate = defineComponent({
               class="col-span-full grid min-h-2-1rem grid-cols-subgrid items-center not-first:border-t-1 not-first:border-t-divider max-medium:gap-y-0-1rem max-medium:py-0-4rem"
               key={facet.key}
             >
-              <span class="font-mono text-xxs font-500 tracking-0-02em text-text-1 uppercase max-medium:col-start-1 max-medium:row-start-1">{facet.label}</span>
+              <span class="font-mono text-xxs font-500 tracking-0-02em text-text-1 uppercase max-medium:col-start-1 max-medium:row-start-1">
+                {facet.label}
+              </span>
               <span
                 class="py-0-25rem text-xs leading-1-4 text-text-3 italic max-medium:col-start-1 max-medium:row-start-2 max-medium:py-0 in-code:code-chip in-code:whitespace-nowrap in-code:text-code-ink in-code:not-italic"
                 innerHTML={facet.hintHtml}
               />
-              {facet.kind === 'bool'
-                ? (
-                  <Switch
-                    checked={boolValue(facet)}
-                    class="justify-self-end max-medium:col-2 max-medium:row-span-2 max-medium:row-start-1"
-                    label={facet.label}
-                    onToggle={() => props.sandbox.setFacet(props.rule.slug, facet, !boolValue(facet))}
-                  />
-                )
-                : facet.kind === 'int'
-                ? (
-                  <input
-                    aria-label={facet.label}
-                    class="panel-number h-22 w-40 justify-self-end rounded-sm border-1 border-text-1-55-divider bg-bg font-mono text-xs leading-20 text-text-1 tabular-nums focus-visible:outline-offset-1 max-medium:col-2 max-medium:row-span-2 max-medium:row-start-1"
-                    onInput={event => props.sandbox.setFacet(props.rule.slug, facet, Number((event.target as HTMLInputElement).value))}
-                    type="number"
-                    value={numberValue(facet)}
-                  />
-                )
-                : (
+              {facet.kind === 'bool' ? (
+                <Switch
+                  checked={boolValue(facet)}
+                  class="justify-self-end max-medium:col-2 max-medium:row-span-2 max-medium:row-start-1"
+                  label={facet.label}
+                  onToggle={() => props.sandbox.setFacet(props.rule.slug, facet, !boolValue(facet))}
+                />
+              ) : facet.kind === 'int' ? (
+                <input
+                  aria-label={facet.label}
+                  class="panel-number h-22 w-40 justify-self-end rounded-sm border-1 border-text-1-55-divider bg-bg font-mono text-xs leading-20 text-text-1 tabular-nums focus-visible:outline-offset-1 max-medium:col-2 max-medium:row-span-2 max-medium:row-start-1"
+                  onInput={event =>
+                    props.sandbox.setFacet(props.rule.slug, facet, Number((event.target as HTMLInputElement).value))
+                  }
+                  type="number"
+                  value={numberValue(facet)}
+                />
+              ) : (
                 <input
                   aria-label={facet.label}
                   class="h-22 w-9rem justify-self-end rounded-sm border-1 border-text-1-55-divider bg-bg px-0-4rem font-mono text-xs text-text-1 focus-visible:outline-offset-1 max-medium:col-2 max-medium:row-span-2 max-medium:row-start-1"

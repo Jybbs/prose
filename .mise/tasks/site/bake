@@ -1,10 +1,27 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "bake"
-#MISE description = "Install bun dependencies against the frozen lockfile, copy that lockfile into `node_modules`, and link `tests/node_modules` to it"
+#MISE description = "Install frozen site dependencies when their inputs change and link them for tests"
 #MISE dir         = "site"
-#MISE outputs     = ["../tests/node_modules", "node_modules/.bun.lock"]
-#MISE sources     = ["bun.lock", "package.json"]
+#MISE outputs     = [
+#MISE   "../tests/node_modules",
+#MISE   "node_modules/.bin/vitest",
+#MISE   "node_modules/.prose-install"
+#MISE ]
+#MISE sources     = [
+#MISE   "../.mise/config.toml",
+#MISE   ".vitepress/patches/*",
+#MISE   "bun.lock",
+#MISE   "bunfig.toml",
+#MISE   "package.json"
+#MISE ]
 
-bun install --frozen-lockfile --ignore-scripts
-cp bun.lock node_modules/.bun.lock
+stamp=node_modules/.prose-install
+version=$(bun --version)
+files=$(git hash-object bun.lock bunfig.toml package.json .vitepress/patches/*)
+inputs="$version $files"
+if [[ ! -x node_modules/.bin/vitest || ! -f $stamp || $(< "$stamp") != "$inputs" ]]
+then
+  bun install --frozen-lockfile --ignore-scripts
+  printf '%s\n' "$inputs" > "$stamp"
+fi
 ln -fns ../site/node_modules ../tests/node_modules

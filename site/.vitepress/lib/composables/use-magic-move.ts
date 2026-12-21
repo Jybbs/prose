@@ -1,15 +1,15 @@
-import type { KeyedTokensInfo }      from '@shikijs/magic-move/types'
+import type { KeyedTokensInfo } from '@shikijs/magic-move/types'
 import { computed, ref, shallowRef } from 'vue'
 
-import type { MagicMoveMachine }                 from '../markdown/magic-move'
-import { lineChurn, type MorphMeasure }          from '../markdown/magic-move-delta'
+import type { MagicMoveMachine } from '../markdown/magic-move'
+import { lineChurn, type MorphMeasure } from '../markdown/magic-move-delta'
 import { magicMoveOptions, magicMoveWatchdogMs } from '../markdown/magic-move-options'
-import type { MagicMovePanel }                   from '../markdown/magic-move-options'
-import { ruleDrawMs }                            from '../../kit/drawing/paint'
-import { tracked }                               from '../shared/page-work'
+import type { MagicMovePanel } from '../markdown/magic-move-options'
+import { ruleDrawMs } from '../../kit/drawing/paint'
+import { tracked } from '../shared/page-work'
 
 export interface MorphPair extends MorphMeasure {
-  steps : readonly KeyedTokensInfo[]
+  steps: readonly KeyedTokensInfo[]
 }
 
 // `syncTokenKeys` assigns `key` onto the token objects it is handed, and the
@@ -24,12 +24,12 @@ function detach(step: KeyedTokensInfo): KeyedTokensInfo {
 // unrelated re-renders instead of rebuilding per template pass.
 export function useMagicMove(stagger?: number) {
   const duration = ref(0)
-  const panel    = shallowRef<MagicMovePanel>(null)
-  const steps    = shallowRef<readonly KeyedTokensInfo[]>([])
+  const panel = shallowRef<MagicMovePanel>(null)
+  const steps = shallowRef<readonly KeyedTokensInfo[]>([])
 
   const morphOptions = computed(() => magicMoveOptions(duration.value, stagger))
-  const morphSteps   = computed(() => [...steps.value])
-  const watchdogMs   = computed(() => magicMoveWatchdogMs(duration.value))
+  const morphSteps = computed(() => [...steps.value])
+  const watchdogMs = computed(() => magicMoveWatchdogMs(duration.value))
 
   let committed = ''
   let machine: MagicMoveMachine | null = null
@@ -43,9 +43,9 @@ export function useMagicMove(stagger?: number) {
         import('../markdown/magic-move'),
         import('@shikijs/magic-move/vue')
       ])
-      panel.value    = ShikiMagicMovePrecompiled
+      panel.value = ShikiMagicMovePrecompiled
       duration.value = ruleDrawMs()
-      machine        = await magicMoveMachine()
+      machine = await magicMoveMachine()
       return machine
     })
     return starting
@@ -59,7 +59,7 @@ export function useMagicMove(stagger?: number) {
   // result rather than writing it.
   function precompile(from: string, to: string): Promise<MorphPair> {
     return tracked(async () => {
-      const active = machine ?? await start()
+      const active = machine ?? (await start())
       if (committed !== from) {
         active.reset()
         active.commit(from)

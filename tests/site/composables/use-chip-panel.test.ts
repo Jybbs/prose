@@ -1,17 +1,17 @@
 // @vitest-environment happy-dom
 import { promiseTimeout } from '@vueuse/core'
-import { ref }            from 'vue'
+import { ref } from 'vue'
 
-import { useChipPanel }            from '../../../site/.vitepress/lib/composables/use-chip-panel'
-import type { RuleControl }        from '../../../site/.vitepress/lib/composables/use-chip-panel'
-import type { FacetValue }         from '../../../site/.vitepress/lib/sandbox/config-schema.data'
-import type { RenderedRule }       from '../../../site/.vitepress/lib/rules/rules.data'
+import { useChipPanel } from '../../../site/.vitepress/lib/composables/use-chip-panel'
+import type { RuleControl } from '../../../site/.vitepress/lib/composables/use-chip-panel'
+import type { FacetValue } from '../../../site/.vitepress/lib/sandbox/config-schema.data'
+import type { RenderedRule } from '../../../site/.vitepress/lib/rules/rules.data'
 import { fakeSandbox, mountSetup } from '../dom'
 
 const ALIGN: RuleControl = {
-  family : 'alignment',
-  slug   : 'align-equals',
-  facets : [
+  family: 'alignment',
+  slug: 'align-equals',
+  facets: [
     { default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' },
     { default: 16, hintHtml: 'The width-spread budget.', key: 'max-shift', kind: 'int', label: 'Max Shift' },
     { default: true, hintHtml: '', key: 'condense', kind: 'bool', label: 'Condense' }
@@ -19,9 +19,9 @@ const ALIGN: RuleControl = {
 }
 
 const BLANK: RuleControl = {
-  family : 'formatting',
-  slug   : 'space-statements',
-  facets : [{ default: 2, hintHtml: '', key: 'gap', kind: 'int', label: 'Gap' }]
+  family: 'formatting',
+  slug: 'space-statements',
+  facets: [{ default: 2, hintHtml: '', key: 'gap', kind: 'int', label: 'Gap' }]
 }
 
 const CARDS = {
@@ -31,21 +31,21 @@ const CARDS = {
 // A stateful stand-in for the sandbox, where `setFacet` writes into a plain map
 // the `facetValue` reads resolve against, which is all the panel logic touches.
 function panelSandbox() {
-  const overrides    = new Map<string, FacetValue>()
-  const eligible     = ref<readonly string[] | null>([])
-  const facetImpact  = ref<Record<string, readonly string[]>>({})
+  const overrides = new Map<string, FacetValue>()
+  const eligible = ref<readonly string[] | null>([])
+  const facetImpact = ref<Record<string, readonly string[]>>({})
   const lengthImpact = ref<readonly string[] | null>(null)
-  const sandbox      = fakeSandbox({
-    eligible     : eligible,
-    facetImpact  : facetImpact,
-    facetValue   : (slug, facet) => overrides.get(`${slug}.${facet.key}`) ?? facet.default,
-    lengthImpact : lengthImpact,
-    lengths      : [
+  const sandbox = fakeSandbox({
+    eligible: eligible,
+    facetImpact: facetImpact,
+    facetValue: (slug, facet) => overrides.get(`${slug}.${facet.key}`) ?? facet.default,
+    lengthImpact: lengthImpact,
+    lengths: [
       { default: 88, key: 'code-line-length', label: 'Code' },
       { default: 76, key: 'docstring-line-length', label: 'Docstring' }
     ],
-    rules        : [ALIGN, BLANK],
-    setFacet     : (slug, facet, value) => {
+    rules: [ALIGN, BLANK],
+    setFacet: (slug, facet, value) => {
       overrides.set(`${slug}.${facet.key}`, value)
     }
   })
@@ -125,10 +125,10 @@ describe('useChipPanel', () => {
 
   it('closes on an outside click but leaves a gear click to its own handler', async () => {
     const { sandbox } = panelSandbox()
-    const api   = mountSetup(() => useChipPanel(sandbox, CARDS))
+    const api = mountSetup(() => useChipPanel(sandbox, CARDS))
     const panel = document.createElement('div')
-    const gear  = document.createElement('button')
-    const away  = document.createElement('div')
+    const gear = document.createElement('button')
+    const away = document.createElement('div')
     gear.dataset.gear = ''
     document.body.append(panel, gear, away)
     api.setPanel(panel)

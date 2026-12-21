@@ -1,7 +1,20 @@
 PROOF_TARGETS=(corpus settle)
 
-cargo_test() {
-  cargo test "$@" ${forwarded[@]+"${forwarded[@]}"}
+nextest() {
+  if ((${#forwarded[@]})); then
+    cargo nextest run "$@" --no-tests=pass "${forwarded[@]}"
+  else
+    cargo nextest run "$@"
+  fi
+}
+
+doctests() {
+  local packages
+  packages=$(cargo metadata --format-version 1 --locked --no-deps \
+    | jq -r '.packages[] | select(any(.targets[]; .doctest)) | "--package=" + .name')
+  if [[ -n $packages ]]; then
+    cargo test --doc --locked $packages ${forwarded[@]+"${forwarded[@]}"}
+  fi
 }
 
 split_proof() {
@@ -18,6 +31,10 @@ split_suite() {
   targets=$(suite_targets) || return
 
   "$@" --bins --exclude prose_wasm --lib --locked --workspace $targets
+  vendored "$@"
+}
+
+vendored() {
   "$@" --lib --locked --package annotate-snippets@0.12.18
 }
 

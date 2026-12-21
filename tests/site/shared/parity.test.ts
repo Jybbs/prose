@@ -1,26 +1,26 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { parse } from 'postcss'
 
 import { discoverPrimitives } from '../../../site/.vitepress/lib/architecture/discovery'
-import { glossary }           from '../../../site/.vitepress/lib/glossary/entries'
-import * as typingDemo        from '../../../site/.vitepress/lib/landing/typing-demo'
-import { markdownH1 }         from '../../../site/.vitepress/lib/markdown/h1'
-import { discoverRuleSlugs }  from '../../../site/.vitepress/lib/rules/discovery'
-import { matterPages }        from '../../../site/.vitepress/lib/shared/content-page'
-import { paletteCss }         from '../../../site/.vitepress/lib/shared/palette'
-import * as paths             from '../../../site/.vitepress/lib/shared/paths'
-import * as registries        from '../../../site/.vitepress/lib/shared/registries'
-import * as ruleSchema        from '../../../site/.vitepress/lib/shared/rule-schema'
-import { SCOPE_ORDER }        from '../../../site/.vitepress/lib/suppression/scopes'
-import { RULE_DEFS, SCHEMA }  from '../schema'
+import { glossary } from '../../../site/.vitepress/lib/glossary/entries'
+import * as typingDemo from '../../../site/.vitepress/lib/landing/typing-demo'
+import { markdownH1 } from '../../../site/.vitepress/lib/markdown/h1'
+import { discoverRuleSlugs } from '../../../site/.vitepress/lib/rules/discovery'
+import { matterPages } from '../../../site/.vitepress/lib/shared/content-page'
+import { paletteCss } from '../../../site/.vitepress/lib/shared/palette'
+import * as paths from '../../../site/.vitepress/lib/shared/paths'
+import * as registries from '../../../site/.vitepress/lib/shared/registries'
+import * as ruleSchema from '../../../site/.vitepress/lib/shared/rule-schema'
+import { SCOPE_ORDER } from '../../../site/.vitepress/lib/suppression/scopes'
+import { RULE_DEFS, SCHEMA } from '../schema'
 
 const styles = (name: string): string =>
   fs.readFileSync(path.join(import.meta.dirname, '../../../site/.vitepress/theme/styles', name), 'utf8')
 
 const accentKeys = (attribute: string): string[] => {
-  const keys    = new Set<string>()
+  const keys = new Set<string>()
   const pattern = new RegExp(`\\[data-${attribute}=(['"])([a-z]+)\\1\\]`, 'g')
   parse(styles('accents.css')).walkRules(rule => {
     for (const m of rule.selector.matchAll(pattern)) keys.add(m[2])
@@ -29,12 +29,11 @@ const accentKeys = (attribute: string): string[] => {
 }
 
 const glossaryFamilies = Object.keys(registries.GLOSSARY_FAMILY_META).sort()
-const rulesDir         = paths.rulesDir(import.meta.url)
-const discovered       = discoverRuleSlugs(rulesDir)
-const slugs            = new Set(discovered.map(r => r.slug))
+const rulesDir = paths.rulesDir(import.meta.url)
+const discovered = discoverRuleSlugs(rulesDir)
+const slugs = new Set(discovered.map(r => r.slug))
 
-const ownFacetKeysOf = (slug: string): string[] =>
-  ruleSchema.ownFacetKeys(SCHEMA.$defs, RULE_DEFS[slug]?.default ?? {})
+const ownFacetKeysOf = (slug: string): string[] => ruleSchema.ownFacetKeys(SCHEMA.$defs, RULE_DEFS[slug]?.default ?? {})
 
 // A rule heads its facets once it carries two or more of its own, leaving one
 // with a single facet to the configuration table.
@@ -68,9 +67,13 @@ describe('family registry and stylesheet parity', () => {
     for (const family of glossaryFamilies) {
       const at = `[data-family="${family}"]`
       expect.soft(values.get(`${at} --family-color`)).toBe(`var(--color-family-${family})`)
-      for (const [kind, ratio] of [['edge', 34], ['nib', 45]] as const) {
+      for (const [kind, ratio] of [
+        ['edge', 34],
+        ['nib', 45]
+      ] as const) {
         for (const ground of ['', '-card', '-chip', '-soft']) {
-          expect.soft(values.get(`${at} --family-${kind}${ground}`))
+          expect
+            .soft(values.get(`${at} --family-${kind}${ground}`))
             .toBe(`var(--prose-shade-${family}-${ground.slice(1) || 'page'}-${ratio})`)
         }
       }
@@ -91,24 +94,26 @@ describe('suppression scope registry and stylesheet parity', () => {
 
 describe('primitive registry and page parity', () => {
   const primitives = discoverPrimitives(paths.architectureDir(import.meta.url))
-  const reference  = matterPages(path.join(paths.pagesDir(import.meta.url), 'reference'))
-    .map(page => markdownH1(page.content)!)
+  const reference = matterPages(path.join(paths.pagesDir(import.meta.url), 'reference')).map(page =>
+    markdownH1(page.content)!
+  )
 
   it('every PRIMITIVE_SLUGS entry has a page, with no orphans', () => {
-    expect(primitives.map(p => p.slug).toSorted())
-      .toStrictEqual([...registries.PRIMITIVE_SLUGS].toSorted())
+    expect(primitives.map(p => p.slug).toSorted()).toStrictEqual([...registries.PRIMITIVE_SLUGS].toSorted())
   })
 
   it.each(primitives)('$title neither matches nor opens on a reference title', ({ title }) => {
-    expect(reference.filter(other => title.startsWith(other) || other.startsWith(title)))
-      .toStrictEqual([])
+    expect(reference.filter(other => title.startsWith(other) || other.startsWith(title))).toStrictEqual([])
   })
 })
 
 describe('rule page and facet parity', () => {
   it('reaches a page for every rule the schema gives two or more facets of its own', () => {
-    expect(facetedPages.map(page => page.slug).toSorted())
-      .toStrictEqual(Object.keys(RULE_DEFS).filter(slug => headsFacets(ownFacetKeysOf(slug))).toSorted())
+    expect(facetedPages.map(page => page.slug).toSorted()).toStrictEqual(
+      Object.keys(RULE_DEFS)
+        .filter(slug => headsFacets(ownFacetKeysOf(slug)))
+        .toSorted()
+    )
   })
 
   it.each(facetedPages)('$slug heads each of its own facets in its facets slot', ({ family, keys, slug }) => {
@@ -118,8 +123,7 @@ describe('rule page and facet parity', () => {
 
   it('gives a facets slot to no rule carrying fewer than two of its own facets', () => {
     const slotted = discovered.filter(rule => facetSlot(rule.family, rule.slug) !== '')
-    expect(slotted.map(rule => rule.slug).toSorted())
-      .toStrictEqual(facetedPages.map(page => page.slug).toSorted())
+    expect(slotted.map(rule => rule.slug).toSorted()).toStrictEqual(facetedPages.map(page => page.slug).toSorted())
   })
 
   it.each(facetedPages)('$slug heads no facet the schema dropped', ({ family, keys, slug }) => {

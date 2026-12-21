@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { NIB_MARKS, useNibStroke } from '../../../site/.vitepress/lib/composables/use-nib-stroke'
-import { mountSetup, nextFrame }   from '../dom'
+import { mountSetup, nextFrame } from '../dom'
 
 // Builds a page of one body link standing on two lines, 100px and 60px long,
 // the second line starting at the left edge 20px below the first.
@@ -8,10 +8,11 @@ function linkOf(): HTMLElement {
   document.body.innerHTML = '<p><a class="body-link" href="/a">two lines of link words</a></p>'
   const link = document.querySelector<HTMLElement>('a')!
   link.style.fontSize = '16px'
-  link.getClientRects = () => [
-    { bottom: 20, left: 40, top: 0, width: 100 },
-    { bottom: 40, left: 0,  top: 20, width: 60 }
-  ] as unknown as DOMRectList
+  link.getClientRects = () =>
+    [
+      { bottom: 20, left: 40, top: 0, width: 100 },
+      { bottom: 40, left: 0, top: 20, width: 60 }
+    ] as unknown as DOMRectList
   return link
 }
 
@@ -24,12 +25,13 @@ const point = (target: Element, type: string, x: number, y: number) => {
 }
 
 describe('useNibStroke', () => {
-  it('matches a link\'s words, a link\'s code, and a nib-stroke element', () => {
-    document.body.innerHTML = '<a class="body-link">w</a><a class="body-link"><code>c</code></a><span class="nib-stroke">s</span>'
+  it("matches a link's words, a link's code, and a nib-stroke element", () => {
+    document.body.innerHTML =
+      '<a class="body-link">w</a><a class="body-link"><code>c</code></a><span class="nib-stroke">s</span>'
     expect([...document.querySelectorAll(NIB_MARKS)].map(el => el.tagName)).toStrictEqual(['A', 'CODE', 'SPAN'])
   })
 
-  it('sets the stroke under the pointer along the line it rests on, half a stroke inside the line\'s ends', async () => {
+  it("sets the stroke under the pointer along the line it rests on, half a stroke inside the line's ends", async () => {
     const link = linkOf()
     mountSetup(() => useNibStroke(document))
     point(link, 'pointerover', 100, 10)
@@ -59,7 +61,7 @@ describe('useNibStroke', () => {
     expect(mark.style.getPropertyValue('--nib-at')).toMatch(/^calc\(20px/)
   })
 
-  it('keeps the stroke\'s place under a focus that draws no ring', () => {
+  it("keeps the stroke's place under a focus that draws no ring", () => {
     const link = linkOf()
     mountSetup(() => useNibStroke(document))
     link.style.setProperty('--nib-at', '10px')

@@ -12,7 +12,13 @@ vi.mock('@vueuse/core', async () => {
   return {
     useClipboard: () => {
       const copied = ref(false)
-      return { copied, copy: (value: string) => { copySpy(value); copied.value = true } }
+      return {
+        copied,
+        copy: (value: string) => {
+          copySpy(value)
+          copied.value = true
+        }
+      }
     }
   }
 })

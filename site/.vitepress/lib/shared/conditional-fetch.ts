@@ -3,20 +3,20 @@ import * as cacache from 'cacache'
 import { errorMessage } from './error-message.ts'
 
 interface ConditionalFetchSource<T> {
-  dir      : string
-  fallback : T
-  headers ?: Record<string, string>
-  key      : string
-  parse    : (payload: unknown) => T
-  url      : string
+  dir: string
+  fallback: T
+  headers?: Record<string, string>
+  key: string
+  parse: (payload: unknown) => T
+  url: string
 }
 
 interface FetchStore<T> {
-  etag    ?: string
-  payload  : T
+  etag?: string
+  payload: T
 }
 
-const RETRIES    = 2
+const RETRIES = 2
 const TIMEOUT_MS = 10_000
 
 // Reads an external JSON endpoint through an `If-None-Match` conditional
@@ -40,15 +40,14 @@ export async function conditionalFetch<T>(source: ConditionalFetchSource<T>): Pr
     const payload = source.parse(await response.json())
     await writeStore(source, { etag: response.headers.get('etag') ?? undefined, payload })
     return payload
-  }
-  catch (err) {
+  } catch (err) {
     return settle(source, stored, `payload rejected (${errorMessage(err)})`)
   }
 }
 
 async function fetchWithRetry<T>(
-  source : ConditionalFetchSource<T>,
-  etag   : string | undefined
+  source: ConditionalFetchSource<T>,
+  etag: string | undefined
 ): Promise<Response | null> {
   const headers = { ...source.headers, ...(etag ? { 'If-None-Match': etag } : {}) }
   for (let attempt = 0; ; attempt++) {
@@ -56,8 +55,7 @@ async function fetchWithRetry<T>(
       const response = await fetch(source.url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) })
       if (response.status < 500 || attempt === RETRIES) return response
       await response.body?.cancel()
-    }
-    catch {
+    } catch {
       if (attempt === RETRIES) return null
     }
   }
@@ -67,20 +65,15 @@ async function readStore<T>(source: ConditionalFetchSource<T>): Promise<FetchSto
   try {
     const entry = await cacache.get(source.dir, source.key)
     return {
-      etag    : (entry.metadata as { etag?: string } | undefined)?.etag,
-      payload : JSON.parse(entry.data.toString()) as T
+      etag: (entry.metadata as { etag?: string } | undefined)?.etag,
+      payload: JSON.parse(entry.data.toString()) as T
     }
-  }
-  catch {
+  } catch {
     return null
   }
 }
 
-function settle<T>(
-  source : ConditionalFetchSource<T>,
-  stored : FetchStore<T> | null,
-  reason : string
-): T {
+function settle<T>(source: ConditionalFetchSource<T>, stored: FetchStore<T> | null, reason: string): T {
   const note = stored ? 'keeping the last-good payload' : 'seeding the fallback'
   console.warn(`[data:${source.key}] ${reason}, ${note}`)
   return stored ? stored.payload : source.fallback
@@ -91,8 +84,7 @@ async function writeStore<T>(source: ConditionalFetchSource<T>, store: FetchStor
     await cacache.put(source.dir, source.key, JSON.stringify(store.payload), {
       metadata: { etag: store.etag }
     })
-  }
-  catch {
+  } catch {
     // A failed write still leaves the fresh payload with the caller
   }
 }

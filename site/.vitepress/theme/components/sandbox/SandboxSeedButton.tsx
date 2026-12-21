@@ -2,14 +2,14 @@ import { defineComponent } from 'vue'
 
 import { computedAsync } from '@vueuse/core'
 
-import { seedUrl }  from '../../../lib/sandbox/session'
+import { seedUrl } from '../../../lib/sandbox/session'
 import { codeFrom } from '../../../lib/shared/code-from'
 
 export const SandboxSeedButton = defineComponent({
-  name  : 'SandboxSeedButton',
-  props : {
-    configHtml : String,
-    inputHtml  : { required: true, type: String }
+  name: 'SandboxSeedButton',
+  props: {
+    configHtml: String,
+    inputHtml: { required: true, type: String }
   },
   setup(props) {
     // The link resolves client-side, where `codeFrom` has a DOM to read and the
@@ -17,10 +17,10 @@ export const SandboxSeedButton = defineComponent({
     // platform lacks the codec.
     const href = computedAsync(async () => {
       const configToml = props.configHtml ? `${codeFrom(props.configHtml)}\n` : ''
-      return await seedUrl(configToml, `${codeFrom(props.inputHtml)}\n`) ?? ''
+      return (await seedUrl(configToml, `${codeFrom(props.inputHtml)}\n`)) ?? ''
     }, '')
 
-    return () => (
+    return () =>
       href.value ? (
         <a
           aria-label="Open this case in the sandbox"
@@ -38,6 +38,5 @@ export const SandboxSeedButton = defineComponent({
           </svg>
         </a>
       ) : null
-    )
   }
 })

@@ -3,7 +3,7 @@ import { useDismissedHover } from '../../../site/.vitepress/lib/composables/use-
 
 type Hover = ReturnType<typeof useDismissedHover>
 
-const first  = document.createElement('a')
+const first = document.createElement('a')
 const second = document.createElement('a')
 
 // Enters `first` and dismisses its card.
@@ -24,9 +24,24 @@ describe('useDismissedHover', () => {
   })
 
   it.each([
-    { hold: 'entering another element and back', move: (hover: Hover) => { hover.enter(second) } },
-    { hold: 'entering no element and back',      move: (hover: Hover) => { hover.enter(null) } },
-    { hold: 'a move inside it',                  move: (hover: Hover) => { hover.move(first) } }
+    {
+      hold: 'entering another element and back',
+      move: (hover: Hover) => {
+        hover.enter(second)
+      }
+    },
+    {
+      hold: 'entering no element and back',
+      move: (hover: Hover) => {
+        hover.enter(null)
+      }
+    },
+    {
+      hold: 'a move inside it',
+      move: (hover: Hover) => {
+        hover.move(first)
+      }
+    }
   ])('holds the dismissed element after $hold', ({ move }) => {
     const hover = dismissed()
     move(hover)
@@ -34,9 +49,24 @@ describe('useDismissedHover', () => {
   })
 
   it.each([
-    { clear: 'a move onto another element', move: (hover: Hover) => { hover.move(second) } },
-    { clear: 'a move onto no element',      move: (hover: Hover) => { hover.move(null) } },
-    { clear: 'a leave',                     move: (hover: Hover) => { hover.leave() } }
+    {
+      clear: 'a move onto another element',
+      move: (hover: Hover) => {
+        hover.move(second)
+      }
+    },
+    {
+      clear: 'a move onto no element',
+      move: (hover: Hover) => {
+        hover.move(null)
+      }
+    },
+    {
+      clear: 'a leave',
+      move: (hover: Hover) => {
+        hover.leave()
+      }
+    }
   ])('passes the dismissed element again after $clear', ({ move }) => {
     const hover = dismissed()
     move(hover)

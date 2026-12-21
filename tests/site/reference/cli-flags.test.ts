@@ -1,11 +1,11 @@
-import loader              from '../../../site/.vitepress/lib/reference/cli-flags.data'
-import { flagRow }         from '../../../site/.vitepress/lib/reference/cli-flags.data'
-import { getRenderer }     from '../../../site/.vitepress/lib/markdown/renderer'
+import loader from '../../../site/.vitepress/lib/reference/cli-flags.data'
+import { flagRow } from '../../../site/.vitepress/lib/reference/cli-flags.data'
+import { getRenderer } from '../../../site/.vitepress/lib/markdown/renderer'
 import type { InlineNode } from '../../../site/.vitepress/lib/markdown/inline-nodes'
-import { nodeText }        from '../../../site/.vitepress/lib/markdown/inline-text'
+import { nodeText } from '../../../site/.vitepress/lib/markdown/inline-text'
 
 const flags = await loader.load([])
-const md    = await getRenderer()
+const md = await getRenderer()
 
 const text = (nodes: readonly InlineNode[]): string => nodes.map(nodeText).join('')
 
@@ -30,7 +30,7 @@ describe('cli flags', () => {
 
 describe('flagRow', () => {
   const slugs = new Set(['a', 'b'])
-  const type  = (entry: Parameters<typeof flagRow>[1]): string => text(flagRow(md, entry, slugs).typeNodes)
+  const type = (entry: Parameters<typeof flagRow>[1]): string => text(flagRow(md, entry, slugs).typeNodes)
 
   it.each([
     [{ help: 'x', name: '--select', value: 'RULES', values: ['b', 'a'] }, 'rule slugs'],

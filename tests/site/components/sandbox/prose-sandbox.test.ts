@@ -10,9 +10,10 @@ vi.mock('../../../../site/.vitepress/lib/composables/use-prose-sandbox', async (
 vi.mock('../../../../site/.vitepress/lib/sandbox/config-schema.data', () => ({ data: {} }))
 vi.mock('../../../../site/.vitepress/lib/sandbox/pool.data', () => ({ data: { cases: [] } }))
 
-const mountSandbox = () => mount(ProseSandbox, {
-  global: { stubs: { ProseSandboxControls: true, ProseSandboxSurface: true, ProseSandboxToml: true } }
-})
+const mountSandbox = () =>
+  mount(ProseSandbox, {
+    global: { stubs: { ProseSandboxControls: true, ProseSandboxSurface: true, ProseSandboxToml: true } }
+  })
 
 describe('ProseSandbox', () => {
   it('marks its root while the surface reports an edit in progress', async () => {

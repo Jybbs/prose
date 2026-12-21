@@ -1,6 +1,6 @@
 import { defineLoader } from 'vitepress'
 
-import { repoRoot }   from '../shared/paths.ts'
+import { repoRoot } from '../shared/paths.ts'
 import * as platforms from './platforms.ts'
 
 declare const data: readonly platforms.WheelPlatform[]

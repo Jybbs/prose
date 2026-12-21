@@ -2,8 +2,8 @@ import { facetAnchor, hoistedFacetAnchor, ruleAnchor } from '../../../site/.vite
 
 describe('ruleAnchor', () => {
   it.each([
-    ['alignment rules',    'alignment-rules'],
-    ['every rule',         'every-rule'],
+    ['alignment rules', 'alignment-rules'],
+    ['every rule', 'every-rule'],
     ['reflow-collections', 'reflow-collections']
   ])('slugs the %s group to %s', (rule, expected) => {
     expect(ruleAnchor(rule)).toBe(expected)
@@ -24,7 +24,7 @@ describe('facetAnchor', () => {
 
 describe('hoistedFacetAnchor', () => {
   it.each([
-    ['enabled',   'every-rule-enabled'],
+    ['enabled', 'every-rule-enabled'],
     ['max-shift', 'alignment-rules-max-shift']
   ])('sends %s to its scope anchor', (key, expected) => {
     expect(hoistedFacetAnchor(key)).toBe(expected)

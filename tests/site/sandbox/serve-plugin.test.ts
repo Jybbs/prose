@@ -1,13 +1,13 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { serveWasmPlugin } from '../../../site/.vitepress/lib/sandbox/serve-plugin'
-import { supportTest }     from '../support'
+import { supportTest } from '../support'
 
 type Middleware = (
-  request  : { url?: string },
-  response : { end: (body: unknown) => void, setHeader: (name: string, value: string) => void },
-  next     : () => void
+  request: { url?: string },
+  response: { end: (body: unknown) => void; setHeader: (name: string, value: string) => void },
+  next: () => void
 ) => void
 
 // Fills the temporary directory with the served tree plus one file outside it,
@@ -27,16 +27,22 @@ const wasmTest = supportTest.extend<{ publicDir: string }>({
 // fake server captures the one function under test.
 const middleware = (publicDir: string): Middleware => {
   let captured!: Middleware
-  const server = { middlewares: { use: (fn: Middleware) => { captured = fn } } }
-  const hook   = serveWasmPlugin(publicDir).configureServer as (s: unknown) => void
+  const server = {
+    middlewares: {
+      use: (fn: Middleware) => {
+        captured = fn
+      }
+    }
+  }
+  const hook = serveWasmPlugin(publicDir).configureServer as (s: unknown) => void
   hook(server)
   return captured
 }
 
 const request = (publicDir: string, url?: string) => {
   const response = {
-    end       : vi.fn<(body: unknown) => void>(),
-    setHeader : vi.fn<(name: string, value: string) => void>()
+    end: vi.fn<(body: unknown) => void>(),
+    setHeader: vi.fn<(name: string, value: string) => void>()
   }
   const next = vi.fn<() => void>()
   middleware(publicDir)({ url }, response, next)
@@ -50,8 +56,8 @@ describe('serveWasmPlugin', () => {
 
   wasmTest.for([
     ['prose.wasm', 'application/wasm'],
-    ['prose.js',   'text/javascript'],
-    ['prose.map',  'application/octet-stream']
+    ['prose.js', 'text/javascript'],
+    ['prose.map', 'application/octet-stream']
   ])('answers %s with %s', ([file, type], { publicDir }) => {
     const { next, response } = request(publicDir, `/wasm/${file}`)
     expect(response.setHeader).toHaveBeenCalledExactlyOnceWith('Content-Type', type)
@@ -65,8 +71,8 @@ describe('serveWasmPlugin', () => {
   })
 
   wasmTest.for([
-    ['a path outside /wasm/',    '/assets/app.js'],
-    ['a traversal out of wasm',  '/wasm/../secret.txt'],
+    ['a path outside /wasm/', '/assets/app.js'],
+    ['a traversal out of wasm', '/wasm/../secret.txt'],
     ['a file that is not there', '/wasm/absent.wasm'],
     ['a request carrying no url', undefined]
   ])('passes %s along', ([, url], { publicDir }) => {

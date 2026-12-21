@@ -1,12 +1,11 @@
-import editorConfigs    from '../../../site/.vitepress/lib/integrations/editor-configs.data'
+import editorConfigs from '../../../site/.vitepress/lib/integrations/editor-configs.data'
 import shellCompletions from '../../../site/.vitepress/lib/integrations/shell-completions.data'
-import { lookup }       from '../../../site/.vitepress/lib/shared/lookup'
-import loader           from '../../../site/.vitepress/lib/shared/tools.data'
+import { lookup } from '../../../site/.vitepress/lib/shared/lookup'
+import loader from '../../../site/.vitepress/lib/shared/tools.data'
 
 const { entries } = await loader.load([])
 
-const CARD_SLUGS = [...await editorConfigs.load([]), ...await shellCompletions.load([])]
-  .map(({ slug }) => slug)
+const CARD_SLUGS = [...(await editorConfigs.load([])), ...(await shellCompletions.load([]))].map(({ slug }) => slug)
 
 describe('the tools loader', () => {
   it.each(CARD_SLUGS)('draws the %s mark in the current color alone', slug => {

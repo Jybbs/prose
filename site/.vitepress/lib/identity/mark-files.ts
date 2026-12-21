@@ -20,14 +20,14 @@ function filled(element: Element): string {
 // brand group holds, the letters the groups after it, and the tagline the
 // group after the brand group.
 export function splitLockup(svg: string): Record<PartId, Drawing> {
-  const root              = rootOf(svg)
-  const viewBox           = root.getAttribute('viewBox')!
-  const [brand, tagline]  = [...root.children]
+  const root = rootOf(svg)
+  const viewBox = root.getAttribute('viewBox')!
+  const [brand, tagline] = [...root.children]
   const [nib, ...letters] = [...brand!.children]
   return {
-    letters : { markup: letters.map(filled).join(''), viewBox },
-    nib     : { markup: filled(nib!), viewBox },
-    tagline : { markup: filled(tagline!), viewBox }
+    letters: { markup: letters.map(filled).join(''), viewBox },
+    nib: { markup: filled(nib!), viewBox },
+    tagline: { markup: filled(tagline!), viewBox }
   }
 }
 
@@ -43,7 +43,7 @@ export function readDrawing(svg: string): Drawing {
 export function readMarks(read: (file: MarkFile) => string): Marks {
   const names = Object.keys(MARK_FILES) as MarkFile[]
   return {
-    files : Object.fromEntries(names.map(name => [name, readDrawing(read(name))])) as Record<MarkFile, Drawing>,
-    parts : splitLockup(read(LOCKUP))
+    files: Object.fromEntries(names.map(name => [name, readDrawing(read(name))])) as Record<MarkFile, Drawing>,
+    parts: splitLockup(read(LOCKUP))
   }
 }

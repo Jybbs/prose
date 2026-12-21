@@ -7,10 +7,14 @@ const props = { checked: false, label: 'Wordmark' }
 
 describe('Switch', () => {
   it.each([true, false])('names its state as aria-checked %s', checked => {
-    expect(mount(Switch, { props: { ...props, checked } }).get('button').attributes()).toMatchObject({
-      'aria-checked' : String(checked),
-      'aria-label'   : 'Wordmark',
-      'role'         : 'switch'
+    expect(
+      mount(Switch, { props: { ...props, checked } })
+        .get('button')
+        .attributes()
+    ).toMatchObject({
+      'aria-checked': String(checked),
+      'aria-label': 'Wordmark',
+      role: 'switch'
     })
   })
 

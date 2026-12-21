@@ -6,9 +6,9 @@ import { RuleOrderLine } from '../../../../site/.vitepress/theme/components/rule
 vi.mock('../../../../site/.vitepress/lib/rules/pipeline.data', () => ({
   data: {
     rules: [
-      { after: [],    family: 'layout', slug: 'a' },
-      { after: ['a'], family: null,     slug: 'b' },
-      { after: [],    family: 'lint',   slug: 'c' }
+      { after: [], family: 'layout', slug: 'a' },
+      { after: ['a'], family: null, slug: 'b' },
+      { after: [], family: 'lint', slug: 'c' }
     ]
   }
 }))

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mount }    from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import { CompositionCards } from '../../../../site/.vitepress/theme/components/rules/CompositionCards'
@@ -7,9 +7,9 @@ import { CompositionCards } from '../../../../site/.vitepress/theme/components/r
 vi.mock('../../../../site/.vitepress/lib/rules/composition.data', () => ({
   data: {
     byRule: {
-      'align-equals'     : ['alpha_case', 'beta_case'],
-      'space-statements' : ['alpha_case'],
-      'wrap-docstrings'  : ['gamma_case']
+      'align-equals': ['alpha_case', 'beta_case'],
+      'space-statements': ['alpha_case'],
+      'wrap-docstrings': ['gamma_case']
     },
     cases: [
       { case: 'alpha_case', rules: ['align-equals', 'space-statements'] },
@@ -21,18 +21,18 @@ vi.mock('../../../../site/.vitepress/lib/rules/composition.data', () => ({
 
 const { frontmatter } = vi.hoisted(() => {
   const fixture = (titleHtml: string) => ({
-    changesSource : true,
-    hasFindings   : false,
-    hasToggle     : true,
-    inputHtml     : '',
-    outputHtml    : '',
+    changesSource: true,
+    hasFindings: false,
+    hasToggle: true,
+    inputHtml: '',
+    outputHtml: '',
     titleHtml
   })
   const value: Record<string, unknown> = {
     fixtures: {
-      'composition/alpha_case' : fixture('Alpha Case'),
-      'composition/beta_case'  : fixture('Beta Case'),
-      'composition/gamma_case' : fixture('Gamma <code>c = 3</code> Case')
+      'composition/alpha_case': fixture('Alpha Case'),
+      'composition/beta_case': fixture('Beta Case'),
+      'composition/gamma_case': fixture('Gamma <code>c = 3</code> Case')
     }
   }
   return { frontmatter: { value } }
@@ -44,23 +44,25 @@ vi.mock('vitepress', async importOriginal => ({
 }))
 
 vi.mock('../../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../../rules-data-stub')).rulesDataStub())
+  (await import('../../rules-data-stub')).rulesDataStub()
+)
 
 const STUBS = {
   global: {
     stubs: {
-      FixtureNoChange : true,
-      FixtureToggle   : true,
-      RuleSegmentChip : true
+      FixtureNoChange: true,
+      FixtureToggle: true,
+      RuleSegmentChip: true
     }
   }
 }
 
-const render = (rule?: string) =>
-  mount(CompositionCards, { ...STUBS, props: rule === undefined ? {} : { rule } })
+const render = (rule?: string) => mount(CompositionCards, { ...STUBS, props: rule === undefined ? {} : { rule } })
 
 const titles = (rule?: string): string[] =>
-  render(rule).findAll('.fixture-card-title').map(node => node.text())
+  render(rule)
+    .findAll('.fixture-card-title')
+    .map(node => node.text())
 
 describe('CompositionCards', () => {
   afterEach(() => {
@@ -81,7 +83,9 @@ describe('CompositionCards', () => {
   })
 
   it('leaves each folio empty so the fixture counter numbers it in place', () => {
-    const nums = render('wrap_docstrings').findAll('.fixture-card-num').map(node => node.text())
+    const nums = render('wrap_docstrings')
+      .findAll('.fixture-card-num')
+      .map(node => node.text())
     expect(nums).toStrictEqual([''])
   })
 

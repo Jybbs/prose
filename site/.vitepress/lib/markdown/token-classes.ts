@@ -9,8 +9,8 @@ const PREFIXES: Record<Scheme, string> = { dark: 'sd', light: 'sl' }
 // Lists each property and value a token's `FontStyle` bits write, under the
 // `--shiki-<scheme>-<property>` name a dual-theme highlight gives each one.
 const FONT_STYLES = [
-  ['font-style',      'italic'],
-  ['font-weight',     'bold'],
+  ['font-style', 'italic'],
+  ['font-weight', 'bold'],
   ['text-decoration', 'underline'],
   ['text-decoration', 'line-through'],
   ['text-decoration', 'underline line-through']
@@ -27,18 +27,22 @@ export class TokenClasses {
   // Reads every foreground of both themes after the site's color replacements,
   // returning one instance however many modules ask for it.
   static read(): Promise<TokenClasses> {
-    return shared ??= Promise.all(Object.entries(SHIKI_THEMES).map(async ([scheme, name]) => {
-      const theme  = normalizeTheme((await bundledThemes[name]()).default)
-      const colors = [theme.fg, ...theme.settings.map(({ settings }) => settings.foreground)]
-        .filter(color => color !== undefined)
-        .map(color => applyColorReplacements(color, SHIKI_COLOR_REPLACEMENTS[name]).toLowerCase())
-      const prefix = PREFIXES[scheme as Scheme]
-      return [
-        ...colors.map(color => [`--shiki-${scheme}:${color}`, `${prefix}-${color.slice(1)}`] as const),
-        ...FONT_STYLES.map(([property, value]) =>
-          [`--shiki-${scheme}-${property}:${value}`, `${prefix}-${value.replace(' ', '-')}`] as const)
-      ]
-    })).then(entries => new TokenClasses(new Map(entries.flat())))
+    return (shared ??= Promise.all(
+      Object.entries(SHIKI_THEMES).map(async ([scheme, name]) => {
+        const theme = normalizeTheme((await bundledThemes[name]()).default)
+        const colors = [theme.fg, ...theme.settings.map(({ settings }) => settings.foreground)]
+          .filter(color => color !== undefined)
+          .map(color => applyColorReplacements(color, SHIKI_COLOR_REPLACEMENTS[name]).toLowerCase())
+        const prefix = PREFIXES[scheme as Scheme]
+        return [
+          ...colors.map(color => [`--shiki-${scheme}:${color}`, `${prefix}-${color.slice(1)}`] as const),
+          ...FONT_STYLES.map(
+            ([property, value]) =>
+              [`--shiki-${scheme}-${property}:${value}`, `${prefix}-${value.replace(' ', '-')}`] as const
+          )
+        ]
+      })
+    ).then(entries => new TokenClasses(new Map(entries.flat()))))
   }
 
   // Writes one rule for each class, setting the one custom property its

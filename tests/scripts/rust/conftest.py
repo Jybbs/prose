@@ -32,7 +32,22 @@ def workspace_task(
     metadata = dumps(
         {
             "packages": [
-                {"targets": [{"kind": ["test"], "name": name} for name in TARGETS]}
+                {
+                    "name"    : "prose",
+                    "targets" : [{"kind": ["test"], "name": name} for name in TARGETS]
+                },
+                {
+                    "name"    : "prose_harness",
+                    "targets" : [{"kind": ["lib"], "doctest": True}]
+                },
+                {
+                    "name"    : "prose_unify",
+                    "targets" : [{"kind": ["lib"], "doctest": True}]
+                },
+                {
+                    "name"    : "prose_wasm",
+                    "targets" : [{"kind": ["cdylib"], "doctest": False}]
+                }
             ]
         }
     )

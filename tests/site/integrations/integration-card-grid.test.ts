@@ -2,15 +2,15 @@
 import { mount } from '@vue/test-utils'
 
 import { IntegrationCardGrid } from '../../../site/.vitepress/theme/components/integrations/IntegrationCardGrid'
-import { rendersAccessibly }   from '../axe'
+import { rendersAccessibly } from '../axe'
 
 vi.mock('../../../site/.vitepress/lib/integrations/integrations.data', () => ({
   data: [
     {
-      href         : '/integrations/editor',
-      summaryNodes : [{ kind: 'text', text: 'Formats on save.' }],
-      tagline      : 'Save',
-      title        : 'Editor'
+      href: '/integrations/editor',
+      summaryNodes: [{ kind: 'text', text: 'Formats on save.' }],
+      tagline: 'Save',
+      title: 'Editor'
     }
   ]
 }))
@@ -31,11 +31,7 @@ describe('IntegrationCardGrid', () => {
 
   it.each(['hover', 'has-focus-visible'])('raises its ground and colors its edge and footer under %s', state => {
     const card = mount(IntegrationCardGrid).get('.int-card')
-    expect(card.classes()).toStrictEqual(expect.arrayContaining([
-      'group',
-      `${state}:bg-bg`,
-      `${state}:border-ube`
-    ]))
+    expect(card.classes()).toStrictEqual(expect.arrayContaining(['group', `${state}:bg-bg`, `${state}:border-ube`]))
     expect(card.get('p:last-child').classes()).toContain(`group-${state}:text-link`)
   })
 

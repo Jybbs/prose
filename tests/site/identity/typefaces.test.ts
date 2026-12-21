@@ -2,7 +2,10 @@
 import { readType } from '../../../site/.vitepress/lib/identity/typefaces'
 
 describe('readType', () => {
-  afterEach(() => { document.head.innerHTML = ''; document.body.innerHTML = '' })
+  afterEach(() => {
+    document.head.innerHTML = ''
+    document.body.innerHTML = ''
+  })
 
   it('reads the computed type and the tokens of the declarations that set it, skipping a media rule whose query fails and a rule holding no style rule', () => {
     document.head.innerHTML = `<style>
@@ -16,7 +19,13 @@ describe('readType', () => {
     </style>`
     document.body.innerHTML = '<div class="page"><h1 class="title">Title</h1></div>'
     const reading = readType(document.querySelector('h1')!)
-    expect(reading).toMatchObject({ face: 'Lora Variable', family: '"Lora Variable", serif', selector: '.title', size: 20, weight: '700' })
+    expect(reading).toMatchObject({
+      face: 'Lora Variable',
+      family: '"Lora Variable", serif',
+      selector: '.title',
+      size: 20,
+      weight: '700'
+    })
     expect(reading.tokens).toStrictEqual(['--face', '--size', '--slant', '--heavy', '--track'])
   })
 

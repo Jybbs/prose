@@ -1,9 +1,9 @@
 import { defineComponent } from 'vue'
 
 export const FixtureConfig = defineComponent({
-  name  : 'FixtureConfig',
-  props : {
-    html : { required: true, type: String }
+  name: 'FixtureConfig',
+  props: {
+    html: { required: true, type: String }
   },
   setup(props) {
     return () => (

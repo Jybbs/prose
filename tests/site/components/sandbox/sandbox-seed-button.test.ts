@@ -1,18 +1,17 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
-import { renderToString }       from 'vue/server-renderer'
-import { createSSRApp, h }      from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createSSRApp, h } from 'vue'
 
-import { decodeShare }       from '../../../../site/.vitepress/lib/sandbox/share-link'
+import { decodeShare } from '../../../../site/.vitepress/lib/sandbox/share-link'
 import { SandboxSeedButton } from '../../../../site/.vitepress/theme/components/sandbox/SandboxSeedButton'
 
 const props = {
-  configHtml : '<pre><code>code-line-length = 40</code></pre>',
-  inputHtml  : '<pre><code>x = 1</code></pre>'
+  configHtml: '<pre><code>code-line-length = 40</code></pre>',
+  inputHtml: '<pre><code>x = 1</code></pre>'
 }
 
 describe('SandboxSeedButton', () => {
-
   it('links to the sandbox on a payload carrying the case source and config', async () => {
     const wrapper = mount(SandboxSeedButton, { props })
     await expect.poll(() => wrapper.find('a.sandbox-seed').exists()).toBe(true)
@@ -21,8 +20,10 @@ describe('SandboxSeedButton', () => {
     expect(link.attributes('aria-label')).toBe('Open this case in the sandbox')
     const href = link.attributes('href') ?? ''
     expect(href).toMatch(/^\/sandbox\/#1\./)
-    await expect(decodeShare(href.slice('/sandbox/'.length)))
-      .resolves.toStrictEqual({ configToml: 'code-line-length = 40\n', source: 'x = 1\n' })
+    await expect(decodeShare(href.slice('/sandbox/'.length))).resolves.toStrictEqual({
+      configToml: 'code-line-length = 40\n',
+      source: 'x = 1\n'
+    })
   })
 
   it('renders the same empty placeholder on the server as on the first client render', async () => {

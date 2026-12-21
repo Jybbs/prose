@@ -1,8 +1,8 @@
-import { parse }                  from 'postcss'
+import { parse } from 'postcss'
 import type { AtRule, Container } from 'postcss'
 
 import { perScheme, SCHEMES } from '../shared/palette.ts'
-import type { Scheme }        from '../shared/palette.ts'
+import type { Scheme } from '../shared/palette.ts'
 
 const REFERENCE = 'var('
 
@@ -11,7 +11,8 @@ const REFERENCE = 'var('
 // reading no block a media query holds.
 function scopeOf(block: Container | undefined): readonly Scheme[] {
   if (block?.type === 'atrule') return (block as AtRule).name === 'theme' ? SCHEMES : []
-  if (block?.type !== 'rule' || block.parent?.type === 'atrule' && (block.parent as AtRule).name === 'media') return []
+  if (block?.type !== 'rule' || (block.parent?.type === 'atrule' && (block.parent as AtRule).name === 'media'))
+    return []
   const { selector } = block as Container & { selector: string }
   return selector === ':root' ? SCHEMES : selector === '.dark' ? ['dark'] : []
 }
@@ -36,14 +37,32 @@ export class Cascade {
   // `scheme`, or by its fallback where the property is undeclared, so the
   // result reads no custom property this cascade declares.
   resolve(value: string, scheme: Scheme): string {
-    const at = value.lastIndexOf(REFERENCE)
-    if (at < 0) return value
-    let depth = 1
-    let end   = at + REFERENCE.length
-    for (; depth > 0; end++) depth += value[end] === '(' ? 1 : value[end] === ')' ? -1 : 0
-    const [name, ...fallback] = value.slice(at + REFERENCE.length, end - 1).split(',')
-    const held = this.schemes[scheme].get(name!.trim()) ?? fallback.join(',').trim()
-    return this.resolve(value.slice(0, at) + held + value.slice(end), scheme)
+    return this.expand(value, scheme, [])
+  }
+
+  private expand(value: string, scheme: Scheme, parents: readonly string[]): string {
+    let resolved = ''
+    let offset = 0
+    for (let at = value.indexOf(REFERENCE); at >= 0; at = value.indexOf(REFERENCE, offset)) {
+      const start = at + REFERENCE.length
+      let depth = 1
+      let end = start
+      for (; end < value.length && depth > 0; end++) {
+        depth += value[end] === '(' ? 1 : value[end] === ')' ? -1 : 0
+      }
+      if (depth) throw new Error('Unterminated CSS reference ' + value.slice(at))
+      const [name, ...fallback] = value.slice(start, end - 1).split(',')
+      const property = name!.trim()
+      const held = this.schemes[scheme].get(property)
+      if (parents.includes(property)) throw new Error('Cyclic CSS reference ' + [...parents, property].join(' -> '))
+      resolved +=
+        value.slice(offset, at) +
+        (held === undefined
+          ? this.expand(fallback.join(',').trim(), scheme, parents)
+          : this.expand(held, scheme, [...parents, property]))
+      offset = end
+    }
+    return resolved + value.slice(offset)
   }
 
   // Returns what `property` holds in each scheme once every reference resolves.

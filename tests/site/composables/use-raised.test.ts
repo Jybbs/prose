@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { useRaised }  from '../../../site/.vitepress/lib/composables/use-raised'
+import { useRaised } from '../../../site/.vitepress/lib/composables/use-raised'
 import { mountSetup } from '../dom'
 
 // Builds the focus event a raise reads, its target matching `:focus-visible`

@@ -1,46 +1,45 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick }             from 'vue'
+import { nextTick } from 'vue'
 
-import type { RenderedRule }  from '../../../site/.vitepress/lib/rules/rules.data'
-import { SurfaceRail }        from '../../../site/.vitepress/theme/components/landing/surfaces/SurfaceRail'
+import type { RenderedRule } from '../../../site/.vitepress/lib/rules/rules.data'
+import { SurfaceRail } from '../../../site/.vitepress/theme/components/landing/surfaces/SurfaceRail'
 import { domTest, nextFrame } from '../dom'
 
 // The mock keys each measurement off the element it observes rather than off
 // call order, and drives the pointer the edge glide reads.
 const { pointer, widths } = vi.hoisted(() => ({
-  pointer : { elementX: 0, isOutside: true },
-  widths  : { rail: 0, window: 0 }
+  pointer: { elementX: 0, isOutside: true },
+  widths: { rail: 0, window: 0 }
 }))
 
 vi.mock('@vueuse/core', async importOriginal => {
-  const actual   = await importOriginal<typeof import('@vueuse/core')>()
+  const actual = await importOriginal<typeof import('@vueuse/core')>()
   const { computed, ref: vueRef } = await import('vue')
   return {
     ...actual,
     useElementSize: (target: Parameters<typeof actual.useElementSize>[0]) => ({
-      height : vueRef(0),
-      width  : computed(() => {
+      height: vueRef(0),
+      width: computed(() => {
         const el = actual.unrefElement(target as never) as HTMLElement | undefined
         return el?.classList.contains('surface-rail-window') ? widths.window : widths.rail
       })
     }),
     useMouseInElement: () => ({
-      elementX  : computed(() => pointer.elementX),
-      isOutside : computed(() => pointer.isOutside)
+      elementX: computed(() => pointer.elementX),
+      isOutside: computed(() => pointer.isOutside)
     })
   }
 })
 
-const rule = (slug: string): RenderedRule => ({
-  family : 'alignment',
-  href   : `/rules/alignment/${slug}`,
-  slug
-} as RenderedRule)
+const rule = (slug: string): RenderedRule =>
+  ({
+    family: 'alignment',
+    href: `/rules/alignment/${slug}`,
+    slug
+  }) as RenderedRule
 
-const RULES = [
-  'align-equals', 'align-colons', 'align-commas', 'align-comments', 'align-arrows'
-].map(rule)
+const RULES = ['align-equals', 'align-colons', 'align-commas', 'align-comments', 'align-arrows'].map(rule)
 
 const mountRail = async (rules: readonly RenderedRule[] = RULES) => {
   const wrapper = mount(SurfaceRail, { props: { rules } })
@@ -74,7 +73,7 @@ describe('SurfaceRail', () => {
     expect(wrapper.findAll('.surface-pip[data-active]')).toHaveLength(0)
   })
 
-  domTest('leads the rule chip with its family\'s small badge', async ({ reducedMotion }) => {
+  domTest("leads the rule chip with its family's small badge", async ({ reducedMotion }) => {
     reducedMotion(true)
     expect((await mountRail()).get('.surface-rail-chip use').attributes('href')).toBe('#nib-ladder-small')
   })
@@ -86,7 +85,7 @@ describe('SurfaceRail', () => {
 
   domTest('holds every pip in the scrolling window while the roster fits', async ({ reducedMotion }) => {
     reducedMotion(true)
-    widths.rail   = 400
+    widths.rail = 400
     widths.window = 400
     const wrapper = await mountRail()
 
@@ -104,14 +103,13 @@ describe('SurfaceRail', () => {
     const ends = wrapper.findAll('.surface-rail-end')
     expect(wrapper.get('.surface-rail-row').attributes('data-bookends')).toBe('true')
     expect(ends.map(e => e.attributes('aria-label'))).toStrictEqual(['align-equals', 'align-arrows'])
-    expect(wrapper.findAll('.surface-rail-track .surface-pip').map(p => p.text()))
-      .toStrictEqual(['02', '03', '04'])
+    expect(wrapper.findAll('.surface-rail-track .surface-pip').map(p => p.text())).toStrictEqual(['02', '03', '04'])
   })
 
   domTest('circles a hovered pip and holds it once the pointer leaves', async ({ reducedMotion }) => {
     reducedMotion(true)
     const wrapper = await mountRail()
-    const pips    = wrapper.findAll('.surface-pip')
+    const pips = wrapper.findAll('.surface-pip')
 
     await pips[2].trigger('mouseenter')
     expect(pips[2].attributes('data-active')).toBe('true')
@@ -124,18 +122,16 @@ describe('SurfaceRail', () => {
   domTest('counts each pip away from the circled one', async ({ reducedMotion }) => {
     reducedMotion(true)
     const wrapper = await mountRail()
-    const pips    = wrapper.findAll('.surface-pip')
+    const pips = wrapper.findAll('.surface-pip')
 
     await pips[3].trigger('focus')
-    expect(pips.map(p => p.attributes('style'))).toStrictEqual([
-      '--d: 3;', '--d: 2;', '--d: 1;', '--d: 0;', '--d: 1;'
-    ])
+    expect(pips.map(p => p.attributes('style'))).toStrictEqual(['--d: 3;', '--d: 2;', '--d: 1;', '--d: 0;', '--d: 1;'])
   })
 
   domTest('swaps the name forward or back with the direction of travel', async ({ reducedMotion }) => {
     reducedMotion(true)
     const wrapper = await mountRail()
-    const pips    = wrapper.findAll('.surface-pip')
+    const pips = wrapper.findAll('.surface-pip')
 
     await pips[3].trigger('mouseenter')
     expect(wrapper.findComponent({ name: 'SurfaceRailName' }).props('swap')).toBe('fwd')
@@ -146,23 +142,25 @@ describe('SurfaceRail', () => {
 
   domTest('offers a chevron to each limit only while the window travels', async ({ reducedMotion }) => {
     reducedMotion(true)
-    widths.rail   = 60
+    widths.rail = 60
     widths.window = 20
     const wrapper = await mountRail()
 
     const chevrons = wrapper.findAll('.surface-rail-chevron')
-    expect(chevrons.map(c => c.attributes('aria-label')))
-      .toStrictEqual(['Travel to the first rule', 'Travel to the last rule'])
+    expect(chevrons.map(c => c.attributes('aria-label'))).toStrictEqual([
+      'Travel to the first rule',
+      'Travel to the last rule'
+    ])
     expect(chevrons[0].attributes('disabled')).toBeDefined()
     expect(chevrons[1].attributes('disabled')).toBeUndefined()
   })
 
   domTest('travels the window to its far end on the closing chevron', async ({ reducedMotion }) => {
     reducedMotion(true)
-    widths.rail   = 60
+    widths.rail = 60
     widths.window = 20
     const wrapper = await mountRail()
-    const win     = wrapper.get('.surface-rail-window').element as HTMLElement
+    const win = wrapper.get('.surface-rail-window').element as HTMLElement
 
     Object.defineProperty(win, 'scrollWidth', { configurable: true, value: 500 })
     const scrollTo = vi.spyOn(win, 'scrollTo').mockImplementation(() => {})
@@ -173,11 +171,11 @@ describe('SurfaceRail', () => {
 
   domTest('picks the rule under a pointer the glide carries the strip past', async ({ reducedMotion }) => {
     reducedMotion(true)
-    widths.rail       = 60
-    widths.window     = 20
+    widths.rail = 60
+    widths.window = 20
     pointer.isOutside = false
-    pointer.elementX  = 1
-    const wrapper     = await mountRail()
+    pointer.elementX = 1
+    const wrapper = await mountRail()
 
     await nextTick()
     await nextFrame()

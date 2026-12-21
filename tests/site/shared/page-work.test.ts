@@ -5,23 +5,43 @@ describe('tracked', () => {
   it('holds settled back until a running job ends', async () => {
     let release!: () => void
     const events: string[] = []
-    const job = tracked(() => new Promise<void>(resolve => { release = resolve })).then(() => events.push('job'))
+    const job = tracked(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve
+        })
+    ).then(() => events.push('job'))
     const done = settled().then(() => events.push('settled'))
     release()
     await Promise.all([job, done])
     expect(events).toStrictEqual(['job', 'settled'])
   })
 
-  it('holds settled back for a job the last job\'s continuation starts', async () => {
+  it("holds settled back for a job the last job's continuation starts", async () => {
     let release!: () => void
     let follow!: () => void
     const events: string[] = []
-    const first = tracked(() => new Promise<void>(resolve => { release = resolve }))
-    void first.then(() => tracked(() => new Promise<void>(resolve => { follow = resolve })))
+    const first = tracked(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve
+        })
+    )
+    void first.then(() =>
+      tracked(
+        () =>
+          new Promise<void>(resolve => {
+            follow = resolve
+          })
+      )
+    )
     const done = settled().then(() => events.push('settled'))
     release()
     await first
-    for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => { setTimeout(resolve, 0) })
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 0)
+      })
     expect(events).toStrictEqual([])
     follow()
     await done

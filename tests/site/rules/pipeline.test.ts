@@ -12,15 +12,15 @@ describe('parsePipelineJson', () => {
   })
 
   it.each([
-    ['an empty array',                 '[]',                                       /emitted no pipeline entries/],
-    ['a non-array payload',            '{}',                                       /emitted no pipeline entries/],
-    ['a missing slug',                 payloadWith({ slug: undefined }),           /invalid or missing slug/],
-    ['a missing position',             payloadWith({ position: undefined }),       /invalid or missing position/],
-    ['a missing tree declaration',     payloadWith({ preserves_tree: undefined }), /invalid or missing preserves_tree/],
-    ['a non-boolean tree declaration', payloadWith({ preserves_tree: 'true' }),    /invalid or missing preserves_tree/],
-    ['a missing imperative',           payloadWith({ imperative: undefined }),     /invalid or missing imperative/],
-    ['a missing after list',           payloadWith({ after: undefined }),          /invalid or missing after list/],
-    ['a non-slug dependency',          payloadWith({ after: [7] }),                /dependency 0 is not a slug/]
+    ['an empty array', '[]', /emitted no pipeline entries/],
+    ['a non-array payload', '{}', /emitted no pipeline entries/],
+    ['a missing slug', payloadWith({ slug: undefined }), /invalid or missing slug/],
+    ['a missing position', payloadWith({ position: undefined }), /invalid or missing position/],
+    ['a missing tree declaration', payloadWith({ preserves_tree: undefined }), /invalid or missing preserves_tree/],
+    ['a non-boolean tree declaration', payloadWith({ preserves_tree: 'true' }), /invalid or missing preserves_tree/],
+    ['a missing imperative', payloadWith({ imperative: undefined }), /invalid or missing imperative/],
+    ['a missing after list', payloadWith({ after: undefined }), /invalid or missing after list/],
+    ['a non-slug dependency', payloadWith({ after: [7] }), /dependency 0 is not a slug/]
   ])('rejects %s', (_name, payload, message) => {
     expect(() => parsePipelineJson(payload)).toThrow(message)
   })
@@ -39,8 +39,7 @@ describe('readPipeline', () => {
     expect(pipeline[0].position).toBe(1)
   })
 
-  it.each(pipeline.flatMap(rule =>
-    rule.after.map(dependency => [rule.slug, dependency, rule.position] as const)))(
+  it.each(pipeline.flatMap(rule => rule.after.map(dependency => [rule.slug, dependency, rule.position] as const)))(
     '%s runs after the %s it declares',
     (_slug, dependency, at) => {
       expect(position.get(dependency)).toBeLessThan(at)

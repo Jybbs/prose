@@ -1,15 +1,15 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 
-import { IdentityBadges }                     from '../../../site/.vitepress/theme/components/identity/IdentityBadges'
-import { IdentityMarks }                      from '../../../site/.vitepress/theme/components/identity/IdentityMarks'
-import { IdentityPalette }                    from '../../../site/.vitepress/theme/components/identity/IdentityPalette'
-import { IdentityRoles }                      from '../../../site/.vitepress/theme/components/identity/IdentityRoles'
-import { IdentityTypefaces }                  from '../../../site/.vitepress/theme/components/identity/IdentityTypefaces'
-import loader, { data }                       from '../../../site/.vitepress/lib/identity/identity.data'
-import { Slider }                             from '../../../site/.vitepress/kit'
-import { LEVELS, PASSAGE_TOKENS }             from '../../../site/.vitepress/lib/identity/roles'
-import { familyEmblem, strokesOf }            from '../../../site/.vitepress/lib/shared/emblems'
+import { IdentityBadges } from '../../../site/.vitepress/theme/components/identity/IdentityBadges'
+import { IdentityMarks } from '../../../site/.vitepress/theme/components/identity/IdentityMarks'
+import { IdentityPalette } from '../../../site/.vitepress/theme/components/identity/IdentityPalette'
+import { IdentityRoles } from '../../../site/.vitepress/theme/components/identity/IdentityRoles'
+import { IdentityTypefaces } from '../../../site/.vitepress/theme/components/identity/IdentityTypefaces'
+import loader, { data } from '../../../site/.vitepress/lib/identity/identity.data'
+import { Slider } from '../../../site/.vitepress/kit'
+import { LEVELS, PASSAGE_TOKENS } from '../../../site/.vitepress/lib/identity/roles'
+import { familyEmblem, strokesOf } from '../../../site/.vitepress/lib/shared/emblems'
 import { FAMILY_ORDER, GLOSSARY_FAMILY_META } from '../../../site/.vitepress/lib/shared/registries'
 
 vi.mock('../../../site/.vitepress/lib/identity/identity.data', async importOriginal => {
@@ -20,14 +20,21 @@ vi.mock('../../../site/.vitepress/lib/identity/identity.data', async importOrigi
 describe('the identity data', () => {
   it('resolves every role and every passage token to a color in each scheme', () => {
     expect(loader.watch).toBeDefined()
-    const values = [...data.roles.flatMap(role => Object.values(role.value)), ...Object.values(data.passage).flatMap(Object.values)]
+    const values = [
+      ...data.roles.flatMap(role => Object.values(role.value)),
+      ...Object.values(data.passage).flatMap(Object.values)
+    ]
     expect(values.filter(value => !/^#[\da-f]{6}$/.test(value))).toStrictEqual([])
     expect(Object.keys(data.passage.light)).toStrictEqual(expect.arrayContaining([...PASSAGE_TOKENS]))
   })
 
   it('reads a mark role for each callout kind and judges each ground by the ink it carries', () => {
-    expect(data.roles.filter(role => role.group === 'marks').map(role => role.id))
-      .toStrictEqual(['callout-tip', 'callout-info', 'callout-warning', 'callout-danger'])
+    expect(data.roles.filter(role => role.group === 'marks').map(role => role.id)).toStrictEqual([
+      'callout-tip',
+      'callout-info',
+      'callout-warning',
+      'callout-danger'
+    ])
     const page = data.roles.find(role => role.id === 'page')!
     expect(page.contrast.light.ratio).toBe(data.roles.find(role => role.id === 'text-1')!.contrast.light.ratio)
   })
@@ -41,14 +48,18 @@ describe('the identity data', () => {
 describe('IdentityPalette', () => {
   it('names the strip the reader pins in the entry under the band until Escape releases it', async () => {
     const wrapper = mount(IdentityPalette, { attachTo: document.body })
-    const strips  = wrapper.findAll('.identity-strip')
+    const strips = wrapper.findAll('.identity-strip')
     expect(strips).toHaveLength(data.swatches.length)
     const last = data.swatches.at(-1)!
     await strips.find(strip => strip.attributes('aria-label') === `${last.title}, ${last.hex}`)!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain(`Pinned · ${last.title}`)
     expect(wrapper.get('.identity-entry').text()).toContain(last.hex)
-    expect(wrapper.findAll('.identity-row-summary').map(row => row.attributes('aria-expanded'))).toStrictEqual(['true', 'false', 'false'])
+    expect(wrapper.findAll('.identity-row-summary').map(row => row.attributes('aria-expanded'))).toStrictEqual([
+      'true',
+      'false',
+      'false'
+    ])
     await wrapper.findAll('.identity-row-summary')[1]!.trigger('click')
     expect(wrapper.get('.identity-entry').text()).toContain(`${last.contrast.light.ratio.toFixed(2)}:1`)
     globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -63,7 +74,10 @@ describe('IdentityRoles', () => {
     const wrapper = mount(IdentityRoles)
     const passage = () => wrapper.get('[data-role="page"]').attributes('style')
     expect(passage()).toContain(`--vp-c-bg: ${data.passage.light['--vp-c-bg']}`)
-    await wrapper.findAll('.toggle-pill').find(pill => pill.text() === 'Dark')!.trigger('click')
+    await wrapper
+      .findAll('.toggle-pill')
+      .find(pill => pill.text() === 'Dark')!
+      .trigger('click')
     expect(passage()).toContain(`--vp-c-bg: ${data.passage.dark['--vp-c-bg']}`)
     const legend = wrapper.findAll('.identity-legend')
     expect(legend).toHaveLength(data.roles.length)
@@ -75,9 +89,10 @@ describe('IdentityRoles', () => {
 
   it('judges each role at the floor of its level', () => {
     const wrapper = mount(IdentityRoles)
-    const floor   = Object.fromEntries(LEVELS)
-    expect(wrapper.findAll('.identity-legend').map(row => row.findAll('span').at(-2)!.text() === 'pass'))
-      .toStrictEqual(data.roles.map(role => role.contrast.light.ratio >= floor[role.judged]!))
+    const floor = Object.fromEntries(LEVELS)
+    expect(wrapper.findAll('.identity-legend').map(row => row.findAll('span').at(-2)!.text() === 'pass')).toStrictEqual(
+      data.roles.map(role => role.contrast.light.ratio >= floor[role.judged]!)
+    )
   })
 })
 
@@ -100,10 +115,12 @@ describe('IdentityTypefaces', () => {
 })
 
 describe('IdentityMarks', () => {
-  afterEach(() => { document.body.innerHTML = '' })
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
 
   it('names the file that draws the parts turned on', async () => {
-    const wrapper  = mount(IdentityMarks)
+    const wrapper = mount(IdentityMarks)
     const switches = wrapper.findAll('[role="switch"]')
     expect(wrapper.text()).toContain('/title-with-tagline.svg')
     await switches[2]!.trigger('click')
@@ -120,8 +137,10 @@ describe('IdentityMarks', () => {
   })
 
   it('sets the mark into a copy of the nav title and ranges its ruler from half the served height to the nav bar, measured again on resize', async () => {
-    document.body.innerHTML = '<div class="VPNavBar"><div class="VPNavBarTitle"><a class="title"><img class="logo" data-v-1 /><span>Prose</span></a></div></div>'
-    const rect = (height: number) => ({ bottom: height, height, left: 0, right: height, top: 0, width: height }) as DOMRect
+    document.body.innerHTML =
+      '<div class="VPNavBar"><div class="VPNavBarTitle"><a class="title"><img class="logo" data-v-1 /><span>Prose</span></a></div></div>'
+    const rect = (height: number) =>
+      ({ bottom: height, height, left: 0, right: height, top: 0, width: height }) as DOMRect
     vi.spyOn(document.querySelector('.logo')!, 'getBoundingClientRect').mockReturnValue(rect(24))
     vi.spyOn(document.querySelector('.VPNavBar')!, 'getBoundingClientRect').mockReturnValue(rect(64))
     const wrapper = mount(IdentityMarks, { attachTo: document.body })
@@ -131,7 +150,7 @@ describe('IdentityMarks', () => {
     expect(holder.html()).toContain('height="24"')
     const thumb = wrapper.get('[role="slider"]')
     expect([thumb.attributes('aria-valuemin'), thumb.attributes('aria-valuemax')]).toStrictEqual(['12', '64'])
-    expect(wrapper.get('.diamond-tilt').attributes('style')).toBe(`left: ${(24 - 12) / (64 - 12) * 100}%;`)
+    expect(wrapper.get('.diamond-tilt').attributes('style')).toBe(`left: ${((24 - 12) / (64 - 12)) * 100}%;`)
     wrapper.findComponent(Slider).emit('change', 40)
     await flushPromises()
     expect(holder.html()).toContain('height="40"')
@@ -153,7 +172,9 @@ describe('IdentityBadges', () => {
     const wrapper = mount(IdentityBadges)
     const strokes = strokesOf(familyEmblem(FAMILY_ORDER[0]).motif).length
     expect(wrapper.text()).toContain(`Stroke 0 of ${strokes}`)
-    for (const path of wrapper.findAll('.identity-stroke').filter(each => each.attributes('style')?.includes('--stroke: 0'))) {
+    for (const path of wrapper
+      .findAll('.identity-stroke')
+      .filter(each => each.attributes('style')?.includes('--stroke: 0'))) {
       await path.trigger('animationend')
     }
     expect(wrapper.text()).toContain(`Stroke 1 of ${strokes}`)

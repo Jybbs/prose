@@ -40,9 +40,9 @@ const UPLOAD = `      - uses: github/codeql-action/upload-sarif@v4
 // One choice of the job the GitHub Actions page builds, naming the output format
 // `prose check` writes and the steps added beside it.
 export interface JobChoice {
-  cache  : boolean
-  format : string
-  ruff   : boolean
+  cache: boolean
+  format: string
+  ruff: boolean
 }
 
 // Reads the `prose check` command one choice runs, the format flag left out
@@ -61,8 +61,7 @@ export function choiceKey({ cache, format, ruff }: JobChoice): string {
 
 // Lists every choice the head row reaches over the formats `prose check` takes.
 export function everyChoice(formats: readonly string[]): JobChoice[] {
-  return formats.flatMap(format => [false, true].flatMap(cache =>
-    [false, true].map(ruff => ({ cache, format, ruff }))))
+  return formats.flatMap(format => [false, true].flatMap(cache => [false, true].map(ruff => ({ cache, format, ruff }))))
 }
 
 // Writes the workflow one choice builds, the cache step restoring the cache

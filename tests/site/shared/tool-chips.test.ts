@@ -1,10 +1,10 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import matter     from 'gray-matter'
+import matter from 'gray-matter'
 import MarkdownIt from 'markdown-it'
 
-import { pagesDir }   from '../../../site/.vitepress/lib/shared/paths'
+import { pagesDir } from '../../../site/.vitepress/lib/shared/paths'
 import { TOOL_SEEDS } from '../../../site/.vitepress/lib/shared/tools'
 
 const CHIP = /<Tool slug="([a-z]+)"/g
@@ -18,8 +18,8 @@ const PAGES = fs.globSync('**/*.md', { cwd: SRC_DIR }).sort()
 const TOOLS = Object.entries(TOOL_SEEDS)
   .filter(([, seed]) => !('language' in seed))
   .map(([slug, seed]) => ({
-    href    : seed.href,
-    pattern : new RegExp(`\\b${RegExp.escape(seed.name)}(?![-\\w])`),
+    href: seed.href,
+    pattern: new RegExp(`\\b${RegExp.escape(seed.name)}(?![-\\w])`),
     slug
   }))
 
@@ -27,9 +27,9 @@ const TOOLS = Object.entries(TOOL_SEEDS)
 // a link to one of the site's own pages, a heading and a code span counting as
 // no mention and a link to the tool's own site counting as an unchipped one.
 function unchipped(page: string): string[] {
-  const seen  = new Set<string>()
+  const seen = new Set<string>()
   const found = [] as string[]
-  const mark  = (slug: string) => seen.add(slug)
+  const mark = (slug: string) => seen.add(slug)
 
   let heading = false
   for (const block of md.parse(matter.read(path.join(SRC_DIR, page)).content, {})) {

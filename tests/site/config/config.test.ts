@@ -1,13 +1,13 @@
-import { canonicalUrl }            from '../../../site/.vitepress/lib/config/canonical-url'
-import { articleLd, landingLd }    from '../../../site/.vitepress/lib/config/json-ld'
+import { canonicalUrl } from '../../../site/.vitepress/lib/config/canonical-url'
+import { articleLd, landingLd } from '../../../site/.vitepress/lib/config/json-ld'
 import { ogImagePath, ogImageUrl } from '../../../site/.vitepress/lib/config/og-url'
-import { ROBOTS_TXT }              from '../../../site/.vitepress/lib/config/robots'
-import { SITE_HOSTNAME }           from '../../../site/.vitepress/lib/shared/constants'
+import { ROBOTS_TXT } from '../../../site/.vitepress/lib/config/robots'
+import { SITE_HOSTNAME } from '../../../site/.vitepress/lib/shared/constants'
 
 describe('canonicalUrl', () => {
   it.each([
-    ['index.md',                 `${SITE_HOSTNAME}/`],
-    ['reference/cli.md',         `${SITE_HOSTNAME}/reference/cli`],
+    ['index.md', `${SITE_HOSTNAME}/`],
+    ['reference/cli.md', `${SITE_HOSTNAME}/reference/cli`],
     ['rules/alignment/index.md', `${SITE_HOSTNAME}/rules/alignment/`]
   ])('maps %s', (rel, expected) => {
     expect(canonicalUrl(rel)).toBe(expected)
@@ -18,8 +18,8 @@ describe('articleLd', () => {
   it('emits a TechArticle carrying the schema context and the page facts', () => {
     const facts = { description: 'd', headline: 'Align Equals', image: 'i.png', url: 'u' }
     expect(JSON.parse(articleLd(facts))).toStrictEqual({
-      '@context' : 'https://schema.org',
-      '@type'    : 'TechArticle',
+      '@context': 'https://schema.org',
+      '@type': 'TechArticle',
       ...facts
     })
   })
@@ -31,7 +31,7 @@ describe('landingLd', () => {
     const { '@context': context, '@graph': graph } = JSON.parse(landingLd(url, '0.1.0', 'd'))
     expect(context).toBe('https://schema.org')
     expect(graph).toMatchObject([
-      { '@type': 'WebSite',             description: 'd',         name: 'Prose', url },
+      { '@type': 'WebSite', description: 'd', name: 'Prose', url },
       { '@type': 'SoftwareApplication', softwareVersion: '0.1.0', name: 'Prose', url }
     ])
   })
@@ -46,8 +46,8 @@ describe('landingLd without a version', () => {
 
 describe('ogImagePath', () => {
   it.each([
-    ['index.md',                        'og.png'],
-    ['reference/cli.md',                'og/reference/cli.png'],
+    ['index.md', 'og.png'],
+    ['reference/cli.md', 'og/reference/cli.png'],
     ['rules/alignment/align-equals.md', 'og/rules/alignment/align-equals.png']
   ])('maps %s', (rel, expected) => {
     expect(ogImagePath(rel)).toBe(expected)

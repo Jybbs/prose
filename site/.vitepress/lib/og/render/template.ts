@@ -2,39 +2,45 @@ import type { JSXNode } from 'satori/jsx'
 
 import type { InlineNode } from '../../markdown/inline-nodes.ts'
 import { bareInlineNodes } from '../../markdown/inline-text.ts'
-import { formatFolio }     from '../../shared/numerals.ts'
-import { FAMILY_META }     from '../../shared/registries.ts'
+import { formatFolio } from '../../shared/numerals.ts'
+import { FAMILY_META } from '../../shared/registries.ts'
 
 import type { BrandAssets, BrandImage } from './assets.ts'
-import { PALETTE }                      from '../../shared/palette.ts'
-import type { OgPage }                  from '../pages.ts'
-import * as parts                       from './parts.ts'
+import { PALETTE } from '../../shared/palette.ts'
+import type { OgPage } from '../pages.ts'
+import * as parts from './parts.ts'
 
 const CODE_CHIP = {
-  backgroundColor : 'rgba(255, 255, 255, 0.08)',
-  borderRadius    : 4,
-  color           : PALETTE['ube-pale'],
-  fontFamily      : parts.FONT.mono,
-  fontSize        : 19,
-  padding         : '2px 8px',
-  transform       : 'translateY(-2px)'
+  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  borderRadius: 4,
+  color: PALETTE['ube-pale'],
+  fontFamily: parts.FONT.mono,
+  fontSize: 19,
+  padding: '2px 8px',
+  transform: 'translateY(-2px)'
 }
 
 interface CaptionSegment {
-  code : boolean
-  text : string
+  code: boolean
+  text: string
 }
 
 const TITLE_SIZES = {
-  bare : [[4, 144], [8, 132], [14, 120], [Infinity, 100]],
-  cap  : [[12, 108], [17, 100], [22, 84], [Infinity, 76]]
+  bare: [
+    [4, 144],
+    [8, 132],
+    [14, 120],
+    [Infinity, 100]
+  ],
+  cap: [
+    [12, 108],
+    [17, 100],
+    [22, 84],
+    [Infinity, 76]
+  ]
 } as const
 
-export function pageSvg(
-  page    : OgPage,
-  brand   : BrandAssets,
-  version : string | null
-): Promise<string> {
+export function pageSvg(page: OgPage, brand: BrandAssets, version: string | null): Promise<string> {
   return parts.toSvg(buildCard(brand.glyph, page, version, brand.wordmark), brand.fonts)
 }
 
@@ -54,8 +60,8 @@ function buildKicker(page: OgPage): string {
 }
 
 function dataPanel(accent: string, page: OgPage, version: string | null): JSXNode[] {
-  const rows     = panelRows(page)
-  const warm     = page.family !== undefined && FAMILY_META[page.family].warmth === 'warm'
+  const rows = panelRows(page)
+  const warm = page.family !== undefined && FAMILY_META[page.family].warmth === 'warm'
   const children = [...rows.map(row => parts.panelRow(...row)), ...parts.versionRows(version, rows.length > 0)]
   return children.length === 0 ? [] : [parts.panelShell(accent, warm ? '99' : '66', ...children)]
 }
@@ -71,9 +77,12 @@ export function fitTitleSize(text: string, hasCaption: boolean): number {
 function segmentNodes(nodes: readonly InlineNode[]): CaptionSegment[] {
   return nodes.flatMap((node): CaptionSegment[] => {
     if (node.kind === 'code') return [{ code: true, text: node.text }]
-    if (node.kind === 'el')   return segmentNodes(node.children)
+    if (node.kind === 'el') return segmentNodes(node.children)
     if (node.kind !== 'text') return []
-    return node.text.split(/\s+/).filter(Boolean).map(text => ({ code: false, text }))
+    return node.text
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(text => ({ code: false, text }))
   })
 }
 
@@ -87,74 +96,85 @@ function panelRows(page: OgPage): ReadonlyArray<readonly [string, string]> {
     return rows
   }
   if (page.kind === 'architecture' && page.primitive) {
-    return [['Section', page.kind], ['Surface', page.primitive.stability]]
+    return [
+      ['Section', page.kind],
+      ['Surface', page.primitive.stability]
+    ]
   }
   return []
 }
 
 function titleBlock(page: OgPage, accent: string): JSXNode {
   const caption = page.caption
-  return parts.el('div',
+  return parts.el(
+    'div',
     {
       style: {
-        display       : 'flex',
-        flexDirection : 'column',
-        left          : 80,
-        position      : 'absolute',
-        right         : 80,
-        top           : 360
+        display: 'flex',
+        flexDirection: 'column',
+        left: 80,
+        position: 'absolute',
+        right: 80,
+        top: 360
       }
     },
     parts.el('div', {
-      children : buildKicker(page),
-      style    : { ...parts.monoLabel(PALETTE['ube-pale'], 22), marginBottom: 12 }
+      children: buildKicker(page),
+      style: { ...parts.monoLabel(PALETTE['ube-pale'], 22), marginBottom: 12 }
     }),
     parts.el('div', {
-      children : page.title,
-      style    : {
-        color         : accent,
-        display       : 'flex',
-        fontFamily    : parts.FONT.display,
-        fontSize      : fitTitleSize(page.title, caption !== undefined),
-        fontStyle     : 'normal',
-        fontWeight    : 600,
-        letterSpacing : '-0.015em',
-        lineHeight    : 1.02,
-        marginBottom  : 14,
-        maxWidth      : 1040
+      children: page.title,
+      style: {
+        color: accent,
+        display: 'flex',
+        fontFamily: parts.FONT.display,
+        fontSize: fitTitleSize(page.title, caption !== undefined),
+        fontStyle: 'normal',
+        fontWeight: 600,
+        letterSpacing: '-0.015em',
+        lineHeight: 1.02,
+        marginBottom: 14,
+        maxWidth: 1040
       }
     }),
-    ...(caption !== undefined ? [parts.el('div', {
-      children : segmentNodes(bareInlineNodes(caption)).map(seg => parts.el('span', {
-        children : seg.text,
-        style    : seg.code ? CODE_CHIP : {}
-      })),
-      style : {
-        alignItems : 'baseline',
-        color      : PALETTE.champagne,
-        columnGap  : 7,
-        display    : 'flex',
-        flexWrap   : 'wrap',
-        fontFamily : parts.FONT.body,
-        fontSize   : 24,
-        fontWeight : 400,
-        maxWidth   : 1040,
-        rowGap     : 10
-      }
-    })] : [])
+    ...(caption !== undefined
+      ? [
+          parts.el('div', {
+            children: segmentNodes(bareInlineNodes(caption)).map(seg =>
+              parts.el('span', {
+                children: seg.text,
+                style: seg.code ? CODE_CHIP : {}
+              })
+            ),
+            style: {
+              alignItems: 'baseline',
+              color: PALETTE.champagne,
+              columnGap: 7,
+              display: 'flex',
+              flexWrap: 'wrap',
+              fontFamily: parts.FONT.body,
+              fontSize: 24,
+              fontWeight: 400,
+              maxWidth: 1040,
+              rowGap: 10
+            }
+          })
+        ]
+      : [])
   )
 }
 
 function watermarkLayer(glyph: string): JSXNode {
   const size = 720
-  return parts.el('div',
+  return parts.el(
+    'div',
     {
       style: {
-        display  : 'flex',
-        left     : (parts.CARD_WIDTH - size) / 2,
-        opacity  : 0.012,
-        position : 'absolute',
-        top      : (parts.CARD_HEIGHT - size) / 2
+        display: 'flex',
+        left: (parts.CARD_WIDTH - size) / 2,
+        opacity: 0.012,
+        position: 'absolute',
+        top: (parts.CARD_HEIGHT - size) / 2
       }
     },
     parts.el('img', { height: size, src: glyph, width: size })
@@ -163,34 +183,35 @@ function watermarkLayer(glyph: string): JSXNode {
 
 function wordmarkBlock(wordmark: BrandImage): JSXNode {
   const height = 76
-  return parts.el('div',
+  return parts.el(
+    'div',
     {
       style: {
-        alignItems : 'flex-end',
-        display    : 'flex',
-        gap        : 10,
-        left       : 80,
-        position   : 'absolute',
-        top        : 80
+        alignItems: 'flex-end',
+        display: 'flex',
+        gap: 10,
+        left: 80,
+        position: 'absolute',
+        top: 80
       }
     },
     parts.el('img', {
-      height : height,
-      src    : wordmark.src,
-      style  : { display: 'flex' },
-      width  : Math.round(height * wordmark.aspect)
+      height: height,
+      src: wordmark.src,
+      style: { display: 'flex' },
+      width: Math.round(height * wordmark.aspect)
     }),
     parts.el('div', {
-      children : 'DOCS',
-      style    : {
+      children: 'DOCS',
+      style: {
         ...parts.monoLabel(PALETTE.champagne, 15),
-        backgroundColor : `${PALETTE.ube}2e`,
-        border          : `1px solid ${PALETTE.champagne}52`,
-        borderRadius    : 6,
-        display         : 'flex',
-        fontWeight      : 600,
-        marginBottom    : 22,
-        padding         : '6px 12px'
+        backgroundColor: `${PALETTE.ube}2e`,
+        border: `1px solid ${PALETTE.champagne}52`,
+        borderRadius: 6,
+        display: 'flex',
+        fontWeight: 600,
+        marginBottom: 22,
+        padding: '6px 12px'
       }
     })
   )

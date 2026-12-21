@@ -1,34 +1,46 @@
-import { promiseTimeout, useTimeoutFn }                                                                                           from '@vueuse/core'
-import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, useModel, watch, withKeys, withModifiers } from 'vue'
-import type { PropType }                                                                                                          from 'vue'
+import { promiseTimeout, useTimeoutFn } from '@vueuse/core'
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useModel,
+  watch,
+  withKeys,
+  withModifiers
+} from 'vue'
+import type { PropType } from 'vue'
 
-import { paint }             from '../../../kit'
+import { paint } from '../../../kit'
 import { LintFlagPopup, type LintFlagPopupHandle } from '../rules/LintFlagPopup'
 import { SandboxCodeEditor, type SandboxCodeEditorHandle } from './SandboxCodeEditor'
 
-import { useMagicMove }         from '../../../lib/composables/use-magic-move'
-import type { ProseSandbox }    from '../../../lib/composables/use-prose-sandbox'
-import { useReducedMotion }     from '../../../lib/composables/use-reduced-motion'
-import { useSquiggleDraw }      from '../../../lib/composables/use-squiggle-draw'
+import { useMagicMove } from '../../../lib/composables/use-magic-move'
+import type { ProseSandbox } from '../../../lib/composables/use-prose-sandbox'
+import { useReducedMotion } from '../../../lib/composables/use-reduced-motion'
+import { useSquiggleDraw } from '../../../lib/composables/use-squiggle-draw'
 import { pressableDecorations } from '../../../lib/markdown/lint-decorations'
-import * as magicMoveDelta      from '../../../lib/markdown/magic-move-delta'
-import { REPO_URL }             from '../../../lib/shared/constants'
-import { highlight }            from '../../../lib/shared/highlight'
-import { latestRun }            from '../../../lib/shared/latest-run'
-import { externalAttrs }        from '../../../lib/shared/links'
-import { keyHandlers }          from '../../../lib/shared/key-handlers'
+import * as magicMoveDelta from '../../../lib/markdown/magic-move-delta'
+import { REPO_URL } from '../../../lib/shared/constants'
+import { highlight } from '../../../lib/shared/highlight'
+import { latestRun } from '../../../lib/shared/latest-run'
+import { externalAttrs } from '../../../lib/shared/links'
+import { keyHandlers } from '../../../lib/shared/key-handlers'
 
 const NO_PAIR = { churn: 0, lines: [0, 0] as const, shifts: 0 }
 
 export const ProseSandboxSurface = defineComponent({
-  name  : 'ProseSandboxSurface',
-  props : {
-    editing  : { default: false, type: Boolean },
-    guide    : { default: null, type: [Number, null] as PropType<number | null> },
-    guideHue : String,
-    sandbox  : { required: true, type: Object as PropType<ProseSandbox> }
+  name: 'ProseSandboxSurface',
+  props: {
+    editing: { default: false, type: Boolean },
+    guide: { default: null, type: [Number, null] as PropType<number | null> },
+    guideHue: String,
+    sandbox: { required: true, type: Object as PropType<ProseSandbox> }
   },
-  emits : { 'update:editing': (value: boolean) => typeof value === 'boolean' },
+  emits: { 'update:editing': (value: boolean) => typeof value === 'boolean' },
   setup(props) {
     const editing = useModel(props, 'editing')
     const { diagnostics, drawn, error, formatNow, formatted, source, unstable } = props.sandbox
@@ -36,17 +48,17 @@ export const ProseSandboxSurface = defineComponent({
     const reportUrl = `${REPO_URL}/issues/new?template=unstable-output.yml`
 
     const reducedMotion = useReducedMotion()
-    const display       = shallowRef<HTMLElement | null>(null)
-    const editor        = shallowRef<SandboxCodeEditorHandle | null>(null)
-    const popup         = shallowRef<LintFlagPopupHandle | null>(null)
-    const surface       = shallowRef<HTMLElement | null>(null)
+    const display = shallowRef<HTMLElement | null>(null)
+    const editor = shallowRef<SandboxCodeEditorHandle | null>(null)
+    const popup = shallowRef<LintFlagPopupHandle | null>(null)
+    const surface = shallowRef<HTMLElement | null>(null)
 
-    const animate     = ref(false)
+    const animate = ref(false)
     const displayHtml = ref('')
-    const draft       = ref('')
-    const morphing    = ref(false)
-    const restHeight  = ref(0)
-    const step        = ref(0)
+    const draft = ref('')
+    const morphing = ref(false)
+    const restHeight = ref(0)
+    const step = ref(0)
 
     const { drawSquiggles, undrawn } = useSquiggleDraw()
 
@@ -56,8 +68,7 @@ export const ProseSandboxSurface = defineComponent({
     // from `display: none`, so the section would drop to the surfaces grid's
     // `min-height` in between. The outgoing height floors the section until the
     // step flips, from where the container's own height animation drives it.
-    const heldHeight = computed(() =>
-      morphing.value && step.value === 0 ? `${restHeight.value}px` : undefined)
+    const heldHeight = computed(() => (morphing.value && step.value === 0 ? `${restHeight.value}px` : undefined))
 
     const ruleCodes = computed(() => new Set(diagnostics.value.map(finding => finding.code)))
 
@@ -74,9 +85,9 @@ export const ProseSandboxSurface = defineComponent({
     const run = latestRun()
 
     let pendingEnds = 0
-    let previous    = ''
-    let seenDraw    = drawn.value
-    let shownRules  = new Set<string>()
+    let previous = ''
+    let seenDraw = drawn.value
+    let shownRules = new Set<string>()
 
     // Renders the settled output as highlighted HTML carrying the lint
     // squiggles, then morphs from the prior output when motion is allowed and
@@ -84,12 +95,12 @@ export const ProseSandboxSurface = defineComponent({
     // transition, swapped to the incoming rest state before the step flips.
     async function render(next: string): Promise<void> {
       const superseded = run.begin()
-      const from       = previous
+      const from = previous
       // A drawn example is a different document rather than an edit to this one,
       // so it publishes whatever its churn reads.
-      const drew       = drawn.value !== seenDraw
-      seenDraw         = drawn.value
-      const html       = await highlight(next, 'python', pressableDecorations(diagnostics.value, next))
+      const drew = drawn.value !== seenDraw
+      seenDraw = drawn.value
+      const html = await highlight(next, 'python', pressableDecorations(diagnostics.value, next))
       if (superseded()) return
       // Mid-edit the display sits behind the editor, so stage the html silently.
       if (editing.value) {
@@ -119,7 +130,7 @@ export const ProseSandboxSurface = defineComponent({
       // display does not carry, so the states trim to the real last line.
       const trimFrom = from.trimEnd()
       const trimNext = next.trimEnd()
-      const measure  = magicMoveDelta.lineChurn(trimFrom, trimNext)
+      const measure = magicMoveDelta.lineChurn(trimFrom, trimNext)
       // Past the cap the renderer has real work for most of the panel, which costs
       // more frame time than a reader can follow, so the settled output publishes
       // the way the reduced-motion path publishes it.
@@ -134,10 +145,10 @@ export const ProseSandboxSurface = defineComponent({
       const pair = await precompile(trimFrom, trimNext)
       if (superseded()) return
       restHeight.value = Math.ceil(surface.value?.getBoundingClientRect().height ?? 0)
-      animate.value    = false
-      steps.value      = pair.steps
-      step.value       = 0
-      morphing.value   = true
+      animate.value = false
+      steps.value = pair.steps
+      step.value = 0
+      morphing.value = true
       // The FLIP morph measures the rest state against the painted DOM, so the
       // revealed panel needs a real frame to lay the "from" tokens out before
       // the step flip. A microtask alone leaves both measurements in one frame
@@ -146,9 +157,9 @@ export const ProseSandboxSurface = defineComponent({
       await paint.nextPaint()
       if (superseded()) return
       commit(html, next)
-      pendingEnds  += 1
+      pendingEnds += 1
       animate.value = true
-      step.value    = 1
+      step.value = 1
       magicMoveDelta.noteMorphDecision(pair, true)
       watchdog.start()
     }
@@ -164,8 +175,8 @@ export const ProseSandboxSurface = defineComponent({
       const pair = await precompile('', rest)
       if (superseded()) return
       animate.value = false
-      steps.value   = pair.steps
-      step.value    = 1
+      steps.value = pair.steps
+      step.value = 1
     }
 
     // Mounts the panel behind the settled display and renders one step into it,
@@ -182,8 +193,8 @@ export const ProseSandboxSurface = defineComponent({
       const { steps: warmed } = await precompile(rest, rest)
       if (superseded() || steps.value.length > 0) return
       animate.value = true
-      steps.value   = warmed
-      step.value    = 0
+      steps.value = warmed
+      step.value = 0
       await nextTick()
       animate.value = false
     }
@@ -209,8 +220,8 @@ export const ProseSandboxSurface = defineComponent({
     // dropped and a later morph starts from the text the display actually shows.
     function commit(html: string, text: string): void {
       displayHtml.value = html
-      previous          = text
-      shownRules        = ruleCodes.value
+      previous = text
+      shownRules = ruleCodes.value
     }
 
     // A lint toggle keeps the code but changes the finding set, so retract the
@@ -218,7 +229,7 @@ export const ProseSandboxSurface = defineComponent({
     // they clear, then draw any freshly enabled underlines back in.
     async function reflow(html: string, text: string, superseded: () => boolean): Promise<void> {
       const removed = shownRules.difference(ruleCodes.value)
-      const added   = ruleCodes.value.difference(shownRules)
+      const added = ruleCodes.value.difference(shownRules)
       if (removed.size > 0 && display.value) {
         markUndrawn(display.value, removed)
         await promiseTimeout(paint.ruleDrawMs())
@@ -237,8 +248,9 @@ export const ProseSandboxSurface = defineComponent({
     // Stages the underlines of `rules` scaled to zero and returns the elements,
     // so the caller can retract them or lift the class to draw them back.
     function markUndrawn(root: HTMLElement, rules: ReadonlySet<string>): HTMLElement[] {
-      const matched = [...root.querySelectorAll<HTMLElement>('.lint-flag')]
-        .filter(flag => rules.has(flag.dataset.rule ?? ''))
+      const matched = [...root.querySelectorAll<HTMLElement>('.lint-flag')].filter(flag =>
+        rules.has(flag.dataset.rule ?? '')
+      )
       matched.forEach(flag => flag.classList.add('lint-undrawn'))
       return matched
     }
@@ -255,8 +267,8 @@ export const ProseSandboxSurface = defineComponent({
     // off the panel.
     function startEditing(): void {
       popup.value?.hide()
-      draft.value    = source.value
-      editing.value  = true
+      draft.value = source.value
+      editing.value = true
       morphing.value = false
       nextTick(() => editor.value?.focus())
     }
@@ -279,7 +291,9 @@ export const ProseSandboxSurface = defineComponent({
     // its diagnostics, so the squiggle layer tracks both. A same-text render
     // re-highlights with the new decorations and skips the morph.
     watch([formatted, diagnostics], () => render(formatted.value))
-    onMounted(() => { if (formatted.value) render(formatted.value) })
+    onMounted(() => {
+      if (formatted.value) render(formatted.value)
+    })
     // A render past its await points outlives the component that started it, so
     // the teardown supersedes it before it commits to a detached display or
     // reports a morph decision no reader saw.
@@ -300,7 +314,9 @@ export const ProseSandboxSurface = defineComponent({
             style={{ '--guide-col': props.guide }}
           />
         ) : null}
-        <header class="code-panel-label" style={{ display: editing.value ? 'none' : undefined }}>app.py</header>
+        <header class="code-panel-label" style={{ display: editing.value ? 'none' : undefined }}>
+          app.py
+        </header>
         <SandboxCodeEditor
           lang="python"
           modelValue={draft.value}
@@ -309,7 +325,9 @@ export const ProseSandboxSurface = defineComponent({
             withKeys(withModifiers(applyEdit, ['meta']), ['enter']),
             withKeys(withModifiers(applyEdit, ['ctrl']), ['enter'])
           )}
-          onUpdate:modelValue={next => { draft.value = next }}
+          onUpdate:modelValue={next => {
+            draft.value = next
+          }}
           ref={editor}
           style={{ display: editing.value ? undefined : 'none' }}
         />
@@ -366,14 +384,12 @@ export const ProseSandboxSurface = defineComponent({
         {unstable.value.length > 0 ? (
           <p class="code-panel-warning code-panel-notice text-warning-1">
             {' '}
-            A second run would change this output (
-            {unstable.value.join(', ')}
-            ), which is a defect in Prose itself.
-            {' '}
-            <a href={reportUrl} {...externalAttrs(reportUrl)}>Report it</a>
-            {' '}
-            with the source above.
-            {' '}
+            A second run would change this output ({unstable.value.join(', ')}
+            ), which is a defect in Prose itself.{' '}
+            <a href={reportUrl} {...externalAttrs(reportUrl)}>
+              Report it
+            </a>{' '}
+            with the source above.{' '}
           </p>
         ) : null}
         <LintFlagPopup ref={popup} />

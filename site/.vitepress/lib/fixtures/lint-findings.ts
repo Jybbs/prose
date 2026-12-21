@@ -1,4 +1,4 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import matter from 'gray-matter'
@@ -6,21 +6,21 @@ import matter from 'gray-matter'
 export const LINT_FINDINGS_FILE = 'lint_findings.snap'
 
 interface FindingEdit {
-  before  : string
-  content : string
+  before: string
+  content: string
 }
 
 interface FindingLocation {
-  column : number
-  row    : number
+  column: number
+  row: number
 }
 
 export interface LintFinding {
-  code          : string
-  end_location  : FindingLocation
-  fix          ?: { applicability: string, edits: FindingEdit[] }
-  location      : FindingLocation
-  message       : string
+  code: string
+  end_location: FindingLocation
+  fix?: { applicability: string; edits: FindingEdit[] }
+  location: FindingLocation
+  message: string
 }
 
 // Reads a composition case's lint findings from its `lint_findings.snap`

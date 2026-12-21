@@ -3,11 +3,11 @@ import { watch, type Ref, type WatchSource } from 'vue'
 import { useSettledMeasure } from './use-settled-measure'
 
 interface UseMeasuredCssVarOptions {
-  measure   : () => number | null
-  observe  ?: Readonly<Ref<HTMLElement | null>>
-  propName  : string
-  target    : Readonly<Ref<HTMLElement | null>>
-  triggers ?: WatchSource[]
+  measure: () => number | null
+  observe?: Readonly<Ref<HTMLElement | null>>
+  propName: string
+  target: Readonly<Ref<HTMLElement | null>>
+  triggers?: WatchSource[]
 }
 
 export function useMeasuredCssVar(options: UseMeasuredCssVarOptions): void {
@@ -22,7 +22,10 @@ export function useMeasuredCssVar(options: UseMeasuredCssVarOptions): void {
 
     requestAnimationFrame(() => {
       const t = target.value
-      if (!t) { measuring = false; return }
+      if (!t) {
+        measuring = false
+        return
+      }
       const value = measure()
       if (value !== null && value > 0) {
         t.style.setProperty(propName, `${Math.ceil(value)}px`)

@@ -1,4 +1,4 @@
-import { createInjectionState }                                       from '@vueuse/core'
+import { createInjectionState } from '@vueuse/core'
 import { computed, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue'
 
 export const [provideAriaHidden, useAriaHidden] = createInjectionState(

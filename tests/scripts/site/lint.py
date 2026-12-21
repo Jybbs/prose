@@ -60,18 +60,18 @@ def test_lint_fails_on_a_disable_comment_and_names_its_file_and_line(
     assert f"{path}:2:" in finished.stderr
 
 
-def test_lint_ignores_a_disable_comment_under_node_modules(
+def test_lint_ignores_disable_comments_in_dependencies_and_build_output(
     stand_in : Callable[..., Path],
     workdir  : Callable[..., Path]
 ):
     """
-    Pins that the task exits zero where the only disable comment stands in a
-    dependency folder.
+    Keeps dependencies and generated files outside the source check.
     """
     stand_in("oxlint", "exit 0\n")
     workdir(
         {
-            "site/.vitepress/node_modules/dep/index.js": "// oxlint-disable\n",
+            "site/.vitepress/dist/wasm/prose_wasm.d.ts" : "/* eslint-disable */\n",
+            "site/.vitepress/node_modules/dep/index.js" : "// oxlint-disable\n",
             "tests/site/clean.test.ts": ""
         }
     )

@@ -1,0 +1,32 @@
+{
+  "alignment": {
+    "badge": "🪜",
+    "label": "Alignment",
+    "warmth": "warm"
+  },
+  "docs": {
+    "badge": "📰",
+    "label": "Docs",
+    "warmth": "cool"
+  },
+  "formatting": {
+    "badge": "🪶",
+    "label": "Formatting",
+    "warmth": "warm"
+  },
+  "layout": {
+    "badge": "🧺",
+    "label": "Layout",
+    "warmth": "cool"
+  },
+  "lint": {
+    "badge": "🧶",
+    "label": "Lint",
+    "warmth": "warm"
+  },
+  "ordering": {
+    "badge": "🪉",
+    "label": "Ordering",
+    "warmth": "cool"
+  }
+}

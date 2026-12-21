@@ -1,4 +1,4 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import matter from 'gray-matter'
@@ -6,10 +6,10 @@ import matter from 'gray-matter'
 const DESCRIPTION_FIELDS = ['description', 'caption', 'summary'] as const
 
 interface ContentPageMatter {
-  content : string
-  data    : Record<string, unknown>
-  file    : string
-  slug    : string
+  content: string
+  data: Record<string, unknown>
+  file: string
+  slug: string
 }
 
 // Sorted explicitly because readdir order is platform-dependent.
@@ -19,12 +19,10 @@ export function contentPages(directory: string): string[] {
 
 // The first `DESCRIPTION_FIELDS` entry the frontmatter holds as a string.
 export function frontmatterDescription(frontmatter: Record<string, unknown>): string | undefined {
-  return DESCRIPTION_FIELDS.map(field => frontmatter[field])
-    .find((value): value is string => typeof value === 'string')
+  return DESCRIPTION_FIELDS.map(field => frontmatter[field]).find((value): value is string => typeof value === 'string')
 }
 
-export const isContentPage = (name: string): boolean =>
-  name.endsWith('.md') && name !== 'index.md'
+export const isContentPage = (name: string): boolean => name.endsWith('.md') && name !== 'index.md'
 
 export function matterPages(directory: string): ContentPageMatter[] {
   return contentPages(directory).map(file => {

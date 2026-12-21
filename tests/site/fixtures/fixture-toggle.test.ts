@@ -1,16 +1,15 @@
 // @vitest-environment happy-dom
 import { mount, type VueWrapper } from '@vue/test-utils'
 
-import { FixtureNoChange }   from '../../../site/.vitepress/theme/components/fixtures/FixtureNoChange'
-import { FixtureToggle }     from '../../../site/.vitepress/theme/components/fixtures/FixtureToggle'
+import { FixtureNoChange } from '../../../site/.vitepress/theme/components/fixtures/FixtureNoChange'
+import { FixtureToggle } from '../../../site/.vitepress/theme/components/fixtures/FixtureToggle'
 import { rendersAccessibly } from '../axe'
 
 import type { FixtureTab } from '../../../site/.vitepress/lib/shared/fixture-tab'
 
 const mountToggle = (tab: FixtureTab) => mount(FixtureToggle, { props: { modelValue: tab } })
 
-const pills = (w: VueWrapper) =>
-  w.findAll('.fixture-toggle-pill').map(p => [p.attributes('data-side'), p.text()])
+const pills = (w: VueWrapper) => w.findAll('.fixture-toggle-pill').map(p => [p.attributes('data-side'), p.text()])
 
 describe('FixtureToggle', () => {
   it('marks the modeled side selected', () => {

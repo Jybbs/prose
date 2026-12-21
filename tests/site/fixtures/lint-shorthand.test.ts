@@ -1,9 +1,9 @@
 import { fc, test } from '@fast-check/vitest'
 
 import { readLintFindings, type LintFinding } from '../../../site/.vitepress/lib/fixtures/lint-findings'
-import { lintShorthand }                      from '../../../site/.vitepress/lib/fixtures/lint-shorthand'
-import { readFixtureToggle }                  from '../../../site/.vitepress/lib/fixtures/toggle'
-import { CASES }                              from '../corpus'
+import { lintShorthand } from '../../../site/.vitepress/lib/fixtures/lint-shorthand'
+import { readFixtureToggle } from '../../../site/.vitepress/lib/fixtures/toggle'
+import { CASES } from '../corpus'
 
 const SPLIT = '(\n    "the quick brown fox jumps over "\n    "the lazy dog"\n)'
 
@@ -17,7 +17,7 @@ function flaggedText(finding: LintFinding, lines: readonly string[]): string {
   if (span.length === 0) return ''
   const last = span.length - 1
   span[last] = [...span[last]].slice(0, finding.end_location.column - 1).join('')
-  span[0]    = [...span[0]].slice(finding.location.column - 1).join('')
+  span[0] = [...span[0]].slice(finding.location.column - 1).join('')
   return span.join('\n')
 }
 
@@ -49,11 +49,11 @@ describe('lintShorthand', () => {
     ],
     [
       {
-        flagged   : 'BANNER = "the quick brown fox jumps over the lazy dog"',
-        message   : '',
-        replaced  : '"the quick brown fox jumps over the lazy dog"',
-        rule      : 'line-overflow',
-        suggested : SPLIT
+        flagged: 'BANNER = "the quick brown fox jumps over the lazy dog"',
+        message: '',
+        replaced: '"the quick brown fox jumps over the lazy dog"',
+        rule: 'line-overflow',
+        suggested: SPLIT
       },
       { after: SPLIT, before: '"the quick brown fox jumps over the lazy dog"', kind: 'block' }
     ]
@@ -66,31 +66,51 @@ describe('lintShorthand', () => {
   })
 
   it.each([
-    ['a bare-imports without a flagged span',            { flagged: '', message: '', rule: 'bare-imports' }],
-    ['a line-overflow without a replaced literal',       { flagged: 'x', message: '', rule: 'line-overflow', suggested: SPLIT }],
-    ['a line-overflow without a suggested split',        { flagged: 'x', message: '', replaced: '"x"', rule: 'line-overflow' }],
-    ['a miscased-constants without a suggested rename',  { flagged: 'max_retries', message: '', rule: 'miscased-constants' }],
-    ['a reassigned-constants without a backticked name', { flagged: '', message: 'no name here', rule: 'reassigned-constants' }],
-    ['a signature-annotations without an annotation',    { flagged: 'count', message: '', rule: 'signature-annotations' }],
-    ['a signature-annotations without a flagged span',   { flagged: '', message: '', rule: 'signature-annotations', suggested: ': int' }],
-    ['an inlinable-bindings without an inlining hint',  { flagged: 'x', message: 'nope', rule: 'inlinable-bindings' }],
-    ['an inlinable-bindings without a flagged span',    { flagged: '', message: 'Consider inlining `y`', rule: 'inlinable-bindings' }]
+    ['a bare-imports without a flagged span', { flagged: '', message: '', rule: 'bare-imports' }],
+    [
+      'a line-overflow without a replaced literal',
+      { flagged: 'x', message: '', rule: 'line-overflow', suggested: SPLIT }
+    ],
+    [
+      'a line-overflow without a suggested split',
+      { flagged: 'x', message: '', replaced: '"x"', rule: 'line-overflow' }
+    ],
+    [
+      'a miscased-constants without a suggested rename',
+      { flagged: 'max_retries', message: '', rule: 'miscased-constants' }
+    ],
+    [
+      'a reassigned-constants without a backticked name',
+      { flagged: '', message: 'no name here', rule: 'reassigned-constants' }
+    ],
+    ['a signature-annotations without an annotation', { flagged: 'count', message: '', rule: 'signature-annotations' }],
+    [
+      'a signature-annotations without a flagged span',
+      { flagged: '', message: '', rule: 'signature-annotations', suggested: ': int' }
+    ],
+    ['an inlinable-bindings without an inlining hint', { flagged: 'x', message: 'nope', rule: 'inlinable-bindings' }],
+    [
+      'an inlinable-bindings without a flagged span',
+      { flagged: '', message: 'Consider inlining `y`', rule: 'inlinable-bindings' }
+    ]
   ])('returns null for %s', (_name, input) => {
     expect(lintShorthand(input)).toBeNull()
   })
 
   it('truncates a long remove to 48 chars with an ellipsis', () => {
     const flagged = 'x'.repeat(60)
-    expect(lintShorthand({ flagged, message: '', rule: 'step-narration' }))
-      .toStrictEqual({ kind: 'remove', text: `${'x'.repeat(47)}…` })
+    expect(lintShorthand({ flagged, message: '', rule: 'step-narration' })).toStrictEqual({
+      kind: 'remove',
+      text: `${'x'.repeat(47)}…`
+    })
   })
 
   it('truncates an over-long suggestion to the same cap', () => {
     const result = lintShorthand({
-      flagged   : 'max_retries',
-      message   : '',
-      rule      : 'miscased-constants',
-      suggested : 'x'.repeat(60)
+      flagged: 'max_retries',
+      message: '',
+      rule: 'miscased-constants',
+      suggested: 'x'.repeat(60)
     })
     expect(result).toStrictEqual({ after: `${'x'.repeat(47)}…`, before: 'max_retries', kind: 'replace' })
   })
@@ -106,18 +126,18 @@ describe('lintShorthand', () => {
   it('caps the stacked panes at ten lines with an elision marker', () => {
     const parts = Array.from({ length: 14 }, (_, index) => `    "part ${index}"`).join('\n')
     expect(overflow(parts)).toStrictEqual({
-      after  : `${parts.split('\n').slice(0, 10).join('\n')}\n…`,
-      before : '"x"',
-      kind   : 'block'
+      after: `${parts.split('\n').slice(0, 10).join('\n')}\n…`,
+      before: '"x"',
+      kind: 'block'
     })
   })
 
-  test.prop([fc.integer({ min: 1, max: 40 })])('never emits a pane past the line cap', (count) => {
+  test.prop([fc.integer({ min: 1, max: 40 })])('never emits a pane past the line cap', count => {
     const result = overflow(Array.from({ length: count }, (_, index) => `    "${index}"`).join('\n'))
     expect(result && 'after' in result ? result.after.split('\n').length : 0).toBeLessThanOrEqual(11)
   })
 
-  test.prop([fc.string()])('never emits removed text past the ellipsis cap', (flagged) => {
+  test.prop([fc.string()])('never emits removed text past the ellipsis cap', flagged => {
     const result = lintShorthand({ flagged, message: '', rule: 'step-narration' })
     expect(result && 'text' in result ? result.text.length : Infinity).toBeLessThanOrEqual(48)
   })
@@ -132,19 +152,18 @@ describe('display-only fix coverage', () => {
     let shaped = 0
 
     for (const { id, inputPath } of CASES) {
-      const display = readLintFindings(inputPath)
-        .filter(finding => finding.fix?.applicability === 'displayonly')
+      const display = readLintFindings(inputPath).filter(finding => finding.fix?.applicability === 'displayonly')
       if (display.length === 0) continue
       const lines = (await readFixtureToggle(inputPath)).output.split('\n')
 
       for (const finding of display) {
         const edit = finding.fix?.edits[0]
         const shorthand = lintShorthand({
-          flagged   : flaggedText(finding, lines),
-          message   : finding.message,
-          replaced  : edit?.before || undefined,
-          rule      : finding.code,
-          suggested : edit?.content
+          flagged: flaggedText(finding, lines),
+          message: finding.message,
+          replaced: edit?.before || undefined,
+          rule: finding.code,
+          suggested: edit?.content
         })
         if (shorthand) shaped += 1
         else unshaped.push(`${id} (${finding.code})`)

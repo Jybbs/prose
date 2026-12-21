@@ -8,9 +8,13 @@ const TIMING = { duration: 400, easing: 'ease' }
 function plateOf(letters: Record<string, string[]>): HTMLElement {
   const plate = document.createElement('div')
   for (const [letter, slugs] of Object.entries(letters)) {
-    plate.insertAdjacentHTML('beforeend', `<section class="rules-plate-letter" data-letter="${letter}">`
-      + `<span class="rules-plate-cap" style="opacity: 1">${letter}</span><ul class="rules-plate-slugs">`
-      + slugs.map(slug => `<li data-slug="${slug}" style="opacity: 1">${slug}</li>`).join('') + '</ul></section>')
+    plate.insertAdjacentHTML(
+      'beforeend',
+      `<section class="rules-plate-letter" data-letter="${letter}">` +
+        `<span class="rules-plate-cap" style="opacity: 1">${letter}</span><ul class="rules-plate-slugs">` +
+        slugs.map(slug => `<li data-slug="${slug}" style="opacity: 1">${slug}</li>`).join('') +
+        '</ul></section>'
+    )
   }
   document.body.replaceChildren(plate)
   return plate
@@ -21,32 +25,43 @@ function plateOf(letters: Record<string, string[]>): HTMLElement {
 function stand(plate: HTMLElement, tops: Record<string, number | null>): void {
   for (const el of plate.querySelectorAll<HTMLElement>('[data-letter], [data-slug]')) {
     const top = tops[el.dataset.letter ?? el.dataset.slug!] ?? null
-    el.getBoundingClientRect = () => ({ bottom: (top ?? 0) + 20, height: 20, left: 0, top: top ?? 0, width: 100 }) as DOMRect
+    el.getBoundingClientRect = () =>
+      ({ bottom: (top ?? 0) + 20, height: 20, left: 0, top: top ?? 0, width: 100 }) as DOMRect
     el.getClientRects = () => (top === null ? [] : [el.getBoundingClientRect()]) as unknown as DOMRectList
   }
 }
 
 describe('glide', () => {
-  domTest('moves each row from where it stood less its letter\'s own move, dimming one that changes letters', async () => {
-    const plate = plateOf({ a: ['align', 'bare'], b: [] })
-    stand(plate, { a: 0, align: 10, b: 60, bare: 30 })
-    const animate = vi.spyOn(Element.prototype, 'animate')
-    await glide(plate, () => {
-      plate.querySelector('[data-letter="b"] ul')!.append(plate.querySelector('[data-slug="bare"]')!)
-      stand(plate, { a: 0, align: 10, b: 40, bare: 50 })
-      return Promise.resolve()
-    }, TIMING)
-    const moves = animate.mock.calls.map(([frames]) => (frames as Keyframe[])[0])
-    expect(moves).toContainEqual({ transform: 'translate(0px, 20px)' })
-    expect(moves).toContainEqual({ opacity: 1, transform: 'translate(0px, -40px)' })
-    const bare = animate.mock.calls.find(([frames]) => (frames as Keyframe[]).length === 3)!
-    expect((bare[0] as Keyframe[])[1]).toStrictEqual({ offset: 0.35, opacity: 0.45 })
-  })
+  domTest(
+    "moves each row from where it stood less its letter's own move, dimming one that changes letters",
+    async () => {
+      const plate = plateOf({ a: ['align', 'bare'], b: [] })
+      stand(plate, { a: 0, align: 10, b: 60, bare: 30 })
+      const animate = vi.spyOn(Element.prototype, 'animate')
+      await glide(
+        plate,
+        () => {
+          plate.querySelector('[data-letter="b"] ul')!.append(plate.querySelector('[data-slug="bare"]')!)
+          stand(plate, { a: 0, align: 10, b: 40, bare: 50 })
+          return Promise.resolve()
+        },
+        TIMING
+      )
+      const moves = animate.mock.calls.map(([frames]) => (frames as Keyframe[])[0])
+      expect(moves).toContainEqual({ transform: 'translate(0px, 20px)' })
+      expect(moves).toContainEqual({ opacity: 1, transform: 'translate(0px, -40px)' })
+      const bare = animate.mock.calls.find(([frames]) => (frames as Keyframe[]).length === 3)!
+      expect((bare[0] as Keyframe[])[1]).toStrictEqual({ offset: 0.35, opacity: 0.45 })
+    }
+  )
 
   domTest('cancels the moves of the press before it', async () => {
-    const plate  = plateOf({ a: ['align'] })
+    const plate = plateOf({ a: ['align'] })
     const cancel = vi.fn<() => void>()
-    vi.spyOn(Element.prototype, 'animate').mockReturnValue({ cancel, finished: Promise.resolve() } as unknown as Animation)
+    vi.spyOn(Element.prototype, 'animate').mockReturnValue({
+      cancel,
+      finished: Promise.resolve()
+    } as unknown as Animation)
     const shift = (top: number) => () => {
       stand(plate, { a: top, align: top + 10 })
       return Promise.resolve()
@@ -61,11 +76,15 @@ describe('glide', () => {
   domTest('leaves a fading copy where a letter the change hides stood', async () => {
     const plate = plateOf({ a: ['align'], b: ['bare'] })
     stand(plate, { a: 0, align: 10, b: 40, bare: 50 })
-    await glide(plate, () => {
-      plate.querySelector('[data-letter="b"]')!.classList.add('is-out')
-      stand(plate, { a: 0, align: 10, b: null, bare: null })
-      return Promise.resolve()
-    }, TIMING)
+    await glide(
+      plate,
+      () => {
+        plate.querySelector('[data-letter="b"]')!.classList.add('is-out')
+        stand(plate, { a: 0, align: 10, b: null, bare: null })
+        return Promise.resolve()
+      },
+      TIMING
+    )
     const ghost = plate.querySelector<HTMLElement>('.is-ghost')!
     expect(ghost.getAttribute('aria-hidden')).toBe('true')
     expect(ghost.classList.contains('is-out')).toBe(false)
@@ -96,20 +115,25 @@ describe('glide', () => {
   })
 
   domTest('eases the plate from the height it stood at to its new one, clipping its foot', async () => {
-    const plate   = plateOf({ a: ['align'] })
-    const tall    = (height: number) => { plate.getBoundingClientRect = () => ({ height, left: 0, top: 0 }) as DOMRect }
+    const plate = plateOf({ a: ['align'] })
+    const tall = (height: number) => {
+      plate.getBoundingClientRect = () => ({ height, left: 0, top: 0 }) as DOMRect
+    }
     const animate = vi.spyOn(Element.prototype, 'animate')
     stand(plate, { a: 0, align: 10 })
     tall(120)
     await glide(plate, () => Promise.resolve(tall(80)), TIMING)
-    expect(animate).toHaveBeenCalledWith([
-      { height: '120px', overflowY: 'clip' },
-      { height: '80px', overflowY: 'clip' }
-    ], TIMING)
+    expect(animate).toHaveBeenCalledWith(
+      [
+        { height: '120px', overflowY: 'clip' },
+        { height: '80px', overflowY: 'clip' }
+      ],
+      TIMING
+    )
   })
 
-  domTest('leaves the plate\'s height to layout where the change keeps it', async () => {
-    const plate   = plateOf({ a: ['align'] })
+  domTest("leaves the plate's height to layout where the change keeps it", async () => {
+    const plate = plateOf({ a: ['align'] })
     const animate = vi.spyOn(Element.prototype, 'animate')
     stand(plate, { a: 0, align: 10 })
     await glide(plate, () => Promise.resolve(), TIMING)
@@ -118,9 +142,9 @@ describe('glide', () => {
 
   domTest('takes its places at once under reduced motion', async ({ reducedMotion }) => {
     reducedMotion(true)
-    const plate   = plateOf({ a: ['align'] })
+    const plate = plateOf({ a: ['align'] })
     const animate = vi.spyOn(Element.prototype, 'animate')
-    const change  = vi.fn<() => Promise<void>>(() => Promise.resolve())
+    const change = vi.fn<() => Promise<void>>(() => Promise.resolve())
     await glide(plate, change, TIMING)
     expect(change).toHaveBeenCalledOnce()
     expect(animate).not.toHaveBeenCalled()

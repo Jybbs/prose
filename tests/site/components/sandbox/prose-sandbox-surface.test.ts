@@ -1,81 +1,85 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, ref }        from 'vue'
+import { nextTick, ref } from 'vue'
 
-import { ProseSandboxSurface }                      from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxSurface'
-import type { ProseSandbox }                        from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
-import { MORPH_LINE_CHURN_CAP }                     from '../../../../site/.vitepress/lib/markdown/magic-move-delta'
-import { magicMoveWatchdogMs }                      from '../../../../site/.vitepress/lib/markdown/magic-move-options'
-import { nextPaint, ruleDrawMs }                    from '../../../../site/.vitepress/kit/drawing/paint'
+import { ProseSandboxSurface } from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxSurface'
+import type { ProseSandbox } from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
+import { MORPH_LINE_CHURN_CAP } from '../../../../site/.vitepress/lib/markdown/magic-move-delta'
+import { magicMoveWatchdogMs } from '../../../../site/.vitepress/lib/markdown/magic-move-options'
+import { nextPaint, ruleDrawMs } from '../../../../site/.vitepress/kit/drawing/paint'
 import { domTest, fakeSandbox, isHidden, stubRect } from '../../dom'
 
 vi.mock('../../../../site/.vitepress/lib/shared/highlight', () => import('../../highlight-stub'))
 
 vi.mock('../../../../site/.vitepress/lib/markdown/magic-move', () => ({
-  magicMoveMachine: () => Promise.resolve({
-    commit: () => ({ current: { tokens: [] }, previous: { tokens: [] } }),
-    reset : () => {}
-  })
+  magicMoveMachine: () =>
+    Promise.resolve({
+      commit: () => ({ current: { tokens: [] }, previous: { tokens: [] } }),
+      reset: () => {}
+    })
 }))
 
 // Two states sharing no line, so their churn clears the cap on real text
 // rather than on a stubbed count.
-const WIDE  = Array.from({ length: 80 }, (_, i) => `a${i} = ${i}`).join('\n')
+const WIDE = Array.from({ length: 80 }, (_, i) => `a${i} = ${i}`).join('\n')
 const WIDER = Array.from({ length: 80 }, (_, i) => `b${i} = ${i}`).join('\n')
 
 vi.mock('@shikijs/magic-move/vue', () => ({
   ShikiMagicMovePrecompiled: {
-    name     : 'ShikiMagicMovePrecompiled',
-    props    : ['animate', 'options', 'step', 'steps'],
-    template : '<pre class="mm" />'
+    name: 'ShikiMagicMovePrecompiled',
+    props: ['animate', 'options', 'step', 'steps'],
+    template: '<pre class="mm" />'
   }
 }))
 
 const FINDING = {
-  code         : 'r1',
-  end_location : { column: 2, row: 1 },
-  location     : { column: 1, row: 1 },
-  message      : 'm'
+  code: 'r1',
+  end_location: { column: 2, row: 1 },
+  location: { column: 1, row: 1 },
+  message: 'm'
 }
 
 const LintFlagPopupStub = {
-  methods  : { hide() {}, toggle: (event: Event) => (event.target as Element).closest('.lint-flag') !== null },
-  template : '<div class="popup-stub" />'
+  methods: { hide() {}, toggle: (event: Event) => (event.target as Element).closest('.lint-flag') !== null },
+  template: '<div class="popup-stub" />'
 }
 
 interface MountOptions {
-  diagnostics ?: ProseSandbox['diagnostics']['value']
-  formatted    : string
-  motion      ?: boolean
-  source      ?: string
+  diagnostics?: ProseSandbox['diagnostics']['value']
+  formatted: string
+  motion?: boolean
+  source?: string
 }
 
 // Moves `setTimeout` onto a clock the test advances, for the rest of the test.
 const holdTimeouts = (): void => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  onTestFinished(() => { vi.useRealTimers() })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
 }
 
-const surfaceMount = (reducedMotion: (matches: boolean) => void) =>
-  async (options: MountOptions) => {
-    const { diagnostics, formatted, motion = false, source = formatted } = options
-    reducedMotion(motion)
-    const sandbox = fakeSandbox({
-      formatNow : vi.fn<() => void>(),
-      formatted : ref(formatted),
-      source    : ref(source)
-    })
-    if (diagnostics) sandbox.diagnostics.value = diagnostics
-    const wrapper = mount(ProseSandboxSurface, {
-      props  : { sandbox },
-      global : { stubs: { LintFlagPopup: LintFlagPopupStub } }
-    })
-    await flushPromises()
-    return { sandbox, wrapper }
-  }
+const surfaceMount = (reducedMotion: (matches: boolean) => void) => async (options: MountOptions) => {
+  const { diagnostics, formatted, motion = false, source = formatted } = options
+  reducedMotion(motion)
+  const sandbox = fakeSandbox({
+    formatNow: vi.fn<() => void>(),
+    formatted: ref(formatted),
+    source: ref(source)
+  })
+  if (diagnostics) sandbox.diagnostics.value = diagnostics
+  const wrapper = mount(ProseSandboxSurface, {
+    props: { sandbox },
+    global: { stubs: { LintFlagPopup: LintFlagPopupStub } }
+  })
+  await flushPromises()
+  return { sandbox, wrapper }
+}
 
 const surfaceTest = domTest.extend<{ mounted: ReturnType<typeof surfaceMount> }>({
-  mounted: async ({ reducedMotion }, use) => { await use(surfaceMount(reducedMotion)) }
+  mounted: async ({ reducedMotion }, use) => {
+    await use(surfaceMount(reducedMotion))
+  }
 })
 
 describe('ProseSandboxSurface', () => {
@@ -373,7 +377,7 @@ describe('ProseSandboxSurface', () => {
     expect(isHidden(wrapper.get('.mm'))).toBe(false)
   })
 
-  surfaceTest('ignores a superseded morph\'s stale end and settles last', async ({ mounted }) => {
+  surfaceTest("ignores a superseded morph's stale end and settles last", async ({ mounted }) => {
     const { sandbox, wrapper } = await mounted({ formatted: 'x = 1' })
 
     sandbox.formatted.value = 'x = 2'
@@ -485,22 +489,24 @@ describe('ProseSandboxSurface', () => {
     expect(wrapper.attributes('style')).toContain('min-height: 480px')
   })
 
-  surfaceTest('opens a flag\'s card from a press without opening the editor', async ({ mounted }) => {
+  surfaceTest("opens a flag's card from a press without opening the editor", async ({ mounted }) => {
     const { wrapper } = await mounted({ diagnostics: [FINDING], formatted: 'x = 1' })
-    const flag        = wrapper.get('.lint-flag[data-rule="r1"]')
+    const flag = wrapper.get('.lint-flag[data-rule="r1"]')
     expect(flag.attributes()).toMatchObject({ role: 'button', tabindex: '0' })
     await flag.trigger('click')
     await flushPromises()
     expect(wrapper.emitted('update:editing')).toBeUndefined()
   })
 
-  surfaceTest('drops a disabled rule\'s squiggle while keeping the code', async ({ mounted }) => {
+  surfaceTest("drops a disabled rule's squiggle while keeping the code", async ({ mounted }) => {
     document.documentElement.style.setProperty('--prose-rule-draw-ms', '300')
-    onTestFinished(() => { document.documentElement.style.removeProperty('--prose-rule-draw-ms') })
+    onTestFinished(() => {
+      document.documentElement.style.removeProperty('--prose-rule-draw-ms')
+    })
     holdTimeouts()
     const { sandbox, wrapper } = await mounted({
-      diagnostics : [FINDING],
-      formatted   : 'x = 1'
+      diagnostics: [FINDING],
+      formatted: 'x = 1'
     })
     expect(wrapper.get('.sandbox-surface-display').html()).toContain('data-rule="r1"')
 
@@ -517,7 +523,7 @@ describe('ProseSandboxSurface', () => {
     expect(display.html()).toContain('x = 1')
   })
 
-  surfaceTest('draws a newly enabled rule\'s squiggle onto unchanged code', async ({ mounted }) => {
+  surfaceTest("draws a newly enabled rule's squiggle onto unchanged code", async ({ mounted }) => {
     holdTimeouts()
     const { sandbox, wrapper } = await mounted({ formatted: 'x = 1' })
     expect(wrapper.get('.sandbox-surface-display').html()).not.toContain('data-rule="r1"')
@@ -533,18 +539,18 @@ describe('ProseSandboxSurface', () => {
 
   surfaceTest('washes a whole-row finding rather than underlining it', async ({ mounted }) => {
     const { wrapper } = await mounted({
-      diagnostics : [{ ...FINDING, end_location: { column: 6, row: 1 } }],
-      formatted   : 'x = 1',
-      motion      : true
+      diagnostics: [{ ...FINDING, end_location: { column: 6, row: 1 } }],
+      formatted: 'x = 1',
+      motion: true
     })
 
     expect(wrapper.get('.lint-flag[data-rule="r1"]').classes()).toContain('lint-flag-line')
   })
 
-  surfaceTest('names the display and toggles a flag\'s card from Space', async ({ mounted }) => {
-    const toggle      = vi.spyOn(LintFlagPopupStub.methods, 'toggle')
+  surfaceTest("names the display and toggles a flag's card from Space", async ({ mounted }) => {
+    const toggle = vi.spyOn(LintFlagPopupStub.methods, 'toggle')
     const { wrapper } = await mounted({ formatted: 'x = 1', source: 'x=1' })
-    const display     = wrapper.get('.sandbox-surface-display')
+    const display = wrapper.get('.sandbox-surface-display')
 
     expect(display.attributes('aria-label')).toBe('Python source, Enter edits it')
     await display.trigger('keydown.space')

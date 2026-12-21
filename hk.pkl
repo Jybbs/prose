@@ -1,0 +1,40 @@
+amends "package://github.com/jdx/hk/releases/download/v1.58.1/hk@1.58.1#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v1.58.1/hk@1.58.1#/Builtins.pkl"
+
+local recordings = List("site/public/readme/sandbox-light.gif", "site/public/readme/sandbox-dark.gif")
+
+local checks = new Mapping<String, Step> {
+    ["check-merge-conflict"] = Builtins.check_merge_conflict
+    ["check-added-large-files"] = (Builtins.check_added_large_files) {
+        allow_binary = true
+        exclude = recordings
+    }
+    ["check-recording-size"] = (Builtins.check_added_large_files) {
+        allow_binary = true
+        glob = recordings
+        check = "hk util check-added-large-files --maxkb 2100 {{ files }}"
+    }
+    ["taplo"] {
+        glob = "**/*.toml"
+        check = "RUST_LOG=warn taplo check {{ files }}"
+    }
+    ["oxfmt"] {
+        glob = "**/*.{ts,tsx}"
+        check = "oxfmt --config site/.vitepress/.oxfmtrc.json --check {{ files }}"
+    }
+    ["oxlint"] {
+        glob = "**/*.{ts,tsx}"
+        check = "oxlint -c site/.vitepress/.oxlintrc.json {{ files }}"
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = false
+        stash = "git"
+        steps = checks
+    }
+    ["check"] {
+        steps = checks
+    }
+}

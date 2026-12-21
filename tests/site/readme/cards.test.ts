@@ -1,15 +1,16 @@
 import path from 'node:path'
 
 import { CARDS, drawCards } from '../../../site/.vitepress/lib/readme/cards'
-import { SCHEMES }          from '../../../site/.vitepress/lib/shared/palette'
-import { readmeDir }        from '../../../site/.vitepress/lib/shared/paths'
+import { SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
+import { readmeDir } from '../../../site/.vitepress/lib/shared/paths'
 
 const DRAWN = await drawCards()
 
 describe('drawCards', () => {
   it('draws every card in each scheme', () => {
     expect(Object.keys(DRAWN).sort()).toStrictEqual(
-      CARDS.flatMap(card => SCHEMES.map(scheme => `${card.label.toLowerCase()}-${scheme}`)).sort())
+      CARDS.flatMap(card => SCHEMES.map(scheme => `${card.label.toLowerCase()}-${scheme}`)).sort()
+    )
   })
 
   it.each(Object.keys(DRAWN))('draws %s as outlines at the card size', name => {

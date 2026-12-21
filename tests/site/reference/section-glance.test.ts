@@ -1,21 +1,20 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import loader, { continuing }     from '../../../site/.vitepress/lib/reference/section-glance.data'
-import { pagesDir }               from '../../../site/.vitepress/lib/shared/paths'
+import loader, { continuing } from '../../../site/.vitepress/lib/reference/section-glance.data'
+import { pagesDir } from '../../../site/.vitepress/lib/shared/paths'
 import { FAMILY_ORDER, SECTIONS } from '../../../site/.vitepress/lib/shared/registries'
-import { familyRoute }            from '../../../site/.vitepress/lib/shared/routes'
+import { familyRoute } from '../../../site/.vitepress/lib/shared/routes'
 
-const data      = await loader.load([])
-const pages     = pagesDir(import.meta.url)
+const data = await loader.load([])
+const pages = pagesDir(import.meta.url)
 const withPages = SECTIONS.filter(({ slug }) => data[slug].length > 0)
 
 describe('section glance data', () => {
   it('lists every rule family page and the composition page under rules', () => {
-    expect(data.rules.map(entry => entry.href)).toStrictEqual(expect.arrayContaining([
-      ...FAMILY_ORDER.map(familyRoute),
-      '/rules/composition/'
-    ]))
+    expect(data.rules.map(entry => entry.href)).toStrictEqual(
+      expect.arrayContaining([...FAMILY_ORDER.map(familyRoute), '/rules/composition/'])
+    )
     expect(data.rules.every(entry => entry.href.endsWith('/'))).toBe(true)
   })
 
@@ -34,7 +33,10 @@ describe('section glance data', () => {
     }
   })
 
-  it.each([['Covers the rules', 'covers the rules'], ['SARIF output', 'SARIF output']])('continues %j as %j', (text, continued) => {
+  it.each([
+    ['Covers the rules', 'covers the rules'],
+    ['SARIF output', 'SARIF output']
+  ])('continues %j as %j', (text, continued) => {
     expect(continuing(text)).toBe(continued)
   })
 

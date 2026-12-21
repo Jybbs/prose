@@ -39,48 +39,62 @@ jobs:
       matrix:
         include:
           - task       : rust:check --rustfmt
+            tools      : uv rust mr-boxington
             name       : 🪶 Format
           - task       : lock:check
+            tools      : uv rust mr-boxington bun python
             name       : 🪵 Lockfile
           - task       : lock:audit
+            tools      : uv aqua:cli/cli bun python
             name       : 🪲 Advisories
           - task       : repo:audit
+            tools      : uv python aqua:jqlang/jq
             name       : 🪷 Audit
           - task       : repo:lint
+            tools      : uv zizmor
             name       : 🧷 Workflows
-            tools      : zizmor
+          - task       : repo:style
+            tools      : uv bun node hk taplo
+            name       : 🧵 Style
           - task       : rust:unused
+            tools      : uv rust mr-boxington aqua:jqlang/jq github:Boshen/cargo-shear
             name       : 🪓 Unused
           - task       : rust:deny
+            tools      : uv rust mr-boxington python aqua:EmbarkStudios/cargo-deny
             name       : 🛂 Crates
           - task       : rust:lint
+            tools      : uv rust mr-boxington
             name       : 📎 Clippy
             shared-key : prose-clippy
-          - task       : rust:suite
-            name       : 🪚 Suite
-            shared-key : &debug-key prose-debug
           - task       : rust:parity
+            tools      : uv rust mr-boxington
             name       : 🧬 Parity
-            shared-key : *debug-key
+            shared-key : &debug-key prose-debug
           - task       : rust:proof corpus
+            tools      : uv rust mr-boxington
             name       : 🥃 Proof · Corpus
             probe      : 'true'
             shared-key : prose-probe-workspace
           - task       : rust:proof settle
+            tools      : uv rust mr-boxington
             name       : 🥃 Proof · Settle
             probe      : 'true'
             shared-key : prose-probe-workspace
           - task       : py:lint
+            tools      : uv rust mr-boxington
             name       : 🪻 Prose
             shared-key : *debug-key
           - task       : wasm:lint
+            tools      : uv rust mr-boxington
             name       : 🛶 Wasm
             shared-key : prose-wasm
           - task       : wasm:smoke
+            tools      : uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
             module     : 'true'
             name       : 🪃 Browser
             shared-key : prose-wasm
           - task       : rust:upload
+            tools      : uv rust mr-boxington python ruff aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
             shared-key : prose-coverage
 
@@ -98,6 +112,7 @@ jobs:
           tools      : ${{ matrix.tools }}
 
       - name : Restore the wasm module
+        id   : wasm-module
         if   : ${{ matrix.module == 'true' }}
         uses : $/.github/actions/restore-wasm
 
@@ -105,6 +120,7 @@ jobs:
         env:
           CODECOV_TOKEN      : ${{ endsWith(matrix.task, ':upload') && secrets.CODECOV_TOKEN || '' }}
           GH_TOKEN           : ${{ github.token }}
+          PROSE_WASM_RESTORED: ${{ steps.wasm-module.outputs.cache-hit }}
           PROSE_PROOF_PROFILE: ${{ matrix.probe == 'true' && 'probe' || '' }}
           REPORT             : ${{ runner.temp }}/tasks.json
         run  : mise run -c --report-file "$REPORT" ${{ matrix.task }}

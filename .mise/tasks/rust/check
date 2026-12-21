@@ -5,4 +5,4 @@
 #USAGE flag "--rustfmt" help "Check only the Rust source"
 
 cargo fmt --all --check
-[[ ${usage_rustfmt:-false} == true ]] || mise lock --check
+[[ ${usage_rustfmt:-false} == true ]] || mise lock --check --json

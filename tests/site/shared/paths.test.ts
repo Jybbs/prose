@@ -1,8 +1,8 @@
-import fs                from 'node:fs'
-import path              from 'node:path'
+import fs from 'node:fs'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import * as paths      from '../../../site/.vitepress/lib/shared/paths'
+import * as paths from '../../../site/.vitepress/lib/shared/paths'
 import { supportTest } from '../support'
 
 const meta = import.meta.url
@@ -63,7 +63,8 @@ describe('directory helpers', () => {
     expect(paths.highlightCacheDir(meta)).toBe(path.join(root, '.cache', 'highlight'))
     expect(paths.viteCacheDir(meta)).toBe(path.join(root, '.cache', 'vite'))
     expect(paths.vitepressCacheDir(meta)).toBe(path.join(root, '.cache', 'vitepress'))
-    expect(paths.vitepressThemeDir(meta))
-      .toBe(path.join(root, 'site', 'node_modules', 'vitepress', 'dist', 'client', 'theme-default'))
+    expect(paths.vitepressThemeDir(meta)).toBe(
+      path.join(root, 'site', 'node_modules', 'vitepress', 'dist', 'client', 'theme-default')
+    )
   })
 })

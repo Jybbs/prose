@@ -1,6 +1,6 @@
-import { siteDir }    from '../../../site/.vitepress/lib/shared/paths'
-import * as version   from '../../../site/.vitepress/lib/shared/version'
-import { CRATE }      from '../corpus'
+import { siteDir } from '../../../site/.vitepress/lib/shared/paths'
+import * as version from '../../../site/.vitepress/lib/shared/version'
+import { CRATE } from '../corpus'
 import { fixtureDir } from '../support'
 
 const site = siteDir(import.meta.url)
@@ -8,21 +8,24 @@ const site = siteDir(import.meta.url)
 describe('readPackageVersions', () => {
   it('reads the pinned version of each named devDependency', () => {
     const semver = expect.stringMatching(/^\d+\.\d+\.\d+/)
-    expect(version.readPackageVersions(site, ['@resvg/resvg-js', 'satori']))
-      .toStrictEqual({ '@resvg/resvg-js': semver, satori: semver })
+    expect(version.readPackageVersions(site, ['@resvg/resvg-js', 'satori'])).toStrictEqual({
+      '@resvg/resvg-js': semver,
+      satori: semver
+    })
   })
 
   it('reads the pin of a package the manifest only overrides', () => {
-    expect(version.readPackageVersions(site, ['shiki'])).toStrictEqual({ shiki: expect.stringMatching(/^\d+\.\d+\.\d+/) })
+    expect(version.readPackageVersions(site, ['shiki'])).toStrictEqual({
+      shiki: expect.stringMatching(/^\d+\.\d+\.\d+/)
+    })
   })
 
   it.each([
-    ['throws when the manifest has no such devDependency',      'package-no-pin'],
-    ['throws when the manifest has no devDependencies at all',  'package-no-dev-deps']
+    ['throws when the manifest has no such devDependency', 'package-no-pin'],
+    ['throws when the manifest has no devDependencies at all', 'package-no-dev-deps']
   ])('%s', (_name, fixture) => {
     const dir = fixtureDir(import.meta.dirname, fixture)
-    expect(() => version.readPackageVersions(dir, ['satori']))
-      .toThrow(/devDependencies\['satori'\]/)
+    expect(() => version.readPackageVersions(dir, ['satori'])).toThrow(/devDependencies\['satori'\]/)
   })
 })
 

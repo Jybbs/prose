@@ -1,9 +1,9 @@
 import { onClickOutside } from '@vueuse/core'
-import { computed, ref }  from 'vue'
+import { computed, ref } from 'vue'
 
-import type { RenderedRule }       from '../rules/rules.data'
+import type { RenderedRule } from '../rules/rules.data'
 import type { Facet, RuleControl } from '../sandbox/config-schema.data'
-import type { ProseSandbox }       from './use-prose-sandbox'
+import type { ProseSandbox } from './use-prose-sandbox'
 
 // The shared chip-panel view over one sandbox: eligibility-filtered rules and
 // the on/off toggles plus the facet-surface open state. The panel component
@@ -11,12 +11,19 @@ import type { ProseSandbox }       from './use-prose-sandbox'
 // in, keeping the composable free of the build-time loader.
 export function useChipPanel(sandbox: ProseSandbox, cards: Record<string, RenderedRule>) {
   const {
-    eligible, facetImpact, facetValue, lengthImpact, lengthValue, lengths,
-    rules: controls, setFacet, setLength
+    eligible,
+    facetImpact,
+    facetValue,
+    lengthImpact,
+    lengthValue,
+    lengths,
+    rules: controls,
+    setFacet,
+    setLength
   } = sandbox
 
   const openSlug = ref('')
-  const panel    = ref<HTMLElement | null>(null)
+  const panel = ref<HTMLElement | null>(null)
 
   // An unprobed source (`null`) renders no tags rather than flashing the full
   // roster, whereas a probed source with nothing fired falls back to all.
@@ -72,7 +79,13 @@ export function useChipPanel(sandbox: ProseSandbox, cards: Record<string, Render
 
   // A gear click toggles its own popover, so it stays with that handler
   // rather than closing the plate first.
-  onClickOutside(panel, () => { openSlug.value = '' }, { ignore: ['[data-gear]'] })
+  onClickOutside(
+    panel,
+    () => {
+      openSlug.value = ''
+    },
+    { ignore: ['[data-gear]'] }
+  )
 
   return {
     enabledFacet,

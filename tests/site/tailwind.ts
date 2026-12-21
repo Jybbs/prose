@@ -1,8 +1,8 @@
-import fs                from 'node:fs'
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
-import path              from 'node:path'
+import path from 'node:path'
 
-import { Scanner }                      from '@tailwindcss/oxide'
+import { Scanner } from '@tailwindcss/oxide'
 import { __unstable__loadDesignSystem } from 'tailwindcss'
 
 import { themeCss } from '../../site/.vitepress/lib/shared/palette'
@@ -20,8 +20,9 @@ type DesignSystem = Awaited<ReturnType<typeof __unstable__loadDesignSystem>>
 // Names each candidate an `@source not inline()` line of the Tailwind entry
 // blocks.
 export function blockedCandidates(): Set<string> {
-  return new Set([...read(ENTRY).matchAll(/@source not inline\("([^"]+)"\)/g)]
-    .flatMap(([, names]) => names.split(/\s+/)))
+  return new Set(
+    [...read(ENTRY).matchAll(/@source not inline\("([^"]+)"\)/g)].flatMap(([, names]) => names.split(/\s+/))
+  )
 }
 
 // Loads the design system Tailwind builds from its entry and the `@theme` block
@@ -29,8 +30,8 @@ export function blockedCandidates(): Set<string> {
 // site or `node_modules`.
 export function designSystem(): Promise<DesignSystem> {
   return __unstable__loadDesignSystem(read(ENTRY) + themeCss(), {
-    base           : path.join(SITE, path.dirname(ENTRY)),
-    loadStylesheet : async (id, base) => {
+    base: path.join(SITE, path.dirname(ENTRY)),
+    loadStylesheet: async (id, base) => {
       const file = id.startsWith('.') ? path.resolve(base, id) : REQUIRE.resolve(id)
       return { base: path.dirname(file), content: await fs.promises.readFile(file, 'utf8'), path: file }
     }
@@ -43,10 +44,13 @@ export function designSystem(): Promise<DesignSystem> {
 export function generatedCss(design: DesignSystem, roots: Root[]): string {
   const applied = [] as string[]
   for (const root of roots) {
-    root.walkAtRules('apply', rule => { applied.push(...rule.params.split(/\s+/)) })
+    root.walkAtRules('apply', rule => {
+      applied.push(...rule.params.split(/\s+/))
+    })
   }
   const blocked = blockedCandidates()
-  return design.candidatesToCss([...scannedCandidates(), ...applied].filter(name => !blocked.has(name)))
+  return design
+    .candidatesToCss([...scannedCandidates(), ...applied].filter(name => !blocked.has(name)))
     .filter(Boolean)
     .join('\n')
 }

@@ -1,8 +1,12 @@
 import * as job from '../../../site/.vitepress/lib/integrations/actions-job'
-import { HELP }  from '../schema'
+import { HELP } from '../schema'
 
-const choice = (patch: Partial<job.JobChoice> = {}): job.JobChoice =>
-  ({ cache: false, format: job.DEFAULT_FORMAT, ruff: false, ...patch })
+const choice = (patch: Partial<job.JobChoice> = {}): job.JobChoice => ({
+  cache: false,
+  format: job.DEFAULT_FORMAT,
+  ruff: false,
+  ...patch
+})
 
 describe('checkCommand', () => {
   it('reads the default and the uploaded format off the formats `prose check --help` prints', () => {

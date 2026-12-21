@@ -3,8 +3,8 @@
 // a static import stays out of the shiki chunk.
 export type MagicMovePanel = typeof import('@shikijs/magic-move/vue').ShikiMagicMovePrecompiled | null
 
-const DELAY_ENTER       = 0.7
-const DELAY_LEAVE       = 0.1
+const DELAY_ENTER = 0.7
+const DELAY_LEAVE = 0.1
 const WATCHDOG_GRACE_MS = 250
 
 // `ShikiMagicMovePrecompiled` re-syncs token keys at display time with
@@ -13,14 +13,14 @@ const WATCHDOG_GRACE_MS = 250
 // zero container delay resizes the panel concurrently with the moves.
 export function magicMoveOptions(duration: number, stagger = 3) {
   return {
-    containerStyle  : false,
-    delayContainer  : 0,
-    delayEnter      : DELAY_ENTER,
-    delayLeave      : DELAY_LEAVE,
-    delayMove       : 0,
+    containerStyle: false,
+    delayContainer: 0,
+    delayEnter: DELAY_ENTER,
+    delayLeave: DELAY_LEAVE,
+    delayMove: 0,
     duration,
-    enhanceMatching : true,
-    splitTokens     : true,
+    enhanceMatching: true,
+    splitTokens: true,
     stagger
   }
 }

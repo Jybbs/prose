@@ -1,49 +1,49 @@
-import { useElementSize, useResizeObserver }                                                    from '@vueuse/core'
-import { mergeProps }                                                                           from '@zag-js/vue'
+import { useElementSize, useResizeObserver } from '@vueuse/core'
+import { mergeProps } from '@zag-js/vue'
 import { computed, defineComponent, reactive, ref, shallowRef, useId, withKeys, withModifiers } from 'vue'
-import type { CSSProperties, PropType }                                                         from 'vue'
+import type { CSSProperties, PropType } from 'vue'
 
-import { Slider }           from '../../../kit'
+import { Slider } from '../../../kit'
 import type { SliderScope } from '../../../kit'
 
 import type { LengthKnob } from '../../../lib/sandbox/config-schema.data'
-import * as rulerScale     from '../../../lib/sandbox/ruler-scale'
-import { keyHandlers }     from '../../../lib/shared/key-handlers'
+import * as rulerScale from '../../../lib/sandbox/ruler-scale'
+import { keyHandlers } from '../../../lib/shared/key-handlers'
 
-const MAX  = rulerScale.LENGTH_MAX
+const MAX = rulerScale.LENGTH_MAX
 
-const MIN  = rulerScale.LENGTH_MIN
+const MIN = rulerScale.LENGTH_MIN
 
 const SPAN = MAX - MIN
 
 const DRAG_SLOP = 3
 
-const HUES      = ['ube', 'dexter', 'whiskey'] as const
+const HUES = ['ube', 'dexter', 'whiskey'] as const
 
 const LANE_SLOP = 6
 
-const MARKS     = [MIN, 80, 130, MAX] as const
+const MARKS = [MIN, 80, 130, MAX] as const
 
 export const SandboxRuler = defineComponent({
-  name  : 'SandboxRuler',
-  props : {
-    lengths  : { required: true, type: Array as PropType<readonly LengthKnob[]> },
-    lengthOf : { required: true, type: Function as PropType<(key: string) => number> }
+  name: 'SandboxRuler',
+  props: {
+    lengths: { required: true, type: Array as PropType<readonly LengthKnob[]> },
+    lengthOf: { required: true, type: Function as PropType<(key: string) => number> }
   },
-  emits : {
-    dragging  : (key: string, hue: string) => typeof key === 'string' && typeof hue === 'string',
-    preview   : (key: string, value: number) => typeof key === 'string' && typeof value === 'number',
-    setLength : (key: string, value: number) => typeof key === 'string' && typeof value === 'number'
+  emits: {
+    dragging: (key: string, hue: string) => typeof key === 'string' && typeof hue === 'string',
+    preview: (key: string, value: number) => typeof key === 'string' && typeof value === 'number',
+    setLength: (key: string, value: number) => typeof key === 'string' && typeof value === 'number'
   },
   setup(props, { emit }) {
-    const chipEls    = shallowRef<HTMLElement[] | null>(null)
+    const chipEls = shallowRef<HTMLElement[] | null>(null)
     const chipWidths = reactive(new Map<string, number>())
-    const drag       = ref<{ key: string, start: number } | null>(null)
-    const draft      = ref('')
-    const editing    = ref('')
-    const preview    = ref<{ key: string, value: number } | null>(null)
-    const trackEl    = ref<HTMLElement | null>(null)
-    const trackId    = useId()
+    const drag = ref<{ key: string; start: number } | null>(null)
+    const draft = ref('')
+    const editing = ref('')
+    const preview = ref<{ key: string; value: number } | null>(null)
+    const trackEl = ref<HTMLElement | null>(null)
+    const trackId = useId()
 
     // A drag moves this preview alone, the config committing on release, so the
     // code and toml surfaces hold still while a stop is in hand.
@@ -61,22 +61,28 @@ export const SandboxRuler = defineComponent({
       }
     })
 
-    const tierByKey = computed(() => rulerScale.packTiers(
-      props.lengths.map(knob => ({ key: knob.key, pct: rulerScale.pctOfLength(shownValue(knob)) })),
-      trackWidth.value,
-      chipWidths
-    ))
+    const tierByKey = computed(() =>
+      rulerScale.packTiers(
+        props.lengths.map(knob => ({ key: knob.key, pct: rulerScale.pctOfLength(shownValue(knob)) })),
+        trackWidth.value,
+        chipWidths
+      )
+    )
 
     // Joins each knob's default to its value, a tether that would overlap another
     // dropping to the next lane.
-    const tethers = computed(() => rulerScale.packLanes(
-      new Map(props.lengths.map(knob => {
-        const [at, home] = [shownValue(knob), knob.default].map(rulerScale.pctOfLength) as [number, number]
-        return [knob.key, { from: Math.min(at, home), to: Math.max(at, home) }]
-      })),
-      trackWidth.value,
-      LANE_SLOP
-    ))
+    const tethers = computed(() =>
+      rulerScale.packLanes(
+        new Map(
+          props.lengths.map(knob => {
+            const [at, home] = [shownValue(knob), knob.default].map(rulerScale.pctOfLength) as [number, number]
+            return [knob.key, { from: Math.min(at, home), to: Math.max(at, home) }]
+          })
+        ),
+        trackWidth.value,
+        LANE_SLOP
+      )
+    )
 
     // The head reserves rows only for tiers in use, so it stays one row tall
     // until chips actually crowd.
@@ -87,8 +93,8 @@ export const SandboxRuler = defineComponent({
     })
 
     function beginEdit(knob: LengthKnob): void {
-      drag.value    = null
-      draft.value   = String(props.lengthOf(knob.key))
+      drag.value = null
+      draft.value = String(props.lengthOf(knob.key))
       editing.value = knob.key
     }
 
@@ -108,7 +114,7 @@ export const SandboxRuler = defineComponent({
       const held = preview.value
       if (held) emit('setLength', held.key, held.value)
       preview.value = null
-      drag.value    = null
+      drag.value = null
       emit('dragging', '', '')
     }
 
@@ -122,7 +128,7 @@ export const SandboxRuler = defineComponent({
         return
       }
       if (state.key !== knob.key) return
-      if (!preview.value && Math.abs(value - state.start) * trackWidth.value / SPAN < DRAG_SLOP) return
+      if (!preview.value && (Math.abs(value - state.start) * trackWidth.value) / SPAN < DRAG_SLOP) return
       preview.value = { key: knob.key, value }
       emit('preview', knob.key, value)
     }
@@ -145,14 +151,14 @@ export const SandboxRuler = defineComponent({
 
     function stopStyle(knob: LengthKnob): CSSProperties {
       return {
-        '--pct'  : rulerScale.pctOfLength(shownValue(knob)),
-        '--tier' : tierOf(knob.key)
+        '--pct': rulerScale.pctOfLength(shownValue(knob)),
+        '--tier': tierOf(knob.key)
       }
     }
 
     function tetherStyle(knob: LengthKnob): CSSProperties & { '--lane': number } {
       const { from, lane, to } = tethers.value.get(knob.key)!
-      return { '--lane': lane, 'left': `${from}%`, 'width': `${to - from}%` }
+      return { '--lane': lane, left: `${from}%`, width: `${to - from}%` }
     }
 
     function tierOf(key: string): number {
@@ -185,7 +191,7 @@ export const SandboxRuler = defineComponent({
               class="sandbox-ruler-default diamond-tilt absolute transition-top size-6 bg-bg-soft"
               data-hue={hueOf(index)}
               key={`default-${knob.key}`}
-              style={{ '--lane': tetherStyle(knob)['--lane'], 'left': `${rulerScale.pctOfLength(knob.default)}%` }}
+              style={{ '--lane': tetherStyle(knob)['--lane'], left: `${rulerScale.pctOfLength(knob.default)}%` }}
             />
           ))}
           {MARKS.map(mark => (
@@ -194,7 +200,9 @@ export const SandboxRuler = defineComponent({
               class="sandbox-ruler-num absolute transition-top text-text-3 font-mono text-0-6rem leading-none"
               key={mark}
               style={{ left: `${rulerScale.pctOfLength(mark)}%` }}
-            >{mark}</span>
+            >
+              {mark}
+            </span>
           ))}
           {props.lengths.map((knob, index) => (
             <Slider
@@ -214,8 +222,8 @@ export const SandboxRuler = defineComponent({
                     data-changed={shownValue(knob) !== knob.default || null}
                     data-hue={hueOf(index)}
                     {...mergeProps(editing.value === knob.key ? {} : thumb, {
-                      onPointercancel : dragEnd,
-                      onPointerdown   : (event: PointerEvent) => dragStart(hueOf(index), knob, event)
+                      onPointercancel: dragEnd,
+                      onPointerdown: (event: PointerEvent) => dragStart(hueOf(index), knob, event)
                     })}
                     data-dragging={drag.value?.key === knob.key || null}
                     style={stopStyle(knob)}
@@ -224,30 +232,35 @@ export const SandboxRuler = defineComponent({
                       aria-hidden="true"
                       class="sandbox-ruler-marker -left-5 transition-top before:absolute before:inset-x-4 before:inset-y-0 before:transition-colors before:bg-text-2 group-hover:before:bg-text-1 group-focus-visible:before:bg-text-1 group-data-dragging:before:bg-text-1 absolute w-10"
                     />
-                    {editing.value !== knob.key
-                      ? (
-                        <span
-                          class="sandbox-ruler-chip clamp-to-pct ruler-chip left-0 group-focus-visible:focus-ring group-focus-visible:outline-offset-1 group-hover:border-text-2 group-data-dragging:border-text-2 absolute z-1 py-0"
-                          data-key={knob.key}
-                          onDblclick={() => beginEdit(knob)}
-                          ref={chipEls}
-                          ref_for
-                        >
-                          <span class="font-mono text-meta tracking-0-05em text-text-2 uppercase">{knob.label}</span>
-                          <span class="font-mono text-0-68rem text-text-1 tabular-nums transition-colors group-data-changed:text-knob-figure">{shownValue(knob)}</span>
+                    {editing.value !== knob.key ? (
+                      <span
+                        class="sandbox-ruler-chip clamp-to-pct ruler-chip left-0 group-focus-visible:focus-ring group-focus-visible:outline-offset-1 group-hover:border-text-2 group-data-dragging:border-text-2 absolute z-1 py-0"
+                        data-key={knob.key}
+                        onDblclick={() => beginEdit(knob)}
+                        ref={chipEls}
+                        ref_for
+                      >
+                        <span class="font-mono text-meta tracking-0-05em text-text-2 uppercase">{knob.label}</span>
+                        <span class="font-mono text-0-68rem text-text-1 tabular-nums transition-colors group-data-changed:text-knob-figure">
+                          {shownValue(knob)}
                         </span>
-                      )
-                      : (
+                      </span>
+                    ) : (
                       <input
                         aria-label={`${knob.label} line length`}
                         class="sandbox-ruler-chip clamp-to-pct sandbox-ruler-chip-input left-0 panel-number w-3-4rem cursor-text px-5 font-mono text-0-68rem text-text-1 select-text focus-visible:-outline-offset-1 group-hover:border-text-2 group-data-dragging:border-text-2 absolute z-1 inline-flex gap-0-4rem items-center py-0 border-1 border-divider rounded-sm bg-bg leading-none whitespace-nowrap"
                         max={MAX}
                         min={MIN}
                         onBlur={() => commitEdit(knob)}
-                        onInput={event => { draft.value = (event.target as HTMLInputElement).value }}
+                        onInput={event => {
+                          draft.value = (event.target as HTMLInputElement).value
+                        }}
                         onKeydown={keyHandlers(
                           event => event.stopPropagation(),
-                          withKeys(withModifiers(() => commitEdit(knob), ['prevent']), ['enter']),
+                          withKeys(
+                            withModifiers(() => commitEdit(knob), ['prevent']),
+                            ['enter']
+                          ),
                           withKeys(cancelEdit, ['esc'])
                         )}
                         ref={focusInput}

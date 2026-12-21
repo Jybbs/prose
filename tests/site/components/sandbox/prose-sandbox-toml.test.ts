@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
-import { nextTick, ref }                     from 'vue'
+import { nextTick, ref } from 'vue'
 
-import { ProseSandboxToml }                 from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
-import type { ProseSandbox }                from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
+import { ProseSandboxToml } from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxToml'
+import type { ProseSandbox } from '../../../../site/.vitepress/lib/composables/use-prose-sandbox'
 import { AXE_TIMEOUT_MS, expectAccessible } from '../../axe'
-import { domTest, fakeSandbox, isHidden }   from '../../dom'
+import { domTest, fakeSandbox, isHidden } from '../../dom'
 
 vi.mock('../../../../site/.vitepress/lib/shared/highlight', () => import('../../highlight-stub'))
 
@@ -27,10 +27,12 @@ const mountToml = async (sandbox: ProseSandbox) => {
 }
 
 describe('ProseSandboxToml', () => {
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   domTest('marks the row and counts the key a notice names', async () => {
-    const notice  = 'warning: unknown key `no-such-key` in [tool.prose]'
+    const notice = 'warning: unknown key `no-such-key` in [tool.prose]'
     const sandbox = tomlSandbox('code-line-length = 88\nno-such-key = 1', [notice])
     const wrapper = await mountToml(sandbox)
 
@@ -40,23 +42,31 @@ describe('ProseSandboxToml', () => {
     expect(wrapper.find('.code-panel-warning').exists()).toBe(false)
   })
 
-  domTest('names a filled display by its content and describes the action', async () => {
-    const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
-    const display = wrapper.get('.sandbox-toml-display')
+  domTest(
+    'names a filled display by its content and describes the action',
+    async () => {
+      const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))
+      const display = wrapper.get('.sandbox-toml-display')
 
-    expect(display.attributes('aria-label')).toBeUndefined()
-    expect(display.attributes('aria-description')).toBe('Edit the configuration')
-    await expectAccessible(display.element.outerHTML)
-  }, AXE_TIMEOUT_MS)
+      expect(display.attributes('aria-label')).toBeUndefined()
+      expect(display.attributes('aria-description')).toBe('Edit the configuration')
+      await expectAccessible(display.element.outerHTML)
+    },
+    AXE_TIMEOUT_MS
+  )
 
-  domTest('names an empty display by its action', async () => {
-    const wrapper = await mountToml(tomlSandbox(''))
-    const display = wrapper.get('.sandbox-toml-display')
+  domTest(
+    'names an empty display by its action',
+    async () => {
+      const wrapper = await mountToml(tomlSandbox(''))
+      const display = wrapper.get('.sandbox-toml-display')
 
-    expect(display.attributes('aria-label')).toBe('Edit the configuration')
-    expect(display.attributes('aria-description')).toBeUndefined()
-    await expectAccessible(display.element.outerHTML)
-  }, AXE_TIMEOUT_MS)
+      expect(display.attributes('aria-label')).toBe('Edit the configuration')
+      expect(display.attributes('aria-description')).toBeUndefined()
+      await expectAccessible(display.element.outerHTML)
+    },
+    AXE_TIMEOUT_MS
+  )
 
   domTest('opens the editor on Enter', async () => {
     const wrapper = await mountToml(tomlSandbox('code-line-length = 88'))

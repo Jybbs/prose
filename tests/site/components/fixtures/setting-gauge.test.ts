@@ -8,7 +8,7 @@ const GAUGE = { default: 2, outputs: ['<pre>a</pre>', '<pre>b</pre>'], setting: 
 describe('SettingGauge', () => {
   it('steps the setting from the keyboard and reports the new value', async () => {
     const wrapper = mount(SettingGauge, { props: { gauge: GAUGE, modelValue: 2 } })
-    const stop    = wrapper.get('.fixture-gauge-stop')
+    const stop = wrapper.get('.fixture-gauge-stop')
     await stop.trigger('focusin')
     await stop.trigger('keydown', { key: 'ArrowRight' })
     await stop.trigger('keydown', { key: 'End' })
@@ -17,6 +17,10 @@ describe('SettingGauge', () => {
 
   it('marks the zero, the default, and the last value under the track', () => {
     const nums = mount(SettingGauge, { props: { gauge: GAUGE, modelValue: 0 } }).findAll('.fixture-gauge-num')
-    expect(nums.map(num => [num.text(), num.attributes('data-end')])).toStrictEqual([['0', 'start'], ['2', undefined], ['4', 'end']])
+    expect(nums.map(num => [num.text(), num.attributes('data-end')])).toStrictEqual([
+      ['0', 'start'],
+      ['2', undefined],
+      ['4', 'end']
+    ])
   })
 })

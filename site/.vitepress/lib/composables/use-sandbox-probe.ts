@@ -1,15 +1,15 @@
 import { promiseTimeout, tryOnScopeDispose } from '@vueuse/core'
-import { ref }                               from 'vue'
+import { ref } from 'vue'
 
-import type * as configSchema          from '../sandbox/config-schema.data'
+import type * as configSchema from '../sandbox/config-schema.data'
 import type { ProseFormat, ProseWasm } from '../sandbox/load-module'
-import * as probe                      from '../sandbox/probe'
-import { nextPaint }                   from '../../kit/drawing/paint'
+import * as probe from '../sandbox/probe'
+import { nextPaint } from '../../kit/drawing/paint'
 
 type SourceProbe = {
-  eligible     : readonly string[]
-  facetImpact  : Record<string, readonly string[]>
-  lengthImpact : readonly string[]
+  eligible: readonly string[]
+  facetImpact: Record<string, readonly string[]>
+  lengthImpact: readonly string[]
 }
 
 const EMPTY_PROBE: SourceProbe = { eligible: [], facetImpact: {}, lengthImpact: [] }
@@ -18,8 +18,8 @@ const EMPTY_PROBE: SourceProbe = { eligible: [], facetImpact: {}, lengthImpact: 
 // snippet, and each eligible rule's sub-facets are probed against that
 // default-run baseline so the panel can hide the knobs that cannot affect it.
 export function useSandboxProbe(schema: configSchema.SandboxSchema) {
-  const eligible     = ref<readonly string[] | null>(null)
-  const facetImpact  = ref<Record<string, readonly string[]>>({})
+  const eligible = ref<readonly string[] | null>(null)
+  const facetImpact = ref<Record<string, readonly string[]>>({})
   const lengthImpact = ref<readonly string[] | null>(null)
 
   const probed = new Map<string, SourceProbe>()
@@ -28,13 +28,15 @@ export function useSandboxProbe(schema: configSchema.SandboxSchema) {
 
   // A stopped scope abandons any adoption or probe still pending, the same
   // way a new source does.
-  tryOnScopeDispose(() => { probedSource = '\0' })
+  tryOnScopeDispose(() => {
+    probedSource = '\0'
+  })
 
   // A null result is the unprobed sentinel the panel renders as "still
   // probing", so the three refs always move together.
   function apply(result: SourceProbe | null): void {
-    eligible.value     = result?.eligible     ?? null
-    facetImpact.value  = result?.facetImpact  ?? {}
+    eligible.value = result?.eligible ?? null
+    facetImpact.value = result?.facetImpact ?? {}
     lengthImpact.value = result?.lengthImpact ?? null
   }
 
@@ -67,9 +69,9 @@ export function useSandboxProbe(schema: configSchema.SandboxSchema) {
       await promiseTimeout(0)
       if (probedSource !== target) return
       impact[rule.slug] = rule.facets
-        .filter(facet =>
-          facet.key !== 'enabled' &&
-          probe.facetHasImpact(baseline, facet, current.format, rule.slug, target))
+        .filter(
+          facet => facet.key !== 'enabled' && probe.facetHasImpact(baseline, facet, current.format, rule.slug, target)
+        )
         .map(facet => facet.key)
       facetImpact.value = { ...impact }
     }

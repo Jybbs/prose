@@ -6,5 +6,6 @@
 #MISE outputs     = ["public/readme/*.gif"]
 #MISE sources     = ["@group:crate", "@group:site", "!public/readme/*"]
 
-playwright install --only-shell chromium
-bun .vitepress/lib/readme/record.ts
+source "$MISE_PROJECT_ROOT/.mise/lib/browsers.bash"
+install_browsers chromium
+bun --no-orphans .vitepress/lib/readme/record.ts

@@ -1,25 +1,25 @@
-import { useData }                   from 'vitepress'
+import { useData } from 'vitepress'
 import { computed, defineComponent } from 'vue'
 
 import { CompositionCards } from './CompositionCards'
-import { RuleCardList }     from './RuleCardList'
-import { RuleConfigTable }  from './RuleConfigTable'
-import { RuleFixtures }     from './RuleFixtures'
-import { DocHeading }       from '../../../kit'
-import { Fixture }          from '../fixtures/Fixture'
+import { RuleCardList } from './RuleCardList'
+import { RuleConfigTable } from './RuleConfigTable'
+import { RuleFixtures } from './RuleFixtures'
+import { DocHeading } from '../../../kit'
+import { Fixture } from '../fixtures/Fixture'
 
 import { fixturesForRule, pageCompositionCases } from '../../../lib/rules/rule-view'
 
 export const RuleLayout = defineComponent({
-  name  : 'RuleLayout',
-  props : {
-    rule : { required: true, type: String }
+  name: 'RuleLayout',
+  props: {
+    rule: { required: true, type: String }
   },
   setup(props, { slots }) {
     const { frontmatter } = useData()
 
     const canonical = fixturesForRule(props.rule).canonical
-    const composes  = computed(() => pageCompositionCases(frontmatter.value, props.rule).length > 0)
+    const composes = computed(() => pageCompositionCases(frontmatter.value, props.rule).length > 0)
 
     return () => (
       <>

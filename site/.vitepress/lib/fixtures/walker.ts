@@ -1,37 +1,37 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import { parseToml }     from '../shared/toml.ts'
-import { tomlText }      from '../shared/toml-text.ts'
-import { fixtureId }     from './entry.ts'
+import { parseToml } from '../shared/toml.ts'
+import { tomlText } from '../shared/toml-text.ts'
+import { fixtureId } from './entry.ts'
 import * as lintFindings from './lint-findings.ts'
 
 // The `config.toml` a case carries beside its input, with the harness table
 // naming the rules a composition case runs.
 export type CaseConfig = Record<string, unknown> & {
-  harness ?: { rules?: readonly string[] }
-  rules   ?: Record<string, unknown>
+  harness?: { rules?: readonly string[] }
+  rules?: Record<string, unknown>
 }
 
 export const CONFIG_FILE = 'config.toml'
-export const INPUT_FILE  = 'input.py'
+export const INPUT_FILE = 'input.py'
 
-const META_FILE     = 'meta.toml'
+const META_FILE = 'meta.toml'
 const SNAPSHOT_FILE = snapshotPath(INPUT_FILE)
 
 interface FixtureDocs {
-  canonical   ?: boolean
-  description ?: string
-  previewable ?: boolean
-  sandbox     ?: boolean
-  title       ?: string
+  canonical?: boolean
+  description?: string
+  previewable?: boolean
+  sandbox?: boolean
+  title?: string
 }
 
 interface FixtureWalkEntry {
-  caseName  : string
-  id        : string
-  inputPath : string
-  rule      : string
+  caseName: string
+  id: string
+  inputPath: string
+  rule: string
 }
 
 export function corpusLintFindings(fixturesRoot: string): Map<string, lintFindings.LintFinding[]> {
@@ -70,7 +70,7 @@ export function overrideToml(config: Record<string, unknown>): string {
 // none.
 export function readCaseConfig(inputPath: string): CaseConfig {
   const configPath = path.join(path.dirname(inputPath), CONFIG_FILE)
-  return fs.existsSync(configPath) ? parseToml(configPath) as CaseConfig : {}
+  return fs.existsSync(configPath) ? (parseToml(configPath) as CaseConfig) : {}
 }
 
 // Reads the configuration a case overrides beside its input, empty where the
@@ -90,7 +90,8 @@ export function snapshotPath(inputPath: string): string {
 }
 
 export function subdirNames(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true })
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
     .filter(d => d.isDirectory())
     .map(d => d.name)
     .sort()

@@ -68,7 +68,7 @@ pub fn format(config_toml: &str, source: &str, settle: bool) -> Result<JsValue, 
 }
 
 /// Panics unconditionally.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "smoke"))]
 #[wasm_bindgen]
 pub fn panic_for_test() {
     panic!("prose_wasm smoke-test panic");

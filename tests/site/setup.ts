@@ -1,5 +1,5 @@
 import { disableAutoUnmount, enableAutoUnmount } from '@vue/test-utils'
-import { disposeMdItInstance }                   from 'vitepress'
+import { disposeMdItInstance } from 'vitepress'
 
 // Without isolation a worker keeps every module a mocking file evaluated, the
 // auto-unmount hook, the VitePress renderer, and a file's last spies and stubs

@@ -1,34 +1,38 @@
 import type {
-  LandingTypingDemoEntry, LandingTypingDemoResetRow
+  LandingTypingDemoEntry,
+  LandingTypingDemoResetRow
 } from '../../../site/.vitepress/lib/landing/typing-demo'
 import * as stateMachine from '../../../site/.vitepress/lib/landing/typing-state-machine'
 
 const ENTRIES: readonly LandingTypingDemoEntry[] = [
   { anchor: 'a = ', from: 'false', kind: 'edit', slug: 'a', to: 'true' },
-  { anchor: 'b = ', from: 'no',    kind: 'edit', slug: 'b', to: 'yes'  }
+  { anchor: 'b = ', from: 'no', kind: 'edit', slug: 'b', to: 'yes' }
 ]
 
 const RESET_ROWS: readonly LandingTypingDemoResetRow[] = [
   { anchor: 'a = ', end: 'true', prelude: 'false' },
-  { anchor: 'b = ', end: 'yes',  prelude: 'no'    }
+  { anchor: 'b = ', end: 'yes', prelude: 'no' }
 ]
 
 interface Harness {
-  machine : ReturnType<typeof stateMachine.createTypingMachine>
-  phases  : stateMachine.MachineState['phase'][]
-  reduced : { value: boolean }
-  states  : stateMachine.MachineState[]
+  machine: ReturnType<typeof stateMachine.createTypingMachine>
+  phases: stateMachine.MachineState['phase'][]
+  reduced: { value: boolean }
+  states: stateMachine.MachineState[]
 }
 
 const harness = (): Harness => {
-  const phases  : stateMachine.MachineState['phase'][] = []
-  const states  : stateMachine.MachineState[]          = []
+  const phases: stateMachine.MachineState['phase'][] = []
+  const states: stateMachine.MachineState[] = []
   const reduced = { value: false }
   const machine = stateMachine.createTypingMachine({
-    entries       : ENTRIES,
-    onChange      : state => { phases.push(state.phase); states.push({ ...state }) },
-    reducedMotion : () => reduced.value,
-    resetRows     : RESET_ROWS
+    entries: ENTRIES,
+    onChange: state => {
+      phases.push(state.phase)
+      states.push({ ...state })
+    },
+    reducedMotion: () => reduced.value,
+    resetRows: RESET_ROWS
   })
   return { machine, phases, reduced, states }
 }
@@ -43,8 +47,14 @@ afterEach(() => {
 
 describe('createTypingMachine', () => {
   it.each([
-    'editBackspacing', 'editTyping', 'holdAfterTyped', 'holdBetweenEdits',
-    'holdAtEnd', 'resetBackspacing', 'resetTyping', 'holdAfterReset'
+    'editBackspacing',
+    'editTyping',
+    'holdAfterTyped',
+    'holdBetweenEdits',
+    'holdAtEnd',
+    'resetBackspacing',
+    'resetTyping',
+    'holdAfterReset'
   ] satisfies stateMachine.Phase[])('reaches %s in one full loop', phase => {
     const { machine, phases } = harness()
     machine.boot()
@@ -80,10 +90,10 @@ describe('createTypingMachine', () => {
     const { machine, states } = harness()
     machine.freezeAtEnd()
     expect(states.at(-1)).toStrictEqual({
-      editProgress     : 3,
-      entryIndex       : 1,
-      phase            : 'reducedMotion',
-      pythonStateIndex : 2
+      editProgress: 3,
+      entryIndex: 1,
+      phase: 'reducedMotion',
+      pythonStateIndex: 2
     })
   })
 

@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { nextTick, ref, shallowRef } from 'vue'
 
-import { useGlideWash }                 from '../../../site/.vitepress/lib/composables/use-glide-wash'
+import { useGlideWash } from '../../../site/.vitepress/lib/composables/use-glide-wash'
 import { domTest, mountSetup, stubRect } from '../dom'
 
 // Builds a grid holding a wash and two tiles, the second of them active.
 function gridOf() {
   const grid = document.createElement('div')
-  grid.innerHTML = '<span class="wash"></span><a class="tile" data-layer="base"></a><a class="tile is-active" data-layer="analysis"></a>'
+  grid.innerHTML =
+    '<span class="wash"></span><a class="tile" data-layer="base"></a><a class="tile is-active" data-layer="analysis"></a>'
   document.body.replaceChildren(grid)
   stubRect(grid, { left: 10, top: 20, width: 400 })
   const [first, second] = grid.querySelectorAll<HTMLElement>('.tile')
@@ -42,7 +43,7 @@ describe('useGlideWash', () => {
     expect(snapped).not.toHaveBeenCalled()
   })
 
-  domTest('snaps the wash again once the grid\'s width changes', async ({ resizeObserver }) => {
+  domTest("snaps the wash again once the grid's width changes", async ({ resizeObserver }) => {
     const { grid, wash } = gridOf()
     mountSetup(() => useGlideWash(shallowRef(grid), shallowRef(wash), '.is-active', ref(0)))
     stubRect(grid, { left: 10, top: 20, width: 300 })

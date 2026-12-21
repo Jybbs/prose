@@ -1,20 +1,19 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { converter, formatHex, interpolate, parse, wcagContrast } from 'culori'
-import { parse as parseCss, type AtRule }                         from 'postcss'
-import githubDark                                                 from 'shiki/themes/github-dark.mjs'
-import githubLight                                                from 'shiki/themes/github-light.mjs'
+import { parse as parseCss, type AtRule } from 'postcss'
+import githubDark from 'shiki/themes/github-dark.mjs'
+import githubLight from 'shiki/themes/github-light.mjs'
 
 import { SHIKI_COLOR_REPLACEMENTS } from '../../../site/.vitepress/lib/shared/constants'
-import * as palette                from '../../../site/.vitepress/lib/shared/palette'
-import * as support                from '../support'
+import * as palette from '../../../site/.vitepress/lib/shared/palette'
+import * as support from '../support'
 
 const lightness = (hex: string): number => converter('oklch')(parse(hex))!.l
 
 // Mixes `share` percent of `hue` toward black the way `oklchMix` in the palette does.
-const darker = (hue: string, share: number): string =>
-  formatHex(interpolate([hue, 'black'], 'oklch')(share / 100))
+const darker = (hue: string, share: number): string => formatHex(interpolate([hue, 'black'], 'oklch')(share / 100))
 
 // Mixes `share` percent of `hue` into `base` the way `color-mix(in srgb)` does.
 const over = (base: string, hue: string, share: number): string =>
@@ -25,7 +24,7 @@ function declarations(): Map<string, [string, string][]> {
   const blocks = new Map<string, [string, string][]>()
   parseCss(palette.paletteCss()).walkDecls(decl => {
     const selector = (decl.parent as { selector: string }).selector
-    blocks.set(selector, [...blocks.get(selector) ?? [], [decl.prop, decl.value]])
+    blocks.set(selector, [...(blocks.get(selector) ?? []), [decl.prop, decl.value]])
   })
   return blocks
 }
@@ -33,32 +32,45 @@ function declarations(): Map<string, [string, string][]> {
 describe('paletteCss', () => {
   const blocks = declarations()
 
-  it('writes the shades under :root and .dark, beside each family\'s accents', () => {
-    expect([...blocks.keys()]).toStrictEqual([':root', '.dark', ...Object.keys(palette.FAMILIES).map(family =>
-      `[data-family="${family}"],\n[data-popup="rule-card"]:has(.rule-card[data-family="${family}"])`)])
-    expect(blocks.get('.dark')!.map(([prop]) => prop))
-      .toStrictEqual(Object.keys(palette.SCHEME_SHADES.dark).map(name => `--prose-shade-${name}`))
+  it("writes the shades under :root and .dark, beside each family's accents", () => {
+    expect([...blocks.keys()]).toStrictEqual([
+      ':root',
+      '.dark',
+      ...Object.keys(palette.FAMILIES).map(
+        family => `[data-family="${family}"],\n[data-popup="rule-card"]:has(.rule-card[data-family="${family}"])`
+      )
+    ])
+    expect(blocks.get('.dark')!.map(([prop]) => prop)).toStrictEqual(
+      Object.keys(palette.SCHEME_SHADES.dark).map(name => `--prose-shade-${name}`)
+    )
   })
 
   it.each([...blocks.get(':root')!, ...blocks.get('.dark')!])('%s is a concrete hex', (_name, value) => {
     expect(formatHex(parse(value))).toBe(value)
   })
 
-  it.each([
-    '--prose-shade-alignment-chip-45',
-    '--prose-shade-text-3-code-35',
-    '--prose-shiki-dark-bg'
-  ])('emits %s under its group prefix', name => {
-    expect(blocks.get(':root')!.map(([prop]) => prop)).toContain(name)
-  })
+  it.each(['--prose-shade-alignment-chip-45', '--prose-shade-text-3-code-35', '--prose-shiki-dark-bg'])(
+    'emits %s under its group prefix',
+    name => {
+      expect(blocks.get(':root')!.map(([prop]) => prop)).toContain(name)
+    }
+  )
 })
 
 describe('themeCss', () => {
-  const root   = parseCss(palette.themeCss())
+  const root = parseCss(palette.themeCss())
   const colors = new Map<string, string>()
-  const dark   = new Map<string, string>()
-  root.walkAtRules('theme', theme => { theme.walkDecls(decl => { colors.set(decl.prop, decl.value) }) })
-  root.walkAtRules('layer', layer => { layer.walkDecls(decl => { dark.set(decl.prop, decl.value) }) })
+  const dark = new Map<string, string>()
+  root.walkAtRules('theme', theme => {
+    theme.walkDecls(decl => {
+      colors.set(decl.prop, decl.value)
+    })
+  })
+  root.walkAtRules('layer', layer => {
+    layer.walkDecls(decl => {
+      dark.set(decl.prop, decl.value)
+    })
+  })
 
   it('declares the colors in a `@theme static` block and the dark roles in the theme layer', () => {
     expect(root.nodes.map(node => (node as AtRule).params)).toStrictEqual(['static', 'theme'])
@@ -70,10 +82,10 @@ describe('themeCss', () => {
   })
 
   it.each([
-    ['--color-family-cli',    palette.FAMILIES.cli],
-    ['--color-link',          palette.SCHEME_ROLES.light.link],
+    ['--color-family-cli', palette.FAMILIES.cli],
+    ['--color-link', palette.SCHEME_ROLES.light.link],
     ['--color-section-guide', palette.SECTIONS.guide],
-    ['--color-ube',           palette.PALETTE.ube]
+    ['--color-ube', palette.PALETTE.ube]
   ])('declares %s from its source', (name, hex) => {
     expect(colors.get(name)).toBe(hex)
   })
@@ -85,10 +97,10 @@ describe('PALETTE', () => {
   })
 
   it.each([
-    ['ube-deep',  'darker'],
+    ['ube-deep', 'darker'],
     ['ube-night', 'darker'],
-    ['ube-mid',   'lighter'],
-    ['ube-pale',  'lighter']
+    ['ube-mid', 'lighter'],
+    ['ube-pale', 'lighter']
   ] as const)('mixes %s %s than the base hue', (shade, direction) => {
     const delta = lightness(palette.PALETTE[shade]) - lightness(palette.PALETTE.ube)
     expect(direction === 'darker' ? delta : -delta).toBeLessThan(0)
@@ -96,12 +108,12 @@ describe('PALETTE', () => {
 })
 
 describe('GROUNDS', () => {
-  it.each([['dark', '.dark'], ['light', ':root']] as const)(
-    'reads the %s page ground VitePress declares',
-    (scheme, selector) => {
-      expect(palette.GROUNDS.page[scheme]).toBe(support.vitepressVar('--vp-c-bg', selector))
-    }
-  )
+  it.each([
+    ['dark', '.dark'],
+    ['light', ':root']
+  ] as const)('reads the %s page ground VitePress declares', (scheme, selector) => {
+    expect(palette.GROUNDS.page[scheme]).toBe(support.vitepressVar('--vp-c-bg', selector))
+  })
 
   it('reads the dark code ground the github-dark theme sets', () => {
     expect(palette.GROUNDS.code.dark).toBe(githubDark.colors?.['editor.background'])
@@ -121,16 +133,21 @@ describe('GROUNDS', () => {
 })
 
 describe('VITEPRESS', () => {
-  it.each(palette.SCHEMES.flatMap(scheme => (['bg-alt', 'text-1', 'text-2', 'text-3'] as const).map(name => [scheme, name] as const)))(
-    'reads the %s %s VitePress declares',
-    (scheme, name) => {
-      expect(palette.VITEPRESS[name][scheme]).toBe(support.vitepressVar(`--vp-c-${name}`, scheme === 'dark' ? '.dark' : ':root'))
-    }
-  )
+  it.each(
+    palette.SCHEMES.flatMap(scheme =>
+      (['bg-alt', 'text-1', 'text-2', 'text-3'] as const).map(name => [scheme, name] as const)
+    )
+  )('reads the %s %s VitePress declares', (scheme, name) => {
+    expect(palette.VITEPRESS[name][scheme]).toBe(
+      support.vitepressVar(`--vp-c-${name}`, scheme === 'dark' ? '.dark' : ':root')
+    )
+  })
 
   it.each(palette.SCHEMES)('lays the %s gray-soft ground over the page at its alpha', scheme => {
-    const [r, g, b, alpha] = support.vitepressVar('--vp-c-gray-soft', scheme === 'dark' ? '.dark' : ':root')
-      .match(/[\d.]+/g)!.map(Number) as [number, number, number, number]
+    const [r, g, b, alpha] = support
+      .vitepressVar('--vp-c-gray-soft', scheme === 'dark' ? '.dark' : ':root')
+      .match(/[\d.]+/g)!
+      .map(Number) as [number, number, number, number]
     const hue = formatHex({ b: b / 255, g: g / 255, mode: 'rgb', r: r / 255 })
     expect(palette.VITEPRESS['gray-soft'][scheme]).toBe(over(palette.GROUNDS.page[scheme], hue, alpha * 100))
   })
@@ -138,7 +155,7 @@ describe('VITEPRESS', () => {
 
 describe('shadeReading', () => {
   const { apricot, toronto } = palette.PALETTE
-  const { page, soft }       = palette.GROUNDS
+  const { page, soft } = palette.GROUNDS
 
   it('returns the hue itself where it already reads at the ratio', () => {
     expect(palette.shadeReading(page.dark, apricot, 3)).toBe(apricot)
@@ -164,23 +181,22 @@ describe('shadeReading', () => {
 
 describe('SCHEME_ROLES', () => {
   it.each(palette.SCHEMES)('reads the %s link at 4.5:1 on the page', scheme => {
-    expect(wcagContrast(palette.SCHEME_ROLES[scheme].link!, palette.GROUNDS.page[scheme]))
-      .toBeGreaterThanOrEqual(4.5)
+    expect(wcagContrast(palette.SCHEME_ROLES[scheme].link!, palette.GROUNDS.page[scheme])).toBeGreaterThanOrEqual(4.5)
   })
 
-  it.each([['light', 9.7], ['dark', 10.1]] as const)(
-    'reads the %s aside ink near %d:1 on the page, below the body text',
-    (scheme, ratio) => {
-      const page  = palette.GROUNDS.page[scheme]
-      const aside = wcagContrast(palette.SCHEME_ROLES[scheme].aside!, page)
-      expect(aside).toBeCloseTo(ratio, 1)
-      expect(aside).toBeLessThan(wcagContrast(palette.VITEPRESS['text-1'][scheme], page))
-    }
-  )
+  it.each([
+    ['light', 9.7],
+    ['dark', 10.1]
+  ] as const)('reads the %s aside ink near %d:1 on the page, below the body text', (scheme, ratio) => {
+    const page = palette.GROUNDS.page[scheme]
+    const aside = wcagContrast(palette.SCHEME_ROLES[scheme].aside!, page)
+    expect(aside).toBeCloseTo(ratio, 1)
+    expect(aside).toBeLessThan(wcagContrast(palette.VITEPRESS['text-1'][scheme], page))
+  })
 
-  it.each(palette.SCHEMES)('turns the %s gray code ground to Ube\'s hue at nearly its lightness', scheme => {
+  it.each(palette.SCHEMES)("turns the %s gray code ground to Ube's hue at nearly its lightness", scheme => {
     const toOklch = converter('oklch')
-    const ground  = toOklch(palette.SCHEME_ROLES[scheme]['code-ground'])!
+    const ground = toOklch(palette.SCHEME_ROLES[scheme]['code-ground'])!
     expect(Math.abs(ground.h! - toOklch(palette.PALETTE.ube)!.h!)).toBeLessThan(2)
     expect(ground.l).toBeCloseTo(toOklch(palette.VITEPRESS['gray-soft'][scheme])!.l, 1)
   })
@@ -189,47 +205,51 @@ describe('SCHEME_ROLES', () => {
 describe('SCHEME_SHADES', () => {
   const chip = (scheme: palette.Scheme) => over(palette.GROUNDS.page[scheme], palette.VITEPRESS['text-1'][scheme], 5)
 
-  it.each(palette.SCHEMES.flatMap(scheme => Object.entries(palette.SCHEME_SHADES[scheme]).map(([name, hex]) => [scheme, name, hex] as const)))(
-    'reads the %s %s at its ratio on its ground',
-    (scheme, name, hex) => {
-      const [, ground, digits] = /-(any|card|chip|code|page|selected|soft|wash)-(\d+)$/.exec(name)!
-      const grounds = {
-        any  : [palette.GROUNDS.page[scheme], palette.GROUNDS.soft[scheme], palette.GROUNDS.code[scheme]],
-        card : [palette.GROUNDS.page[scheme], palette.GROUNDS.soft[scheme]],
-        chip : [chip(scheme)],
-        code : [palette.GROUNDS.code[scheme]],
-        page : [palette.GROUNDS.page[scheme]],
-        selected : [over(palette.GROUNDS.page[scheme], palette.PALETTE.ube, 12)],
-        soft : [palette.GROUNDS.soft[scheme]],
-        wash : [over(palette.GROUNDS.page[scheme], palette.VITEPRESS['bg-alt'][scheme], 30)]
-      }[ground!]!
-      const ratio = Number(digits) / 10
-      expect(grounds.filter(each => wcagContrast(hex, each) < ratio)).toStrictEqual([])
-    }
-  )
+  it.each(
+    palette.SCHEMES.flatMap(scheme =>
+      Object.entries(palette.SCHEME_SHADES[scheme]).map(([name, hex]) => [scheme, name, hex] as const)
+    )
+  )('reads the %s %s at its ratio on its ground', (scheme, name, hex) => {
+    const [, ground, digits] = /-(any|card|chip|code|page|selected|soft|wash)-(\d+)$/.exec(name)!
+    const grounds = {
+      any: [palette.GROUNDS.page[scheme], palette.GROUNDS.soft[scheme], palette.GROUNDS.code[scheme]],
+      card: [palette.GROUNDS.page[scheme], palette.GROUNDS.soft[scheme]],
+      chip: [chip(scheme)],
+      code: [palette.GROUNDS.code[scheme]],
+      page: [palette.GROUNDS.page[scheme]],
+      selected: [over(palette.GROUNDS.page[scheme], palette.PALETTE.ube, 12)],
+      soft: [palette.GROUNDS.soft[scheme]],
+      wash: [over(palette.GROUNDS.page[scheme], palette.VITEPRESS['bg-alt'][scheme], 30)]
+    }[ground!]!
+    const ratio = Number(digits) / 10
+    expect(grounds.filter(each => wcagContrast(hex, each) < ratio)).toStrictEqual([])
+  })
 
   it.each(Object.keys(palette.FAMILIES))('shades %s on every ground a nib or an edge reads on', family => {
-    expect(Object.keys(palette.SCHEME_SHADES.light)).toStrictEqual(expect.arrayContaining(
-      ['card', 'chip', 'page', 'soft'].flatMap(ground => [`${family}-${ground}-34`, `${family}-${ground}-45`])
-    ))
+    expect(Object.keys(palette.SCHEME_SHADES.light)).toStrictEqual(
+      expect.arrayContaining(
+        ['card', 'chip', 'page', 'soft'].flatMap(ground => [`${family}-${ground}-34`, `${family}-${ground}-45`])
+      )
+    )
   })
 })
 
 describe('SHIKI_COLOR_REPLACEMENTS', () => {
   it.each([
-    ['dark',  githubDark],
+    ['dark', githubDark],
     ['light', githubLight]
   ] as const)('reads every token color of the %s theme at 4.5:1 on the code block', (scheme, theme) => {
-    const replacements: Record<string, string> = SHIKI_COLOR_REPLACEMENTS[theme.name as keyof typeof SHIKI_COLOR_REPLACEMENTS]
-    const foregrounds = theme.tokenColors!
-      .filter(({ settings }) => !settings.background)
+    const replacements: Record<string, string> =
+      SHIKI_COLOR_REPLACEMENTS[theme.name as keyof typeof SHIKI_COLOR_REPLACEMENTS]
+    const foregrounds = theme
+      .tokenColors!.filter(({ settings }) => !settings.background)
       .flatMap(({ settings }) => settings.foreground?.toLowerCase().slice(0, 7) ?? [])
-    const painted     = [...new Set(foregrounds)].map(color => replacements[color] ?? color)
+    const painted = [...new Set(foregrounds)].map(color => replacements[color] ?? color)
     expect(painted.filter(color => wcagContrast(color, palette.GROUNDS.code[scheme]) < 4.5)).toStrictEqual([])
   })
 
   it.each([
-    ['dark',  'github-dark'],
+    ['dark', 'github-dark'],
     ['light', 'github-light']
   ] as const)('reads every replacement of the %s map at 4.5:1 on the code block', (scheme, theme) => {
     const values = Object.values(SHIKI_COLOR_REPLACEMENTS[theme])
@@ -241,24 +261,31 @@ describe('the sheets reading the roles and shades', () => {
   const code = '.vp-doc .custom-block:is(.tip, .info, .warning, .danger) code'
 
   it.each([
-    ['tailwind/fixtures.css', '.lint-flag',                    '--lint-color',    'var(--prose-shade-apricot-code-35)'],
-    ['markdown/callouts.css', '.vp-doc .custom-block.danger',  '--callout-mark',  'var(--prose-shade-apricot-page-45)'],
-    ['markdown/callouts.css', '.vp-doc .custom-block.tip',     '--callout-mark',  'var(--color-link)'],
-    ['markdown/callouts.css', '.vp-doc .custom-block.warning', '--callout-mark',  'var(--prose-shade-eureka-page-45)'],
-    ['markdown/callouts.css', code,                            'color',           'var(--vp-code-color)'],
-    ['tokens.css',            ':root',                         '--vp-code-bg',    'var(--color-code-ground)'],
-    ['tokens.css',            ':root',                         '--vp-code-color', 'var(--vp-c-text-1)']
+    ['tailwind/fixtures.css', '.lint-flag', '--lint-color', 'var(--prose-shade-apricot-code-35)'],
+    ['markdown/callouts.css', '.vp-doc .custom-block.danger', '--callout-mark', 'var(--prose-shade-apricot-page-45)'],
+    ['markdown/callouts.css', '.vp-doc .custom-block.tip', '--callout-mark', 'var(--color-link)'],
+    ['markdown/callouts.css', '.vp-doc .custom-block.warning', '--callout-mark', 'var(--prose-shade-eureka-page-45)'],
+    ['markdown/callouts.css', code, 'color', 'var(--vp-code-color)'],
+    ['tokens.css', ':root', '--vp-code-bg', 'var(--color-code-ground)'],
+    ['tokens.css', ':root', '--vp-code-color', 'var(--vp-c-text-1)']
   ])('%s sets %s %s to %s', (file, selector, prop, value) => {
-    expect(support.declared(new URL(`../../../site/.vitepress/theme/styles/${file}`, import.meta.url), selector)[prop]).toBe(value)
+    expect(
+      support.declared(new URL(`../../../site/.vitepress/theme/styles/${file}`, import.meta.url), selector)[prop]
+    ).toBe(value)
   })
 })
 
 describe('tokens.css', () => {
-  const css = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, '../../../site/.vitepress/theme/styles', file), 'utf8')
+  const css = (file: string) =>
+    fs.readFileSync(path.resolve(import.meta.dirname, '../../../site/.vitepress/theme/styles', file), 'utf8')
 
   it('reads no `@theme inline` name, which Tailwind leaves undeclared at runtime', () => {
-    const inline = new Set(css('tailwind/base.css').matchAll(/^ +(--color-[\w-]+) +:/gm).map(([, name]) => name))
-    const read   = [...css('tokens.css').matchAll(/var\((--color-[\w-]+)\)/g)].map(([, name]) => name)
+    const inline = new Set(
+      css('tailwind/base.css')
+        .matchAll(/^ +(--color-[\w-]+) +:/gm)
+        .map(([, name]) => name)
+    )
+    const read = [...css('tokens.css').matchAll(/var\((--color-[\w-]+)\)/g)].map(([, name]) => name)
     expect(read.filter(name => inline.has(name))).toStrictEqual([])
   })
 })

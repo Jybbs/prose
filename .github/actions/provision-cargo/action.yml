@@ -1,9 +1,9 @@
 name        : Provision Cargo
-description : Install the `.mise/config.toml` tools, or the subset `tools` names, and restore the `mbx` target cache under the given `shared-key`.
+description : Install the named project tools and restore the `mbx` target cache under the given `shared-key`.
 
 inputs:
   shared-key:
-    description : The name this row's `mbx` cache entry saves under. A row restores the newest warm entry under its own name, then the newest warm entry under any name, so rows building the same crates share one `target` cache. An empty value skips the cache step and leaves the mise archive unwritten.
+    description : The name this row's `mbx` cache entry saves under. A row restores the newest warm entry under its own name, then the newest warm entry under any name. An empty value keeps Rust builds local and leaves the mise archive unwritten.
     required    : true
 
   save:
@@ -11,8 +11,8 @@ inputs:
     description : When `false` the caches restore from warm keys and write under an isolated non-warm key so a push to `main` never overwrites `warm.yml` or `module.yml` entries.
 
   tools:
-    default     : ''
-    description : Space-separated subset of `.mise/config.toml` tools to install, which `MISE_ENABLE_TOOLS` then limits the rest of the job to beside the uv `provision-uv` installs, so the `_.python.venv` directive stays off in a job that installs no Python. Empty installs the full toolset.
+    required    : true
+    description : Space-separated project tools for this job. Include uv for a row running gha:brief.
 
 runs:
   using: composite
@@ -26,7 +26,8 @@ runs:
           echo "CARGO_TERM_COLOR=always"
           echo "MISE_CARGO_HOME=${LOCALAPPDATA:-$HOME/.local/share}/mise/cargo"
           echo "MISE_RUSTUP_HOME=${LOCALAPPDATA:-$HOME/.local/share}/mise/rustup"
-          [[ -z "$TOOLS" ]] || echo "MISE_ENABLE_TOOLS=uv,${TOOLS// /,}"
+          : "${TOOLS:?name the tools this job requires}"
+          echo "MISE_ENABLE_TOOLS=${TOOLS// /,}"
         } >> "$GITHUB_ENV"
 
     - name : Read the required mise version
@@ -38,7 +39,7 @@ runs:
       with:
         cache_max_age_days : 0
         cache_save         : ${{ inputs.shared-key != '' && inputs.save != 'false' }}
-        install_args       : ${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}
+        install_args       : ${{ inputs.tools }}
         version            : ${{ steps.mise.outputs.version }}
 
     - name  : Check the project's conditions
@@ -47,12 +48,15 @@ runs:
       shell : bash
 
     - name : Restore the mbx cache
-      if   : ${{ inputs.shared-key != '' }}
+      if   : ${{ contains(inputs.tools, 'mr-boxington') }}
       uses : jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
       with:
+        backend                   : ${{ inputs.shared-key == '' && 'local' || 'github' }}
         cache-key                 : mbx-${{ runner.os }}-${{ inputs.save == 'false' && 'ro-' || 'warm-' }}${{ inputs.shared-key }}-${{ github.sha }}
+        empty-volume-fallback     : 'false'
         github-cache-mode         : target
         restore-keys              : |
           mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-
           mbx-${{ runner.os }}-warm-
         save-on-workflow-dispatch : ${{ inputs.save != 'false' }}
+        version                   : 2.2.0

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h }     from 'vue'
+import { defineComponent, h } from 'vue'
 
 import { provideAriaHidden } from '../../../site/.vitepress/lib/composables/use-aria-hidden'
-import { GlossaryTerm }      from '../../../site/.vitepress/theme/components/glossary/GlossaryTerm'
+import { GlossaryTerm } from '../../../site/.vitepress/theme/components/glossary/GlossaryTerm'
 
 vi.mock('vitepress', () => ({ defineLoader: () => {}, useRoute: () => ({ path: '/architecture/' }) }))
 
@@ -11,14 +11,14 @@ vi.mock('../../../site/.vitepress/lib/glossary/glossary.data', () => ({
   data: {
     entries: {
       atomic: {
-        aliases         : [],
-        definitionHtml  : '<p>An indivisible literal.</p>',
-        definitionNodes : [],
-        families        : ['engine'],
-        href            : '/reference/glossary#atomic',
-        initial         : 'A',
-        primaryFamily   : 'engine',
-        slug            : 'atomic'
+        aliases: [],
+        definitionHtml: '<p>An indivisible literal.</p>',
+        definitionNodes: [],
+        families: ['engine'],
+        href: '/reference/glossary#atomic',
+        initial: 'A',
+        primaryFamily: 'engine',
+        slug: 'atomic'
       }
     }
   }
@@ -27,8 +27,8 @@ vi.mock('../../../site/.vitepress/lib/glossary/glossary.data', () => ({
 // Renders the popup's content in place, so the assertions read the content
 // the term passes the popup and the theme it names.
 const Popup = {
-  props    : ['theme'],
-  template : '<div :data-popup="theme"><slot name="trigger" :props="{}" /><slot /></div>'
+  props: ['theme'],
+  template: '<div :data-popup="theme"><slot name="trigger" :props="{}" /><slot /></div>'
 }
 
 describe('GlossaryTerm popup wiring', () => {
@@ -36,9 +36,9 @@ describe('GlossaryTerm popup wiring', () => {
 
   beforeEach(() => {
     w = mount(GlossaryTerm, {
-      global : { stubs: { Popup } },
-      props  : { slug: 'atomic' },
-      slots  : { default: () => 'atom' }
+      global: { stubs: { Popup } },
+      props: { slug: 'atomic' },
+      slots: { default: () => 'atom' }
     })
   })
 
@@ -55,8 +55,11 @@ describe('GlossaryTerm popup wiring', () => {
   it('heads the popup with the title, each family nib, a middle dot, and the Glossary kicker', () => {
     const head = w.get('.glossary-tooltip-head')
     expect(head.get('.glossary-tooltip-title').text()).toBe('atomic')
-    expect(head.findAll('.glossary-tooltip-nib').map(nib => [nib.attributes('data-family'), nib.get('svg').attributes('aria-label')]))
-      .toStrictEqual([['engine', 'Engine']])
+    expect(
+      head
+        .findAll('.glossary-tooltip-nib')
+        .map(nib => [nib.attributes('data-family'), nib.get('svg').attributes('aria-label')])
+    ).toStrictEqual([['engine', 'Engine']])
     expect(head.get('.middle-dot').text()).toBe('·')
     expect(head.get('.kicker').text()).toBe('Glossary')
   })

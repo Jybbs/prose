@@ -6,18 +6,18 @@ const { frontmatter } = vi.hoisted(() => ({
     value: {
       fixtures: {
         'band_constants/already_settled': {
-          changesSource : false,
-          hasFindings   : false,
-          hasToggle     : false,
-          inputHtml     : '<pre><code>ZEBRA = 1</code></pre>',
-          outputHtml    : '<pre><code>ZEBRA = 1</code></pre>'
+          changesSource: false,
+          hasFindings: false,
+          hasToggle: false,
+          inputHtml: '<pre><code>ZEBRA = 1</code></pre>',
+          outputHtml: '<pre><code>ZEBRA = 1</code></pre>'
         },
         'band_constants/hoists_a_constant': {
-          changesSource : true,
-          hasFindings   : false,
-          hasToggle     : true,
-          inputHtml     : '<pre><code>ZEBRA = 1</code></pre>',
-          outputHtml    : '<pre><code>APPLE = 2</code></pre>'
+          changesSource: true,
+          hasFindings: false,
+          hasToggle: true,
+          inputHtml: '<pre><code>ZEBRA = 1</code></pre>',
+          outputHtml: '<pre><code>APPLE = 2</code></pre>'
         }
       }
     }
@@ -30,23 +30,21 @@ vi.mock('vitepress', async importOriginal => ({
 }))
 
 import { FixtureConvergence } from '../../../site/.vitepress/theme/components/fixtures/FixtureConvergence'
-import { rendersAccessibly }  from '../axe'
+import { rendersAccessibly } from '../axe'
 
-const mountCase = (name: string) =>
-  mount(FixtureConvergence, { props: { case: name, rule: 'band_constants' } })
+const mountCase = (name: string) => mount(FixtureConvergence, { props: { case: name, rule: 'band_constants' } })
 
 describe('FixtureConvergence', () => {
   it('tracks a rewriting fixture to a settled second run', () => {
-    const w     = mountCase('hoists_a_constant')
+    const w = mountCase('hoists_a_constant')
     const steps = w.findAll('.fixture-converge-step')
     expect(steps.map(s => s.attributes('data-badge'))).toStrictEqual([undefined, 'changed', 'settled'])
     expect(w.findAll('.fixture-converge-state')).toHaveLength(2)
-    expect(w.get('[data-badge="settled"] .fixture-converge-note').text())
-      .toContain('fixed point')
+    expect(w.get('[data-badge="settled"] .fixture-converge-note').text()).toContain('fixed point')
   })
 
   it('settles a fixed-point fixture on its first run', () => {
-    const w     = mountCase('already_settled')
+    const w = mountCase('already_settled')
     const steps = w.findAll('.fixture-converge-step')
     expect(steps.map(s => s.attributes('data-badge'))).toStrictEqual([undefined, 'settled'])
     expect(w.findAll('.fixture-converge-state')).toHaveLength(1)

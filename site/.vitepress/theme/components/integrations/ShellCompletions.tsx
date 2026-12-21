@@ -3,22 +3,24 @@ import { defineComponent } from 'vue'
 import { Tabs, ToolIcon } from '../../../kit'
 import type { TabsScope } from '../../../kit'
 
-import { data as shells }    from '../../../lib/integrations/shell-completions.data'
+import { data as shells } from '../../../lib/integrations/shell-completions.data'
 import { useTabOrientation } from '../../../lib/composables/use-tab-orientation'
-import { useTabSelect }      from '../../../lib/composables/use-tab-select'
-import { InlineProse }       from '../base/InlineProse'
+import { useTabSelect } from '../../../lib/composables/use-tab-select'
+import { InlineProse } from '../base/InlineProse'
 
 export const ShellCompletions = defineComponent({
   name: 'ShellCompletions',
   setup() {
     const { selected: activeSlug } = useTabSelect(shells, s => s.slug)
-    const orientation              = useTabOrientation()
+    const orientation = useTabOrientation()
 
     return () => (
       <Tabs
         label="Shell completion targets"
         modelValue={activeSlug.value}
-        onUpdate:modelValue={next => { activeSlug.value = next }}
+        onUpdate:modelValue={next => {
+          activeSlug.value = next
+        }}
         orientation={orientation.value}
       >
         {{

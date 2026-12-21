@@ -6,26 +6,29 @@ const { frontmatter } = vi.hoisted(() => ({
     value: {
       fixtureGauges: {
         'align_equals/basic_run#max-shift': {
-          default: 1, outputs: ['<pre>held</pre>', '<pre>aligned</pre>'], setting: 'max-shift', steps: [0, 1, 1]
+          default: 1,
+          outputs: ['<pre>held</pre>', '<pre>aligned</pre>'],
+          setting: 'max-shift',
+          steps: [0, 1, 1]
         }
       },
       fixtures: {
         'align_equals/basic_run': {
-          changesSource : true,
-          configHtml    : '<pre><code>max-shift = 0</code></pre>',
-          hasFindings   : false,
-          hasToggle     : true,
-          inputHtml     : '<pre><code>a = 1</code></pre>',
-          outputHtml    : '<pre><code>a  = 1</code></pre>',
-          titleHtml     : 'A <code>Run</code> Aligns'
+          changesSource: true,
+          configHtml: '<pre><code>max-shift = 0</code></pre>',
+          hasFindings: false,
+          hasToggle: true,
+          inputHtml: '<pre><code>a = 1</code></pre>',
+          outputHtml: '<pre><code>a  = 1</code></pre>',
+          titleHtml: 'A <code>Run</code> Aligns'
         },
         'align_equals/settled_run': {
-          changesSource : false,
-          hasFindings   : false,
-          hasToggle     : false,
-          inputHtml     : '<pre><code>a = 1</code></pre>',
-          outputHtml    : '<pre><code>a = 1</code></pre>',
-          titleHtml     : 'Settled'
+          changesSource: false,
+          hasFindings: false,
+          hasToggle: false,
+          inputHtml: '<pre><code>a = 1</code></pre>',
+          outputHtml: '<pre><code>a = 1</code></pre>',
+          titleHtml: 'Settled'
         }
       }
     }
@@ -38,9 +41,10 @@ vi.mock('vitepress', async importOriginal => ({
 }))
 
 vi.mock('../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }]))
+  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }])
+)
 
-import { Fixture }     from '../../../site/.vitepress/theme/components/fixtures/Fixture'
+import { Fixture } from '../../../site/.vitepress/theme/components/fixtures/Fixture'
 import { FixtureCard } from '../../../site/.vitepress/theme/components/fixtures/FixtureCard'
 
 const STUBS = { global: { stubs: { FixturePairDoc: true } } }
@@ -51,8 +55,7 @@ const card = (caseName = 'basic_run') =>
     props: { case: caseName, rule: 'align_equals' }
   })
 
-const bare = (caseName = 'basic_run') =>
-  mount(Fixture, { ...STUBS, props: { case: caseName, rule: 'align_equals' } })
+const bare = (caseName = 'basic_run') => mount(Fixture, { ...STUBS, props: { case: caseName, rule: 'align_equals' } })
 
 describe('FixtureCard', () => {
   it('draws its title, its anchor id, and its family', () => {
@@ -92,8 +95,10 @@ describe('FixtureCard', () => {
     const w = card()
     await w.get('.fixture-card-summary').trigger('click')
     const pair = w.getComponent({ name: 'FixturePairDoc' })
-    expect([pair.props('configHtml'), pair.props('inputHtml')])
-      .toStrictEqual(['<pre><code>max-shift = 0</code></pre>', '<pre><code>a = 1</code></pre>'])
+    expect([pair.props('configHtml'), pair.props('inputHtml')]).toStrictEqual([
+      '<pre><code>max-shift = 0</code></pre>',
+      '<pre><code>a = 1</code></pre>'
+    ])
   })
 })
 
@@ -111,7 +116,7 @@ describe('Fixture', () => {
   })
 
   it('swaps the output for the one the gauge steps to', async () => {
-    const w    = mount(Fixture, { ...STUBS, props: { case: 'basic_run', rule: 'align_equals', setting: 'max-shift' } })
+    const w = mount(Fixture, { ...STUBS, props: { case: 'basic_run', rule: 'align_equals', setting: 'max-shift' } })
     const pair = () => w.getComponent({ name: 'FixturePairDoc' }).props('outputHtml')
     expect(pair()).toBe('<pre>aligned</pre>')
     const stop = w.get('.fixture-gauge-stop')

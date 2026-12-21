@@ -1,0 +1,5 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE depends     = ["site:bake"]
+#MISE description = "Validate TOML and check TypeScript formatting through the pre-commit checks"
+
+hk check --all

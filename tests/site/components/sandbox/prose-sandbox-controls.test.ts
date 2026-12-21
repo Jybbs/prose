@@ -1,27 +1,34 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
-import { ref }   from 'vue'
+import { ref } from 'vue'
 
 import { ProseSandboxControls } from '../../../../site/.vitepress/theme/components/sandbox/ProseSandboxControls'
-import { fakeSandbox }          from '../../dom'
+import { fakeSandbox } from '../../dom'
 
-vi.mock('../../../../site/.vitepress/lib/rules/rules.data', async () => (await import('../../rules-data-stub')).rulesDataStub())
+vi.mock('../../../../site/.vitepress/lib/rules/rules.data', async () =>
+  (await import('../../rules-data-stub')).rulesDataStub()
+)
 
 const KNOB = { default: 88, key: 'code-line-length', label: 'Code' }
 
 describe('ProseSandboxControls', () => {
   it('marks a rule switched off', () => {
-    const facets  = [{ default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' } as const]
+    const facets = [{ default: true, hintHtml: '', key: 'enabled', kind: 'bool', label: 'Enabled' } as const]
     const wrapper = mount(ProseSandboxControls, {
       props: {
         sandbox: fakeSandbox({
-          facetValue : slug => slug === 'on',
-          rules      : [{ facets, family: '', slug: 'on' }, { facets, family: '', slug: 'off' }]
+          facetValue: slug => slug === 'on',
+          rules: [
+            { facets, family: '', slug: 'on' },
+            { facets, family: '', slug: 'off' }
+          ]
         })
       }
     })
-    expect(wrapper.findAll('.sandbox-tags-tag').map(tag => tag.attributes('data-off')))
-      .toStrictEqual([undefined, 'true'])
+    expect(wrapper.findAll('.sandbox-tags-tag').map(tag => tag.attributes('data-off'))).toStrictEqual([
+      undefined,
+      'true'
+    ])
   })
 
   it('passes on the key and the hue of the knob a press holds', async () => {

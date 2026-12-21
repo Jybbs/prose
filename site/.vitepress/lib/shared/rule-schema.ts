@@ -7,26 +7,26 @@ export type ConfigSection = Exclude<Section, 'rules'>
 // A rule's schema entry, the `anyOf` naming its sub-table and `default`
 // carrying the facet keys the rule ships with.
 export interface RuleDef {
-  anyOf   ?: readonly { $ref?: string }[]
-  default  : Record<string, unknown>
+  anyOf?: readonly { $ref?: string }[]
+  default: Record<string, unknown>
 }
 
 export type SchemaDefs = Record<string, { properties: SchemaProps }>
 
 export interface SchemaDocument {
-  $defs      : SchemaDefs
-  properties : SchemaProps
+  $defs: SchemaDefs
+  properties: SchemaProps
 }
 
 export interface SchemaProp {
-  $ref        ?: string
-  anyOf       ?: readonly SchemaProp[]
-  const       ?: unknown
-  default     ?: unknown
-  description ?: string
-  format      ?: string
-  items       ?: SchemaProp
-  type        ?: string | readonly string[]
+  $ref?: string
+  anyOf?: readonly SchemaProp[]
+  const?: unknown
+  default?: unknown
+  description?: string
+  format?: string
+  items?: SchemaProp
+  type?: string | readonly string[]
 }
 
 export type SchemaProps = Record<string, SchemaProp>
@@ -37,22 +37,22 @@ export type Section = 'cache' | 'imports' | 'rules' | 'top'
 // the rule facets deduplicated across the rules that share them.
 export function declaredKeys(schema: SchemaDocument): Record<Section, string[]> {
   const sections = sectionProps(schema)
-  const facets   = Object.values(ruleDefsOf(schema))
-    .flatMap(def => Object.keys(rulePropsOf(schema.$defs, def)))
+  const facets = Object.values(ruleDefsOf(schema)).flatMap(def => Object.keys(rulePropsOf(schema.$defs, def)))
 
   return {
-    cache   : Object.keys(sections.cache),
-    imports : Object.keys(sections.imports),
-    rules   : [...new Set(facets)],
-    top     : Object.keys(sections.top)
+    cache: Object.keys(sections.cache),
+    imports: Object.keys(sections.imports),
+    rules: [...new Set(facets)],
+    top: Object.keys(sections.top)
   }
 }
 
 // A rule's facet keys in table order, `enabled` leading and the rest sorting
 // by name, past any key `drop` names.
 export function facetKeys(defaults: Record<string, unknown>, drop: ReadonlySet<string> = new Set()): string[] {
-  return Object.keys(defaults).filter(key => !drop.has(key)).toSorted((a, b) =>
-    a === 'enabled' ? -1 : b === 'enabled' ? 1 : a.localeCompare(b))
+  return Object.keys(defaults)
+    .filter(key => !drop.has(key))
+    .toSorted((a, b) => (a === 'enabled' ? -1 : b === 'enabled' ? 1 : a.localeCompare(b)))
 }
 
 // A rule's facet properties, the shared toggle sub-table supplying `enabled`
@@ -92,7 +92,11 @@ export function ruleDefsOf(schema: SchemaDocument): Record<string, RuleDef> {
 // A rule's entry is `anyOf [bool, $ref]`, the ref naming the sub-table whose
 // properties carry each facet's type and description.
 export function rulePropsOf(defs: SchemaDefs, def: RuleDef): SchemaProps {
-  const ref = def.anyOf?.map(entry => entry.$ref).find(Boolean)?.split('/').pop()
+  const ref = def.anyOf
+    ?.map(entry => entry.$ref)
+    .find(Boolean)
+    ?.split('/')
+    .pop()
   return ref ? defs[ref].properties : {}
 }
 
@@ -106,10 +110,9 @@ function opensTable(prop: SchemaProp): boolean {
 // the keys that open a nested table of their own.
 export function sectionProps(schema: SchemaDocument): Record<ConfigSection, SchemaProps> {
   return {
-    cache   : schema.$defs.CacheConfig.properties,
-    imports : schema.$defs.ImportsConfig.properties,
-    top     : Object.fromEntries(
-      Object.entries(schema.properties).filter(([, prop]) => !opensTable(prop)))
+    cache: schema.$defs.CacheConfig.properties,
+    imports: schema.$defs.ImportsConfig.properties,
+    top: Object.fromEntries(Object.entries(schema.properties).filter(([, prop]) => !opensTable(prop)))
   }
 }
 
@@ -118,9 +121,9 @@ export function sectionProps(schema: SchemaDocument): Record<ConfigSection, Sche
 export function typeOf(prop: SchemaProp): string {
   const ref = prop.$ref?.split('/').pop()
   if (ref === 'DocstringStructuredPolicy') return '`"code-line-length"` | `"docstring-line-length"`'
-  if (ref === 'InlineBudget')              return 'positive int | `false`'
-  if (ref === 'MaxShift')                  return 'positive int | `0` | `false`'
-  if (ref === 'PythonVersion')             return '`"3.X"` version string'
+  if (ref === 'InlineBudget') return 'positive int | `false`'
+  if (ref === 'MaxShift') return 'positive int | `0` | `false`'
+  if (ref === 'PythonVersion') return '`"3.X"` version string'
 
   if (prop.anyOf) {
     const shapes = prop.anyOf.filter(entry => entry.type !== 'null')
@@ -129,9 +132,9 @@ export function typeOf(prop: SchemaProp): string {
   }
 
   const kinds = new Set([prop.type].flat())
-  if (prop.format === 'regex')       return 'regex'
+  if (prop.format === 'regex') return 'regex'
   if (prop.items?.type === 'string') return 'list of names'
-  if (kinds.has('boolean'))          return 'bool'
-  if (kinds.has('integer'))          return 'positive int'
+  if (kinds.has('boolean')) return 'bool'
+  if (kinds.has('integer')) return 'positive int'
   return 'string'
 }

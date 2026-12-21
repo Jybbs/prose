@@ -134,6 +134,24 @@ def test_a_failed_publish_fails_the_gate_beside_a_published_one(
     assert summary.count("❌") == 1
 
 
+@mark.parametrize(
+    ("workflow", "job", "field"),
+    [("ci", "check", "task"), ("warm", "checks", "command")]
+)
+def test_a_rust_coverage_row_installs_the_integration_test_tools(
+    workflow : str,
+    job      : str,
+    field    : str
+):
+    """
+    Import probes run Python, and formatter tests run Ruff.
+    """
+    jobs = load(f".github/workflows/{workflow}.yml")["jobs"]
+    rows = jobs[job]["strategy"]["matrix"]["include"]
+    row  = next(row for row in rows if "rust:upload" in row[field].split())
+    assert {"python", "ruff"} <= set(row["tools"].split())
+
+
 def test_a_tools_row_installs_uv_for_its_summary():
     """
     Asserts that `provision-cargo` installs uv beside the tools a row names,
@@ -141,9 +159,13 @@ def test_a_tools_row_installs_uv_for_its_summary():
     """
     steps   = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
     install = next(step for step in steps if step["name"] == "Install mise tools")
-    assert install["with"]["install_args"] == (
-        "${{ inputs.tools && format('uv {0}', inputs.tools) || '' }}"
-    )
+    assert install["with"]["install_args"] == "${{ inputs.tools }}"
+    for workflow, job in (("ci", "check"), ("deploy", "checks")):
+        matrix = load(
+            path = f".github/workflows/{workflow}.yml"
+        )["jobs"][job]["strategy"]["matrix"]
+        for row in matrix["include"]:
+            assert "uv" in row["tools"].split()
 
 
 def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
@@ -175,6 +197,17 @@ def test_brief_declares_no_pyyaml_dependency():
     """
     script = (ROOT / ".mise/tasks/gha/brief.py").read_text(encoding="utf-8")
     assert "pyyaml" not in script.lower()
+
+
+def test_ci_reuses_the_covered_suite():
+    """
+    The upload owns the locked suite. A separate suite row would repeat it.
+    """
+    jobs  = load(".github/workflows/ci.yml")["jobs"]
+    tasks = [row["task"] for row in jobs["check"]["strategy"]["matrix"]["include"]]
+    assert tasks.count("rust:upload") == 1
+    assert "rust:suite" not in tasks
+    assert {"rust:proof corpus", "rust:proof settle"} <= set(tasks)
 
 
 def test_corpus_bake_and_delta_use_probe():
@@ -256,6 +289,22 @@ def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]])
     assert URL in summary
 
 
+def test_every_job_succeeding_passes_the_warm_gate(
+    gate        : Callable[..., tuple[int, str]],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Asserts that the Warm gate passes once every job its `needs` in
+    `warm.yml` names succeeded, so it reads no job beyond those.
+    """
+    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().warm()
+    assert stopped.value.code == 0
+
+
 @mark.parametrize("job", ["fit", "render", "sweep"])
 def test_a_failed_browser_row_withholds_the_publish(job: str):
     """
@@ -273,20 +322,16 @@ def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: 
     assert gate(**{job: "failure"})[0] == 1
 
 
-def test_every_job_succeeding_passes_the_warm_gate(
-    gate        : Callable[..., tuple[int, str]],
-    monkeypatch : MonkeyPatch,
-    task        : Callable[[str], ModuleType]
-):
+def test_mbx_action_matches_the_local_pin():
     """
-    Asserts that the Warm gate passes once every job its `needs` in
-    `warm.yml` names succeeded, so it reads no job beyond those.
+    The cache action and the Rust wrapper use the same mbx release.
     """
-    needs = {need: {"result": "success"} for need in WARM["gate"]["needs"]}
-    monkeypatch.setenv("NEEDS", dumps(needs))
-    with raises(SystemExit) as stopped:
-        task("gha/brief").Summary().warm()
-    assert stopped.value.code == 0
+    tools = loads((ROOT / ".mise/config.toml").read_text())["tools"]
+    steps = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
+    cache = next(
+        step for step in steps if "mr-boxington-action" in step.get("uses", "")
+    )
+    assert cache["with"]["version"] == tools["mr-boxington"]["version"]
 
 
 def test_no_ci_row_runs_the_debug_build():
@@ -308,11 +353,19 @@ def test_press_and_module_restore_mbx_caches():
         step["name"]: step
         for step in load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
     }
+    tools = (
+        "rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen "
+        "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
+    )
     assert press["Provision Cargo"]["with"] == {
         "save"       : "false",
-        "shared-key" : "prose-debug"
+        "shared-key" : "prose-debug",
+        "tools"      : f"{tools} aqua:lycheeverse/lychee"
     }
-    assert module["Provision Cargo"]["with"] == {"shared-key": "prose-wasm"}
+    assert module["Provision Cargo"]["with"] == {
+        "shared-key" : "prose-wasm",
+        "tools"      : tools
+    }
 
 
 def test_provision_cargo_isolates_warm_and_readonly_keys():
@@ -326,6 +379,10 @@ def test_provision_cargo_isolates_warm_and_readonly_keys():
     }
     mbx = steps["Restore the mbx cache"]
     assert "env" not in mbx
+    assert mbx["with"]["backend"] == (
+        "${{ inputs.shared-key == '' && 'local' || 'github' }}"
+    )
+    assert mbx["with"]["empty-volume-fallback"] == "false"
     assert mbx["with"]["github-cache-mode"] == "target"
     assert "'ro-' || 'warm-'" in mbx["with"]["cache-key"]
     assert "mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-" in mbx["with"][
