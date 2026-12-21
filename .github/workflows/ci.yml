@@ -48,7 +48,7 @@ jobs:
             tools      : uv aqua:cli/cli bun python
             name       : 🪲 Advisories
           - task       : repo:audit
-            tools      : uv python aqua:jqlang/jq
+            tools      : uv python aqua:jqlang/jq ripgrep
             name       : 🪷 Audit
           - task       : repo:lint
             tools      : uv zizmor
@@ -71,12 +71,12 @@ jobs:
             name       : 🧬 Parity
             shared-key : &debug-key prose-debug
           - task       : rust:proof corpus
-            tools      : uv rust mr-boxington
+            tools      : uv rust mr-boxington cargo-nextest
             name       : 🥃 Proof · Corpus
             probe      : 'true'
             shared-key : prose-probe-workspace
           - task       : rust:proof settle
-            tools      : uv rust mr-boxington
+            tools      : uv rust mr-boxington cargo-nextest
             name       : 🥃 Proof · Settle
             probe      : 'true'
             shared-key : prose-probe-workspace

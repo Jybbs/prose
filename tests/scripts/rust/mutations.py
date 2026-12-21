@@ -1,7 +1,7 @@
 """
 Pins that `rust:mutations` checks its variants concurrently, prints each
-variant's report whole and in variant order, and fails where one variant
-fails.
+variant's report whole and in variant order, prints only the defect lines of
+a failing variant, and fails where one variant fails.
 """
 
 from collections.abc import Callable
@@ -81,3 +81,32 @@ def test_mutations_prints_each_report_whole_in_variant_order(
     assert ran.returncode == status
     assert -1 not in found
     assert found == sorted(found)
+
+
+def test_mutations_prints_the_defect_lines_alone(
+    monkeypatch : MonkeyPatch,
+    stand_in    : Callable[..., Path],
+    tmp_path    : Path
+):
+    """
+    Pins that the task asks nextest not to indent captured output, so the
+    report holds the defect lines between the heading and the first note,
+    without nextest's trailer.
+    """
+    (mutations := tmp_path / "mutations" / "a").mkdir(parents=True)
+    (mutations.parent / ".generated").touch()
+    monkeypatch.setenv("PROSE_SETTLE_MUTATIONS", str(mutations.parent))
+    stand_in("python", 'case "$*" in *sysconfig*) echo /;; *) echo 3.15;; esac\n')
+    stand_in(
+        "cargo",
+        'pad="    "; [ -n "${NEXTEST_NO_OUTPUT_INDENT:-}" ] && pad=\n'
+        'for line in "distinct defects" "defect one" "defect two" '
+        '"note: end" "Cancelling due to test failure" "Summary 1 failed" '
+        '"FAIL corpus"; do echo "$pad$line"; done\n'
+        "exit 1\n"
+    )
+
+    ran = run([TASK], capture_output=True, text=True)
+
+    assert ran.returncode == 0
+    assert ran.stdout.splitlines()[2:-2] == ["defect one", "defect two"]

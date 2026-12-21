@@ -9,7 +9,7 @@ mutation_pass() {
   name=$(basename "$variant")
   log="$mutations/$name.log"
   printf '\n%s with `target-version` %s: ' "$name" "$target"
-  if PROSE_SETTLE_AXES=code PROSE_SETTLE_WIDTHS=88 \
+  if NEXTEST_NO_OUTPUT_INDENT=1 PROSE_SETTLE_AXES=code PROSE_SETTLE_WIDTHS=88 \
     settle_corpus "$variant" --test corpus every_width > "$log" 2>&1; then
     echo 'every variant settles in one trip'
   else

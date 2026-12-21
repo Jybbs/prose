@@ -20,6 +20,7 @@ on:
       - .mise/config.toml
       - .mise/mise.lock
       - .mise/lib/**
+      - .mise/taplo.toml
       - .mise/tasks/**
       - Cargo.lock
       - Cargo.toml
@@ -48,6 +49,7 @@ on:
       - .mise/config.toml
       - .mise/mise.lock
       - .mise/lib/**
+      - .mise/taplo.toml
       - .mise/tasks/**
       - Cargo.lock
       - Cargo.toml
@@ -83,7 +85,7 @@ jobs:
             tools      : uv rust mr-boxington bun python
             name       : 🪵 Lockfile
           - task       : repo:audit
-            tools      : uv python aqua:jqlang/jq
+            tools      : uv python aqua:jqlang/jq ripgrep
             name       : 🪷 Audit
           - task       : site:typecheck
             tools      : uv bun node
@@ -92,7 +94,7 @@ jobs:
             tools      : uv bun node hk taplo
             name       : 🧵 Style
           - task       : site:lint
-            tools      : uv bun node
+            tools      : uv bun node ripgrep
             name       : 🧶 Lint
           - task       : site:upload
             tools      : uv rust mr-boxington bun node github:codecov/codecov-cli

@@ -1856,8 +1856,8 @@ def test_reports_read_the_newest_release_each_manager_prints(
     tree     = ["uv", "tree", "--depth", "1", "--outdated"]
     outdated = {
         "bun": {"latest": "1.4.3", "requested": "1.4.2"},
-        "cargo:cargo-llvm-lines"   : {"latest": "0.4.48", "requested": "0.4.48"},
-        "github:sharkdp/hyperfine" : {"latest": "2.0.0", "requested": "1.20.0"}
+        "cargo:cargo-llvm-lines"    : {"latest": "0.4.48", "requested": "0.4.48"},
+        "github:Boshen/cargo-shear" : {"latest": "1.14.1", "requested": "1.14.0"}
     }
     fp.register(
         ["bun", "outdated"],
@@ -1908,7 +1908,7 @@ def test_reports_read_the_newest_release_each_manager_prints(
         ("cargo", "similar", "3.2.0")         : "3.2.1",
         ("cargo", "toml", "1.1.6")            : "1.1.8+spec-1.1.0",
         ("mise", "bun", "1.4.2")              : "1.4.3",
-        ("mise", "github:sharkdp/hyperfine", "1.20.0"): "2.0.0",
+        ("mise", "github:boshen/cargo-shear", "1.14.0"): "1.14.1",
         ("uv", "markupsafe", "3.0.3") : "3.0.4",
         ("uv", "pytest", "9.1.1")     : "9.2.0"
     }

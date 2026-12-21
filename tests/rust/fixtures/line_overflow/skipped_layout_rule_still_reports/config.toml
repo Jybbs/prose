@@ -6,5 +6,5 @@ rules = [
     "reflow-imports",
     "reflow-signatures",
     "stack-adjacent-strings",
-    "wrap-docstrings",
+    "wrap-docstrings"
 ]

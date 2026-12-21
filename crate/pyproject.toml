@@ -3,8 +3,8 @@ build-backend = "maturin"
 requires      = ["maturin==1.16.0"]
 
 [project]
-authors         = [{ name = "Jybbs" }]
-classifiers     = [
+authors = [{ name = "Jybbs" }]
+classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
@@ -17,9 +17,9 @@ classifiers     = [
     "Programming Language :: Rust",
     "Topic :: Software Development :: Quality Assurance"
 ]
-description     = "A Python typesetter for the reader."
-dynamic         = ["version"]
-keywords        = [
+description = "A Python typesetter for the reader."
+dynamic = ["version"]
+keywords = [
     "alignment",
     "code-quality",
     "developer-tools",
@@ -30,9 +30,9 @@ keywords        = [
     "static-analysis",
     "typesetting"
 ]
-license         = "MIT"
-name            = "prose-formatter"
-readme          = "../.github/README.md"
+license = "MIT"
+name = "prose-formatter"
+readme = "../.github/README.md"
 requires-python = ">=3.10"
 
 [project.urls]

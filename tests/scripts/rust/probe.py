@@ -89,13 +89,13 @@ def test_built_binary_builds_release_where_the_tree_lacks_the_profile(
     `PROSE_DELTA_PROFILE` says so and builds the release profile over the
     packages `rust:probe` builds its binaries over.
     """
-    monkeypatch.setenv("PROSE_DELTA_PROFILE", "absent")
+    monkeypatch.setenv("PROSE_DELTA_PROFILE", "pr.be")
     finished = sourced("built_binary", stand_in)
 
     assert (finished.returncode, finished.stderr.splitlines()) == (
         0,
         [
-            f"{ROOT} defines no absent profile, building release instead",
+            f"{ROOT} defines no pr.be profile, building release instead",
             f"{SELECTION} --bin prose --message-format json-render-diagnostics "
             "--profile release"
         ]
@@ -123,8 +123,8 @@ def test_probe_builds_the_harnesses_over_the_workspace_without_wasm(
     """
     assert workspace_task("probe") == [
         f"cargo {SELECTION} --bins --profile probe",
-        "cargo test --exclude prose_wasm --locked --profile probe --workspace "
-        "--no-run --test corpus --test imports --test settle"
+        "cargo nextest run --cargo-profile probe --exclude prose_wasm --locked "
+        "--workspace --no-run --test corpus --test imports --test settle"
     ]
 
 
@@ -167,11 +167,11 @@ def test_sweeps_test_over_the_workspace_without_wasm(
     workspace_task: Callable[..., list[str]]
 ):
     """
-    Pins that `sweep_test`, as `rust:subsets` calls it, runs `cargo test`
+    Pins that `sweep_test`, as `rust:subsets` calls it, runs `cargo nextest`
     over the workspace without `prose_wasm` under the probe profile, ahead
     of the arguments it is given.
     """
     assert workspace_task("subsets") == [
-        "cargo test --exclude prose_wasm --locked --profile probe --workspace "
-        "--test settle"
+        "cargo nextest run --cargo-profile probe --exclude prose_wasm --locked "
+        "--workspace --test settle"
     ]

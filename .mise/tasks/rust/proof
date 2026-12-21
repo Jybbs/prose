@@ -8,4 +8,4 @@ if (($#)); then
   PROOF_TARGETS=("$@")
 fi
 
-split_proof cargo test
+split_proof
