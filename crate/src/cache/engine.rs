@@ -87,14 +87,15 @@ impl Cache {
         // A new namespace keeps legacy generations unclaimed. Never
         // stamp a directory that somebody else created.
         let name = format!("prose-{}", generation());
-        let root = match store.create_dir(&name) {
-            Ok(()) => {
-                let root = store.child(&name)?;
-                root.create(MARKER)?.write_all(SIGNATURE)?;
-                root
+        let root = match store.child(&name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // The rename fails where a concurrent run published first.
+                let published = store.publish_dir(&name, MARKER, SIGNATURE);
+                store
+                    .child(&name)
+                    .map_err(|error| published.err().unwrap_or(error))?
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => store.child(&name)?,
-            Err(error) => return Err(error),
+            root => root?,
         };
         ownership(&root, false)?;
         Ok(Self {
@@ -595,6 +596,33 @@ mod tests {
         assert!(Cache::open_in(tmp.path().into()).is_err());
         assert!(!root.join(MARKER).exists());
         assert_eq!(fs_err::read(file).expect("file"), b"mine");
+    }
+
+    #[test]
+    fn concurrent_first_opens_all_find_the_marker() {
+        let tmp = TempDir::new().expect("tempdir");
+        for round in 0..64 {
+            let store = tmp.path().join(round.to_string());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let opens: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            Cache::open_in(store.clone()).map(drop)
+                        })
+                    })
+                    .collect();
+                for open in opens {
+                    open.join().expect("thread").expect("opens the cache");
+                }
+            });
+            let names = Directory::open(store)
+                .expect("store")
+                .names()
+                .expect("names");
+            assert_eq!(names, [format!("prose-{}", generation())]);
+        }
     }
 
     #[test]

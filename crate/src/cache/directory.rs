@@ -4,7 +4,7 @@
 use std::{
     fs::{File, Metadata},
     hash::{BuildHasher, RandomState},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -150,6 +150,24 @@ impl Directory {
         fs_err::remove_file(self.path.join(name))
     }
 
+    /// Creates the child directory `name` holding `file`, built under a
+    /// temporary name and renamed into place, so that no reader finds
+    /// the directory without the file.
+    pub(super) fn publish_dir(&self, name: &str, file: &str, contents: &[u8]) -> io::Result<()> {
+        let temp = temporary(name);
+        self.create_dir(&temp)?;
+        let staged = self.child(&temp)?;
+        let result = staged
+            .create(file)
+            .and_then(|mut handle| handle.write_all(contents))
+            .and_then(|()| self.rename_over(&temp, name));
+        if result.is_err() {
+            let _ = staged.remove(file);
+            let _ = self.remove_dir(&temp);
+        }
+        result
+    }
+
     /// Publish only completed files. An existing child must itself be
     /// an ordinary file, including when it occupies a valid key's name.
     pub(super) fn replace(
@@ -157,8 +175,7 @@ impl Directory {
         name: &str,
         write: impl FnOnce(File) -> io::Result<()>,
     ) -> io::Result<()> {
-        let nonce = RandomState::new().hash_one(name);
-        let temp = format!(".prose-{nonce:016x}.tmp");
+        let temp = temporary(name);
         let file = self.create(&temp)?;
         let result = write(file).and_then(|()| self.rename(&temp, name));
         if result.is_err() {
@@ -173,6 +190,10 @@ impl Directory {
         {
             return Err(error);
         }
+        self.rename_over(from, to)
+    }
+
+    fn rename_over(&self, from: &str, to: &str) -> io::Result<()> {
         #[cfg(unix)]
         return Ok(fs::renameat(&self.handle, from, &self.handle, to)?);
         #[cfg(not(unix))]
@@ -216,10 +237,14 @@ pub(super) fn check_directory(path: &Path) -> io::Result<Metadata> {
     Ok(meta)
 }
 
+/// A fresh sidecar name for a write that lands at `name`.
+fn temporary(name: &str) -> String {
+    let nonce = RandomState::new().hash_one(name);
+    format!(".prose-{nonce:016x}.tmp")
+}
+
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
-    use std::io::Write;
-
     use super::*;
 
     #[test]
