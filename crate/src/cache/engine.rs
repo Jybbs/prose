@@ -143,17 +143,10 @@ impl Cache {
 
     fn sweep(&self, clean: bool) -> io::Result<CleanReport> {
         let mut report = CleanReport::default();
+        self.sweep_staged()?;
         for (name, dir) in self.generations()? {
             let current = dir.path == self.root.path;
-            if !clean
-                && (current
-                    || dir
-                        .metadata()?
-                        .modified()?
-                        .elapsed()
-                        .ok()
-                        .is_none_or(|age| age < GENERATION_GRACE))
-            {
+            if !clean && (current || !idle(&dir)?) {
                 continue;
             }
             let Ok(_lock) = ownership(&dir, true) else {
@@ -175,6 +168,25 @@ impl Cache {
             }
         }
         Ok(report)
+    }
+
+    /// Removes each idle staging directory an interrupted first run
+    /// left in the store, keeping one that holds anything beside the
+    /// marker.
+    fn sweep_staged(&self) -> io::Result<()> {
+        for name in self.store.names()?.into_iter().filter(|name| sidecar(name)) {
+            let Ok(dir) = self.store.child(&name) else {
+                continue;
+            };
+            if !idle(&dir)? {
+                continue;
+            }
+            if dir.file(MARKER).is_ok() && dir.names()? == [MARKER] {
+                dir.remove(MARKER)?;
+            }
+            let _ = self.store.remove_dir(&name);
+        }
+        Ok(())
     }
 
     fn try_insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) -> io::Result<()> {
@@ -407,13 +419,24 @@ fn hex(name: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// True where `dir` has sat unmodified past [`GENERATION_GRACE`].
+fn idle(dir: &Directory) -> io::Result<bool> {
+    Ok(dir
+        .metadata()?
+        .modified()?
+        .elapsed()
+        .is_ok_and(|age| age >= GENERATION_GRACE))
+}
+
 fn recognized(name: &str) -> bool {
-    name == LEDGER
-        || hex(name, 64)
-        || name
-            .strip_prefix(".prose-")
-            .and_then(|s| s.strip_suffix(".tmp"))
-            .is_some_and(|s| hex(s, 16))
+    name == LEDGER || hex(name, 64) || sidecar(name)
+}
+
+/// True where `name` is one a temporary file or directory takes.
+fn sidecar(name: &str) -> bool {
+    name.strip_prefix(".prose-")
+        .and_then(|s| s.strip_suffix(".tmp"))
+        .is_some_and(|s| hex(s, 16))
 }
 
 /// The level `cap` is driven down to once an eviction pass starts.
@@ -584,6 +607,32 @@ mod tests {
             assert!(path.is_file(), "sweep removed {}", path.display());
         }
         assert_eq!(cache.clean().expect("second sweep").entries, 0);
+    }
+
+    #[test]
+    fn an_abandoned_staging_directory_is_swept_once_idle() {
+        let (_tmp, cache) = cached();
+        let staged = |nonce: char, files: &[&str]| {
+            let name = format!(".prose-{}.tmp", String::from(nonce).repeat(16));
+            let dir = cache.store.path.join(name);
+            fs_err::create_dir(&dir).expect("staging");
+            for file in files {
+                fs_err::write(dir.join(file), SIGNATURE).expect("writes");
+            }
+            dir
+        };
+        let bare = staged('1', &[]);
+        let marked = staged('2', &[MARKER]);
+        let occupied = staged('3', &[MARKER, "notes"]);
+        let live = staged('4', &[MARKER]);
+        for dir in [&bare, &marked, &occupied] {
+            age(dir);
+        }
+        cache.clean().expect("clean");
+        assert!(!bare.exists());
+        assert!(!marked.exists());
+        assert!(occupied.join(MARKER).is_file() && occupied.join("notes").is_file());
+        assert!(live.join(MARKER).is_file());
     }
 
     #[test]

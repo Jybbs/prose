@@ -26,7 +26,7 @@ Each entry is one file named by the 64-character lowercase hex form of its key, 
 
 ### Ownership and Migration
 
-*Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup requires both a recognized generation name and a valid marker. It leaves links, unknown files, and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place.
+*Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup requires both a recognized generation name and a valid marker. It leaves links, unknown files, and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place. A run that stops while creating a generation can leave a `.prose-<16 lowercase hex digits>.tmp` directory there, and cleanup removes it once it has sat for an hour and holds nothing beside the marker.
 
 Older releases left unmarked directories or loose entries. A new release starts with a cold cache and builds its own generation as you work. To reclaim old space, stop older *Prose* processes and review the old files before removing only those you can identify as disposable. Leave uncertain files in place. Never add a marker by hand or run an older release's cleanup against a shared directory. If a generation name is already in use without a valid marker, choose a fresh directory with `PROSE_CACHE_DIR`.
 

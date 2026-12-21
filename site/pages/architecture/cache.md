@@ -49,7 +49,7 @@ A best-effort LRU pass runs once a path run's inserts have been written, called 
 
 `Cache::insert` writes the `postcard` payload to an exclusively created temporary sibling and renames it onto the final key. A failed insert removes its temporary file. Only regular files with 64 lowercase hexadecimal digits in their names count as entries. [**Ownership and migration**](/reference/cache#ownership-and-migration) describes the marker and the files a sweep can remove.
 
-The generation marker also serves as a stable lock. Readers share the lock, and each writer takes it exclusively before appending to or replacing the `own-output` ledger. Rotation writes the new marker to a temporary sibling before renaming it, so concurrent workers and processes always lock the same file across a rotation.
+A new generation directory is built under a temporary name and renamed into place with its marker already inside, so a concurrent first run never opens one that is missing it. The marker also serves as a stable lock. Lookups and inserts share the lock, whereas a sweep, an eviction pass, and an append to the `own-output` ledger each take it exclusively. Rotation writes the trimmed ledger to a temporary sibling and renames it over the old one, so every worker and process keeps locking the same marker across a rotation.
 
 ## Path Resolution
 
