@@ -6,8 +6,8 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
 cargo llvm-cov clean --workspace
-cargo llvm-cov nextest --no-report --exclude prose_wasm --locked --workspace
-vendored cargo llvm-cov nextest --no-report --package prose_wasm
+split_workspace cargo llvm-cov nextest --no-report
 forwarded=()
+vendored nextest
 doctests
 cargo llvm-cov report --lcov --output-path target/lcov.info

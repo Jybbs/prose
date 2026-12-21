@@ -144,7 +144,7 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
     field    : str
 ):
     """
-    The import probes run Python, and the formatter stability tests run Ruff.
+    Import probes run Python, and formatter tests run Ruff.
     """
     jobs = load(f".github/workflows/{workflow}.yml")["jobs"]
     rows = jobs[job]["strategy"]["matrix"]["include"]
