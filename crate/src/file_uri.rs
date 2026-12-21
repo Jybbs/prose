@@ -141,6 +141,55 @@ mod tests {
     }
 
     #[rstest]
+    #[case(r"\\?\C:\x y.py", "file:///C:/x%20y.py")]
+    #[case(r"\\?\UNC\server\share\mod.py", "file://server/share/mod.py")]
+    fn windows_verbatim_prefixes_leave_the_uri(#[case] path: &str, #[case] expected: &str) {
+        assert_eq!(windows_uri(path), expected);
+    }
+
+    #[rstest]
+    #[case("file:///c%3A/x.py", r"c:\x.py")]
+    #[case("file://LOCALHOST/C:/x.py", r"C:\x.py")]
+    fn windows_drive_uris_name_local_paths(#[case] document: &str, #[case] expected: &str) {
+        let uri = document.parse().expect("URI");
+        assert_eq!(decode(&uri, true), Some(PathBuf::from(expected)));
+    }
+
+    #[rstest]
+    #[case("file:///a%5Cb.py")]
+    #[case("file:////server/share/mod.py")]
+    #[case("file:///tmp/C:x.py")]
+    #[case("file:///C:")]
+    #[case("file://./share/mod.py")]
+    #[case("file://../share/mod.py")]
+    #[case("file://ser%20ver/share/mod.py")]
+    #[case("file://server")]
+    #[case("file://server//share/mod.py")]
+    #[case("file://server/C:/mod.py")]
+    fn windows_rejects_paths_naming_no_drive_or_share(#[case] document: &str) {
+        let uri = document.parse().expect("URI");
+        assert_eq!(decode(&uri, true), None);
+    }
+
+    #[rstest]
+    #[case("file:///a%5Cb.py", r"/a\b.py")]
+    #[case("file:///tmp/C:x.py", "/tmp/C:x.py")]
+    #[case("file:////server/share/mod.py", "//server/share/mod.py")]
+    fn posix_keeps_drive_like_and_backslash_segments(
+        #[case] document: &str,
+        #[case] expected: &str,
+    ) {
+        let uri = document.parse().expect("URI");
+        assert_eq!(
+            decode(&uri, false).map(PathBuf::into_os_string),
+            Some(expected.into())
+        );
+    }
+
+    #[rstest]
+    #[case("file:///tmp/mod.py?query")]
+    #[case("file:///tmp/mod.py#fragment")]
+    #[case("untitled:Untitled-1")]
     #[case("file://user@server/share/mod.py")]
     #[case("file://localhost:80/share/mod.py")]
     #[case("file://%FF/share/mod.py")]
