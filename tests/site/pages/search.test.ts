@@ -1,16 +1,18 @@
-import { chromium }                           from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
-import type { Scheme }        from '../../../site/.vitepress/lib/shared/palette'
+import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 
 import { audit } from '../axe'
 
+import { connect } from '../browser'
 import { bundleContext, open, WIDE } from './bundle'
 
-let browser : Browser
-beforeAll(async () => { browser = await chromium.launch({ args: ['--mute-audio'] }) })
-afterAll(() => browser.close())
+let browser: Browser
+beforeAll(async () => {
+  browser = await connect('chromium')
+})
+afterAll(() => browser?.close())
 
 const AUDITS = [
   ['align', '.VPLocalSearchBox'],
@@ -25,7 +27,7 @@ const search = async (page: Page, query: string) => {
 }
 
 describe('search results', () => {
-  let contexts : Record<Scheme, Promise<BrowserContext>>
+  let contexts: Record<Scheme, Promise<BrowserContext>>
   beforeAll(() => {
     contexts = perScheme(colorScheme => bundleContext(browser, { colorScheme, viewport: WIDE }))
   })
@@ -55,7 +57,9 @@ describe('search results', () => {
       expect(count).toBeGreaterThan(5)
       const options = page.getByRole('option')
       await expect(options.count()).resolves.toBe(count)
-      const texts = await page.locator('a.result').evaluateAll(links => links.map(link => (link as HTMLElement).innerText))
+      const texts = await page
+        .locator('a.result')
+        .evaluateAll(links => links.map(link => (link as HTMLElement).innerText))
       const client = await page.context().newCDPSession(page)
       const { nodes } = await client.send('Accessibility.getFullAXTree')
       const strip = (text: string) => text.replaceAll(/\s+/g, '')
@@ -67,12 +71,13 @@ describe('search results', () => {
   it('moves the selection and opens a result', async () => {
     await open(await contexts.light, 'index.html', async page => {
       await search(page, 'align')
-      const active = () => page.evaluate(() => {
-        const id = document.querySelector('#localsearch-input')!.getAttribute('aria-activedescendant')!
-        const all = document.querySelectorAll(`[id="${id}"]`)
-        const selected = document.querySelectorAll('.VPLocalSearchBox [aria-selected="true"]').length
-        return [id, all.length, all[0]?.getAttribute('role'), all[0]?.getAttribute('aria-selected'), selected]
-      })
+      const active = () =>
+        page.evaluate(() => {
+          const id = document.querySelector('#localsearch-input')!.getAttribute('aria-activedescendant')!
+          const all = document.querySelectorAll(`[id="${id}"]`)
+          const selected = document.querySelectorAll('.VPLocalSearchBox [aria-selected="true"]').length
+          return [id, all.length, all[0]?.getAttribute('role'), all[0]?.getAttribute('aria-selected'), selected]
+        })
       await expect.poll(active).toStrictEqual(['localsearch-item-0', 1, 'option', 'true', 1])
       await page.keyboard.press('ArrowDown')
       await page.keyboard.press('ArrowDown')
@@ -88,6 +93,7 @@ describe('search results', () => {
       const next = await page.locator('a.result').nth(3).getAttribute('href')
       await page.locator('a.result').nth(3).click()
       await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).hash).toBe(next)
+      await page.locator('.VPLocalSearchBox').waitFor({ state: 'detached' })
       await expect(page.locator('.VPLocalSearchBox').count()).resolves.toBe(0)
     })
   })
@@ -112,4 +118,3 @@ describe('search results', () => {
     })
   })
 })
-

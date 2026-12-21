@@ -1,28 +1,28 @@
 import { computed, defineComponent, ref, shallowRef, watch } from 'vue'
 
 import { Popup, ScrollRegion } from '../../../kit'
-import { RuleCard }            from './RuleCard'
+import { RuleCard } from './RuleCard'
 
-import { lintShorthand, type Shorthand }    from '../../../lib/fixtures/lint-shorthand'
+import { lintShorthand, type Shorthand } from '../../../lib/fixtures/lint-shorthand'
 import { data as rules, type RenderedRule } from '../../../lib/rules/rules.data'
-import { highlight }                        from '../../../lib/shared/highlight'
-import { inlineCode }                       from '../../../lib/shared/inline-code'
-import { latestRun }                        from '../../../lib/shared/latest-run'
+import { highlight } from '../../../lib/shared/highlight'
+import { inlineCode } from '../../../lib/shared/inline-code'
+import { latestRun } from '../../../lib/shared/latest-run'
 
 interface ActiveFinding {
-  message   : string
-  rule      : RenderedRule
-  shorthand : Shorthand | null
+  message: string
+  rule: RenderedRule
+  shorthand: Shorthand | null
 }
 
 interface BlockPanes {
-  after  : string
-  before : string
+  after: string
+  before: string
 }
 
-const BLOCK_SIDES: readonly { label: string, side: keyof BlockPanes }[] = [
+const BLOCK_SIDES: readonly { label: string; side: keyof BlockPanes }[] = [
   { label: 'Before', side: 'before' },
-  { label: 'After',  side: 'after'  }
+  { label: 'After', side: 'after' }
 ]
 
 const CHIP = 'rounded-sm bg-text-1/8 px-0-45rem py-0-1rem text-text-2'
@@ -30,17 +30,17 @@ const CHIP = 'rounded-sm bg-text-1/8 px-0-45rem py-0-1rem text-text-2'
 const SHORTHAND = 'flex flex-wrap items-center gap-0-4rem font-mono text-xs'
 
 export interface LintFlagPopupHandle {
-  hide   : () => void
-  toggle : (event: Event) => boolean
+  hide: () => void
+  toggle: (event: Event) => boolean
 }
 
 export const LintFlagPopup = defineComponent({
   name: 'LintFlagPopup',
   setup(_props, { expose }) {
-    const active      = ref<ActiveFinding | null>(null)
-    const block       = shallowRef<BlockPanes | null>(null)
+    const active = ref<ActiveFinding | null>(null)
+    const block = shallowRef<BlockPanes | null>(null)
     const messageHtml = computed(() => inlineCode(active.value?.message ?? ''))
-    const target      = shallowRef<HTMLElement | null>(null)
+    const target = shallowRef<HTMLElement | null>(null)
 
     const run = latestRun()
 
@@ -59,16 +59,16 @@ export const LintFlagPopup = defineComponent({
         return true
       }
       const message = flag.dataset.message ?? ''
-      target.value  = flag
-      active.value  = {
+      target.value = flag
+      active.value = {
         message,
         rule,
-        shorthand : lintShorthand({
-          flagged   : flag.textContent ?? '',
+        shorthand: lintShorthand({
+          flagged: flag.textContent ?? '',
           message,
-          replaced  : flag.dataset.replaced,
-          rule      : slug,
-          suggested : flag.dataset.suggested
+          replaced: flag.dataset.replaced,
+          rule: slug,
+          suggested: flag.dataset.suggested
         })
       }
       return true
@@ -89,9 +89,9 @@ export const LintFlagPopup = defineComponent({
         block.value = null
         return
       }
-      const superseded      = run.begin()
+      const superseded = run.begin()
       const [after, before] = await Promise.all([
-        highlight(shorthand.after,  'python'),
+        highlight(shorthand.after, 'python'),
         highlight(shorthand.before, 'python')
       ])
       if (superseded()) return
@@ -111,60 +111,65 @@ export const LintFlagPopup = defineComponent({
         overflowPadding={16}
         theme="rule-card"
       >
-        {{ default: () => {
-          const finding = active.value
-          const panes   = block.value
-          return finding && (
-            <RuleCard clickable={false} rule={finding.rule}>
-              {{
-                header: () => (
-                  finding.shorthand?.kind === 'replace'
-                    ? (
-                      <span class={SHORTHAND}>
-                        <span class={`lint-chip-struck ${CHIP} line-through`}>{finding.shorthand.before}</span>
-                        <span aria-hidden="true" class="text-text-3">→</span>
-                        <span class="lint-chip-suggest rounded-sm px-0-45rem py-0-1rem bg-text-1/12 text-text-1">{finding.shorthand.after}</span>
-                      </span>
-                    )
-                    : finding.shorthand?.kind === 'remove'
-                    ? (
-                      <span class={SHORTHAND}>
-                        <span class={`lint-chip-struck ${CHIP} line-through`}>{finding.shorthand.text}</span>
-                      </span>
-                    )
-                    : finding.shorthand?.kind === 'insert'
-                    ? (
-                      <span class={SHORTHAND}>
-                        <span class={`lint-chip-insert ${CHIP}`}>
-                          {finding.shorthand.anchor}
-                          <ins class="lint-inserted no-underline bg-text-1/18 text-text-1">{finding.shorthand.inserted}</ins>
+        {{
+          default: () => {
+            const finding = active.value
+            const panes = block.value
+            return (
+              finding && (
+                <RuleCard clickable={false} rule={finding.rule}>
+                  {{
+                    header: () =>
+                      finding.shorthand?.kind === 'replace' ? (
+                        <span class={SHORTHAND}>
+                          <span class={`lint-chip-struck ${CHIP} line-through`}>{finding.shorthand.before}</span>
+                          <span aria-hidden="true" class="text-text-3">
+                            →
+                          </span>
+                          <span class="lint-chip-suggest rounded-sm px-0-45rem py-0-1rem bg-text-1/12 text-text-1">
+                            {finding.shorthand.after}
+                          </span>
                         </span>
-                      </span>
-                    )
-                    : finding.shorthand?.kind === 'block' && panes
-                    ? (
-                      <div class="lint-block flex min-h-0 flex-col gap-6">
-                        {BLOCK_SIDES.map(pane => (
-                          <div
-                            class="lint-block-side flex min-h-0 flex-col overflow-hidden rounded-sm border-1 bg-code-block border-divider"
-                            data-side={pane.side}
-                            key={pane.side}
-                          >
-                            <span class="lint-block-label border-b-1 border-b-divider/40 px-12 py-3 font-mono text-label tracking-label uppercase bg-code-block text-text-2">{pane.label}</span>
-                            <ScrollRegion
-                              class="lint-block-code code-text min-h-0 overflow-auto px-12 py-8"
-                              html={panes[pane.side]}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )
-                    : <span class="text-sm in-code:text-0-86em in-code:text-code-ink" innerHTML={messageHtml.value} />
-                )
-              }}
-            </RuleCard>
-          )
-        } }}
+                      ) : finding.shorthand?.kind === 'remove' ? (
+                        <span class={SHORTHAND}>
+                          <span class={`lint-chip-struck ${CHIP} line-through`}>{finding.shorthand.text}</span>
+                        </span>
+                      ) : finding.shorthand?.kind === 'insert' ? (
+                        <span class={SHORTHAND}>
+                          <span class={`lint-chip-insert ${CHIP}`}>
+                            {finding.shorthand.anchor}
+                            <ins class="lint-inserted no-underline bg-text-1/18 text-text-1">
+                              {finding.shorthand.inserted}
+                            </ins>
+                          </span>
+                        </span>
+                      ) : finding.shorthand?.kind === 'block' && panes ? (
+                        <div class="lint-block flex min-h-0 flex-col gap-6">
+                          {BLOCK_SIDES.map(pane => (
+                            <div
+                              class="lint-block-side flex min-h-0 flex-col overflow-hidden rounded-sm border-1 bg-code-block border-divider"
+                              data-side={pane.side}
+                              key={pane.side}
+                            >
+                              <span class="lint-block-label border-b-1 border-b-divider/40 px-12 py-3 font-mono text-label tracking-label uppercase bg-code-block text-text-2">
+                                {pane.label}
+                              </span>
+                              <ScrollRegion
+                                class="lint-block-code code-text min-h-0 overflow-auto px-12 py-8"
+                                html={panes[pane.side]}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span class="text-sm in-code:text-0-86em in-code:text-code-ink" innerHTML={messageHtml.value} />
+                      )
+                  }}
+                </RuleCard>
+              )
+            )
+          }
+        }}
       </Popup>
     )
   }

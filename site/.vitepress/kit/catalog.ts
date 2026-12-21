@@ -1,16 +1,16 @@
 import type { VNodeChild } from 'vue'
 
 import { CATALOG_SUFFIX } from '../lib/shared/constants'
-import { stripSuffix }    from '../lib/shared/strip-suffix'
+import { stripSuffix } from '../lib/shared/strip-suffix'
 
 interface Example {
-  label  : string
-  render : () => VNodeChild
+  label: string
+  render: () => VNodeChild
 }
 
 export interface Declaration {
-  examples : readonly Example[]
-  use      : string
+  examples: readonly Example[]
+  use: string
 }
 
 const sidecars = import.meta.glob<Declaration>('./**/*.catalog.tsx', { eager: true, import: 'declaration' })

@@ -24,7 +24,7 @@ describe('lineChurn', () => {
   })
 
   it('reads the same in both directions', () => {
-    const forward  = lineChurn('a\nb\nc', 'a\nx\ny\nc')
+    const forward = lineChurn('a\nb\nc', 'a\nx\ny\nc')
     const backward = lineChurn('a\nx\ny\nc', 'a\nb\nc')
     expect(forward.churn).toBe(backward.churn)
     expect(forward.shifts).toBe(backward.shifts)

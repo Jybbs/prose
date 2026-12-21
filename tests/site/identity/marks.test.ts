@@ -1,13 +1,13 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { readDrawing, readMarks, splitLockup } from '../../../site/.vitepress/lib/identity/mark-files'
-import { fileDrawing, MARK_FILES, PARTS }      from '../../../site/.vitepress/lib/identity/marks'
-import { publicDir }                           from '../../../site/.vitepress/lib/shared/paths'
+import { fileDrawing, MARK_FILES, PARTS } from '../../../site/.vitepress/lib/identity/marks'
+import { publicDir } from '../../../site/.vitepress/lib/shared/paths'
 
 import type { MarkFile, PartId } from '../../../site/.vitepress/lib/identity/marks'
 
-const read  = (file: MarkFile): string => fs.readFileSync(path.join(publicDir(import.meta.url), file), 'utf8')
+const read = (file: MarkFile): string => fs.readFileSync(path.join(publicDir(import.meta.url), file), 'utf8')
 const marks = readMarks(read)
 
 describe('the mark files', () => {
@@ -24,13 +24,16 @@ describe('the mark files', () => {
       const drawing = marks.files[name as MarkFile]
       expect(drawing.viewBox).toBe(marks.parts.nib.viewBox)
       const paths = (markup: string): string[] => markup.match(/<path [^>]*>/g)!
-      expect(paths(drawing.markup)).toStrictEqual(paths((parts as readonly PartId[]).map(part => marks.parts[part].markup).join('')))
+      expect(paths(drawing.markup)).toStrictEqual(
+        paths((parts as readonly PartId[]).map(part => marks.parts[part].markup).join(''))
+      )
     }
   )
 
   it('reads logo.svg as the P alone in its own box', () => {
     const logo = readDrawing(read('logo.svg'))
     expect(logo.markup.match(/<path /g)).toHaveLength(1)
+    expect(logo.markup.endsWith('/></g>')).toBe(true)
     expect(logo.viewBox).not.toBe(marks.parts.nib.viewBox)
   })
 })

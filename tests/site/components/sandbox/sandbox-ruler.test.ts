@@ -1,19 +1,19 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 
-import { SandboxRuler }    from '../../../../site/.vitepress/theme/components/sandbox/SandboxRuler'
+import { SandboxRuler } from '../../../../site/.vitepress/theme/components/sandbox/SandboxRuler'
 import type { LengthKnob } from '../../../../site/.vitepress/lib/sandbox/config-schema.data'
 
 const KNOBS: readonly LengthKnob[] = [
-  { default: 88, key: 'code-line-length',      label: 'Code' },
+  { default: 88, key: 'code-line-length', label: 'Code' },
   { default: 76, key: 'docstring-line-length', label: 'Docstring' }
 ]
 
 const mountRuler = (values: Record<string, number> = {}) =>
   mount(SandboxRuler, {
     props: {
-      lengths : KNOBS,
-      lengthOf : (key: string) => values[key] ?? 88
+      lengths: KNOBS,
+      lengthOf: (key: string) => values[key] ?? 88
     }
   })
 
@@ -31,7 +31,7 @@ describe('SandboxRuler', () => {
 
   it('steps a stop by one on an arrow key and to the large step with shift', async () => {
     const wrapper = mountRuler()
-    const stop    = wrapper.get('.sandbox-ruler-stop')
+    const stop = wrapper.get('.sandbox-ruler-stop')
     await stop.trigger('focusin')
     await stop.trigger('keydown', { key: 'ArrowRight' })
     await flushPromises()
@@ -45,7 +45,7 @@ describe('SandboxRuler', () => {
 
   it('jumps to the rail ends on Home and End', async () => {
     const wrapper = mountRuler()
-    const stop    = wrapper.get('.sandbox-ruler-stop')
+    const stop = wrapper.get('.sandbox-ruler-stop')
     await stop.trigger('focusin')
     await stop.trigger('keydown', { key: 'Home' })
     await flushPromises()
@@ -59,7 +59,7 @@ describe('SandboxRuler', () => {
 
   it('emits nothing for a step at the rail', async () => {
     const wrapper = mountRuler({ 'code-line-length': 180 })
-    const stop    = wrapper.get('.sandbox-ruler-stop')
+    const stop = wrapper.get('.sandbox-ruler-stop')
     await stop.trigger('focusin')
     await stop.trigger('keydown', { key: 'ArrowUp' })
     await flushPromises()
@@ -91,15 +91,26 @@ describe('SandboxRuler', () => {
   })
 
   it('holds a stop inside the slop, previews a drag past it, and commits on release', async () => {
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly report: ResizeObserverCallback) {}
-      disconnect() {}
-      observe(target: Element) { this.report([{ contentRect: { height: 10, width: 150 }, target } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver) }
-      unobserve() {}
-    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly report: ResizeObserverCallback) {}
+        disconnect() {}
+        observe(target: Element) {
+          this.report(
+            [{ contentRect: { height: 10, width: 150 }, target } as unknown as ResizeObserverEntry],
+            this as unknown as ResizeObserver
+          )
+        }
+        unobserve() {}
+      }
+    )
     const wrapper = mount(SandboxRuler, { attachTo: document.body, props: { lengths: KNOBS, lengthOf: () => 88 } })
     wrapper.get('.sandbox-ruler').element.getBoundingClientRect = () => new DOMRect(0, 0, 150, 10)
-    const move = (clientX: number) => document.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, clientX, clientY: 5, pointerId: 1 }))
+    const move = (clientX: number) =>
+      document.dispatchEvent(
+        new PointerEvent('pointermove', { button: 0, buttons: 1, clientX, clientY: 5, pointerId: 1 })
+      )
 
     await wrapper.get('.sandbox-ruler-stop').trigger('pointerdown', { button: 0, clientX: 0, clientY: 5, pointerId: 1 })
     move(60)

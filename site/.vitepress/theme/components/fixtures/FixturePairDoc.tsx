@@ -1,49 +1,51 @@
-import { isClient, useIntersectionObserver }                                                from '@vueuse/core'
+import { isClient, useIntersectionObserver } from '@vueuse/core'
 import { computed, defineComponent, nextTick, onMounted, ref, shallowRef, watch, withKeys } from 'vue'
-import type { PropType }                                                                    from 'vue'
+import type { PropType } from 'vue'
 
-import { CopyButton }                              from '../../../kit'
+import { CopyButton } from '../../../kit'
 import { LintFlagPopup, type LintFlagPopupHandle } from '../rules/LintFlagPopup'
-import { SandboxSeedButton }                       from '../sandbox/SandboxSeedButton'
+import { SandboxSeedButton } from '../sandbox/SandboxSeedButton'
 
-import { useMagicMove }     from '../../../lib/composables/use-magic-move'
+import { useMagicMove } from '../../../lib/composables/use-magic-move'
 import { useReducedMotion } from '../../../lib/composables/use-reduced-motion'
-import { useSquiggleDraw }  from '../../../lib/composables/use-squiggle-draw'
-import { codeFrom }         from '../../../lib/shared/code-from'
-import { SCROLL_STOP }      from '../../../lib/shared/constants'
-import type { FixtureTab }  from '../../../lib/shared/fixture-tab'
+import { useSquiggleDraw } from '../../../lib/composables/use-squiggle-draw'
+import { codeFrom } from '../../../lib/shared/code-from'
+import { SCROLL_STOP } from '../../../lib/shared/constants'
+import type { FixtureTab } from '../../../lib/shared/fixture-tab'
 
 export const FixturePairDoc = defineComponent({
-  name  : 'FixturePairDoc',
-  props : {
-    activeTab  : { required: true, type: String as PropType<FixtureTab> },
-    configHtml : String,
-    inputHtml  : { required: true, type: String },
-    outputHtml : { required: true, type: String },
+  name: 'FixturePairDoc',
+  props: {
+    activeTab: { required: true, type: String as PropType<FixtureTab> },
+    configHtml: String,
+    inputHtml: { required: true, type: String },
+    outputHtml: { required: true, type: String }
   },
   setup(props) {
     const reducedMotion = useReducedMotion()
-    const root          = shallowRef<HTMLElement | null>(null)
-    const popup         = shallowRef<LintFlagPopupHandle | null>(null)
+    const root = shallowRef<HTMLElement | null>(null)
+    const popup = shallowRef<LintFlagPopupHandle | null>(null)
 
-    const animate   = ref(false)
+    const animate = ref(false)
     const animating = ref(false)
 
     const { drawSquiggles, undrawn } = useSquiggleDraw()
 
     const { morphOptions, morphSteps, panel, precompile, steps } = useMagicMove()
 
-    const activeHtml = computed(() => props.activeTab === 'before' ? props.inputHtml : props.outputHtml)
-    const step       = computed(() => props.activeTab === 'before' ? 0 : 1)
+    const activeHtml = computed(() => (props.activeTab === 'before' ? props.inputHtml : props.outputHtml))
+    const step = computed(() => (props.activeTab === 'before' ? 0 : 1))
 
     // The copy button and lang chip render as the component's own persistent
     // elements so they hold their place across the morph, and the static markup
     // drops them so the two do not double up. The source resolves client-side,
     // where `codeFrom` has a DOM to read.
-    const activeCode   = computed(() => isClient ? codeFrom(activeHtml.value) : '')
-    const strippedHtml = computed(() => activeHtml.value
-      .replace(/<button\b[^>]*class="copy"[^>]*>\s*<\/button>/, '')
-      .replace(/<span class="lang">[^<]*<\/span>/, ''))
+    const activeCode = computed(() => (isClient ? codeFrom(activeHtml.value) : ''))
+    const strippedHtml = computed(() =>
+      activeHtml.value
+        .replace(/<button\b[^>]*class="copy"[^>]*>\s*<\/button>/, '')
+        .replace(/<span class="lang">[^<]*<\/span>/, '')
+    )
 
     // Once the fixture scrolls into view, load the renderer and highlighter,
     // paint the active step, then enable motion for later toggles. The
@@ -52,7 +54,7 @@ export const FixturePairDoc = defineComponent({
     async function prepare(): Promise<void> {
       if (panel.value || reducedMotion.value) return
       const before = codeFrom(props.inputHtml)
-      const after  = codeFrom(props.outputHtml)
+      const after = codeFrom(props.outputHtml)
       if (before === after) return
       steps.value = (await precompile(before, after)).steps
       await nextTick()
@@ -71,25 +73,33 @@ export const FixturePairDoc = defineComponent({
     // deferred render measures, so the morph is never sized while hidden.
     // With no morph to run (a lint-only fixture or reduced motion), draw the
     // squiggles directly so the line lands the same way it does after a morph.
-    watch(() => props.activeTab, tab => {
-      if (panel.value && animate.value && !reducedMotion.value) {
-        animating.value = true
-      } else if (tab === 'after') {
-        drawSquiggles()
+    watch(
+      () => props.activeTab,
+      tab => {
+        if (panel.value && animate.value && !reducedMotion.value) {
+          animating.value = true
+        } else if (tab === 'after') {
+          drawSquiggles()
+        }
       }
-    })
+    )
 
     // A gauge swaps the output in place, so the morph a later toggle runs reads
     // the output the gauge now holds.
-    watch(() => props.outputHtml, async () => {
-      if (!panel.value || steps.value.length === 0) return
-      steps.value = (await precompile(codeFrom(props.inputHtml), codeFrom(props.outputHtml))).steps
-    })
+    watch(
+      () => props.outputHtml,
+      async () => {
+        if (!panel.value || steps.value.length === 0) return
+        steps.value = (await precompile(codeFrom(props.inputHtml), codeFrom(props.outputHtml))).steps
+      }
+    )
 
     // The static HTML ships the wave drawn, so staging it undrawn at mount,
     // before the first paint, keeps the first-view entrance a clean draw
     // rather than a shrink-then-grow on intersection.
-    onMounted(() => { undrawn.value = true })
+    onMounted(() => {
+      undrawn.value = true
+    })
 
     const { stop } = useIntersectionObserver(root, ([entry]) => {
       if (!entry.isIntersecting) return
@@ -99,10 +109,7 @@ export const FixturePairDoc = defineComponent({
     })
 
     return () => (
-      <div
-        class="fixture-pair-doc copy-host relative overflow-hidden panel bg-code-block"
-        ref={root}
-      >
+      <div class="fixture-pair-doc copy-host relative overflow-hidden panel bg-code-block" ref={root}>
         {panel.value && morphSteps.value.length > 0 ? (
           <panel.value
             animate={animate.value && !reducedMotion.value}

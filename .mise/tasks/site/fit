@@ -5,5 +5,6 @@
 #MISE dir         = "site"
 #MISE sources     = ["@group:crate", "@group:site"]
 
-playwright install --only-shell chromium
+source "$MISE_PROJECT_ROOT/.mise/lib/browsers.bash"
+install_browsers chromium
 vitest run --config .vitepress/vitest.config.ts --project fit "$@"

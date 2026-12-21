@@ -1,22 +1,22 @@
-import { groupByMember }                 from '../shared/group-by-member.ts'
+import { groupByMember } from '../shared/group-by-member.ts'
 import { FAMILY_ORDER, type RuleFamily } from '../shared/registries.ts'
-import type { DiscoveredRule }           from './discovery.ts'
+import type { DiscoveredRule } from './discovery.ts'
 
 export interface RenderedRule extends DiscoveredRule {
-  captionHtml : string
-  familyLabel : string
+  captionHtml: string
+  familyLabel: string
 }
 
 export interface RulesData {
-  byFamily : Record<RuleFamily, readonly RenderedRule[]>
-  bySlug   : Record<string, RenderedRule>
-  list     : readonly RenderedRule[]
+  byFamily: Record<RuleFamily, readonly RenderedRule[]>
+  bySlug: Record<string, RenderedRule>
+  list: readonly RenderedRule[]
 }
 
 // Indexes a rendered rule list by slug and by family, giving every family an
 // entry even where no rule carries it.
 export function groupRules(list: readonly RenderedRule[]): RulesData {
   const byFamily = groupByMember(list, rule => rule.family, FAMILY_ORDER)
-  const bySlug   = Object.fromEntries(list.map(rule => [rule.slug, rule]))
+  const bySlug = Object.fromEntries(list.map(rule => [rule.slug, rule]))
   return { byFamily, bySlug, list }
 }

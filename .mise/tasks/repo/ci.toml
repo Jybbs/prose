@@ -1,7 +1,7 @@
 ["repo:ci"]
-alias       = "ci"
+alias = "ci"
 description = "Full local CI sweep"
-run         = [
+run = [
   "mise doctor project",
   { tasks = [
     "lock:audit",
@@ -9,6 +9,7 @@ run         = [
     "py:lint",
     "repo:audit",
     "repo:lint",
+    "repo:style",
     "rust:build",
     "rust:check",
     "rust:cruft",

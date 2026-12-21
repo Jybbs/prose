@@ -12,7 +12,7 @@ from subprocess      import CompletedProcess, run
 
 LIST = ".cache/insta/references"
 READ = [
-    "crate/src/snapshots/unit.snap", "tests/rust/fixtures/rule/a case/input.snap"
+    "a crate/src/snapshots/unit.snap", "tests/rust/fixtures/rule/a case/input.snap"
 ]
 TASK = Path(__file__).resolve().parents[3] / ".mise/tasks/rust/cruft"
 
@@ -24,11 +24,11 @@ def cruft(
 ) -> Callable[..., CompletedProcess]:
     """
     Writes a stand-in `cargo` printing each command it receives, with
-    `cargo metadata` printing a workspace of the one member `crate` and
+    `cargo metadata` printing a workspace of the one member `a crate` and
     `cargo insta` appending each path in `READ`, the last first, to the list
-    `INSTA_SNAPSHOT_REFERENCES_FILE` names, run from `crate` as `cargo` runs
-    a test binary and spelled through `crate/..` as a test target outside
-    its package's folder spells it.
+    `INSTA_SNAPSHOT_REFERENCES_FILE` names, run from `a crate` as `cargo`
+    runs a test binary and spelled through `a crate/..` as a test target
+    outside its package's folder spells it.
 
     Returns:
         A function running the task in a scratch tree holding each snapshot
@@ -49,17 +49,17 @@ def cruft(
             workdir({LIST: "".join(f"{root}/{path}\n" for path in beside)})
         metadata = dumps(
             {
-                "packages"       : [{"manifest_path": f"{root}/crate/Cargo.toml"}],
+                "packages"       : [{"manifest_path": f"{root}/a crate/Cargo.toml"}],
                 "workspace_root" : str(root)
             }
         )
-        lines = "\\n".join(f"{root}/crate/../{path}" for path in reversed(READ))
+        lines = "\\n".join(f"{root}/a crate/../{path}" for path in reversed(READ))
         stand_in(
             "cargo",
             f'[ "$1" = metadata ] && exec echo {quote(metadata)}\n'
             'echo "cargo $*"\n'
             '[ "$1" = insta ] || exit 0\n'
-            "cd crate\n"
+            'cd "a crate"\n'
             f"printf '{lines}\\n' >> \"$INSTA_SNAPSHOT_REFERENCES_FILE\"\n"
             f"exit {status}\n"
         )
@@ -79,15 +79,16 @@ def test_cruft_passes_where_a_test_reads_every_snapshot(
 
     assert (finished.returncode, finished.stderr) == (0, "")
     assert finished.stdout.splitlines() == [
-        "cargo insta test --exclude prose_wasm --unreferenced=ignore --workspace",
-        "cargo test --locked --package prose_wasm"
+        "cargo insta test --exclude prose_wasm --test-runner nextest "
+        "--unreferenced=ignore --workspace",
+        "cargo nextest run --locked --package prose_wasm"
     ]
 
 
 @mark.parametrize(
     "orphan",
     [
-        "crate/src/snapshots/orphan.snap",
+        "a crate/src/snapshots/orphan.snap",
         "tests/rust/fixtures/rule/case/lint_findings.snap",
         "tests/rust/snapshots/a name with spaces.snap"
     ]
@@ -123,6 +124,6 @@ def test_cruft_stops_at_a_failing_suite(cruft: Callable[..., CompletedProcess]):
     """
     Pins that a failing suite fails the task before it reads any snapshot.
     """
-    finished = cruft("crate/src/snapshots/orphan.snap", status=101)
+    finished = cruft("a crate/src/snapshots/orphan.snap", status=101)
 
     assert (finished.returncode, finished.stderr) == (101, "")

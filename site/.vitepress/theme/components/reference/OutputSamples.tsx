@@ -2,12 +2,12 @@ import { defineComponent, ref } from 'vue'
 
 import { DiffSample } from './DiffSample'
 
-import { Tabs }           from '../../../kit'
+import { Tabs } from '../../../kit'
 import type { TabsScope } from '../../../kit'
 
-import { FORMATS, SAMPLE }   from '../../../lib/reference/output-samples'
+import { FORMATS, SAMPLE } from '../../../lib/reference/output-samples'
 import type { SampleFormat } from '../../../lib/reference/output-samples'
-import { data }              from '../../../lib/reference/output-samples.data'
+import { data } from '../../../lib/reference/output-samples.data'
 
 type Shown = SampleFormat | 'diff'
 
@@ -20,35 +20,47 @@ const SHOWN: readonly Shown[] = [...FORMATS, 'diff']
 export const OutputSamples = defineComponent({
   name: 'OutputSamples',
   setup() {
-    const shown  = ref<Shown>('text')
+    const shown = ref<Shown>('text')
     const chosen = ref(0)
 
-    const records = (format: SampleFormat) => data.records[format].map((html, at) => (
-      <div
-        class="border-l-2 border-transparent pl-8 transition-colors data-marked:border-apricot"
-        data-marked={at === chosen.value || undefined}
-        innerHTML={html}
-        key={at}
-      />
-    ))
+    const records = (format: SampleFormat) =>
+      data.records[format].map((html, at) => (
+        <div
+          class="border-l-2 border-transparent pl-8 transition-colors data-marked:border-apricot"
+          data-marked={at === chosen.value || undefined}
+          innerHTML={html}
+          key={at}
+        />
+      ))
 
     return () => (
       <figure class="my-24">
         <figcaption class="code-caption">{SAMPLE.filename}</figcaption>
-        <div class="overflow-hidden panel bg-code-block *:m-0" innerHTML={data.findings[chosen.value]?.inputHtml ?? data.inputHtml} />
+        <div
+          class="overflow-hidden panel bg-code-block *:m-0"
+          innerHTML={data.findings[chosen.value]?.inputHtml ?? data.inputHtml}
+        />
         <ul aria-label="Findings by rule and position" class="my-12 flex list-none flex-wrap gap-6 p-0">
           {data.findings.map((finding, at) => (
             <li class="m-0" key={at}>
               <button
                 aria-pressed={at === chosen.value}
                 class="toggle-pill"
-                onClick={() => { chosen.value = at }}
+                onClick={() => {
+                  chosen.value = at
+                }}
                 type="button"
               >{`${finding.code} ${finding.row}:${finding.column}`}</button>
             </li>
           ))}
         </ul>
-        <Tabs label="Output format" modelValue={shown.value} onUpdate:modelValue={next => { shown.value = next }}>
+        <Tabs
+          label="Output format"
+          modelValue={shown.value}
+          onUpdate:modelValue={next => {
+            shown.value = next
+          }}
+        >
           {{
             default: (tabs: TabsScope<Shown>) => (
               <div>
@@ -68,9 +80,11 @@ export const OutputSamples = defineComponent({
                       hidden={false}
                       inert={format !== shown.value}
                     >
-                      {format === 'diff'
-                        ? <DiffSample />
-                        : [...records(format), format === 'json' ? <div class="pl-10" innerHTML={data.summary} /> : null]}
+                      {format === 'diff' ? (
+                        <DiffSample />
+                      ) : (
+                        [...records(format), format === 'json' ? <div class="pl-10" innerHTML={data.summary} /> : null]
+                      )}
                     </div>
                   ))}
                 </div>

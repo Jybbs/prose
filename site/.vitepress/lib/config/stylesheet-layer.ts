@@ -1,11 +1,11 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { isCSSRequest } from 'vite'
 
 import type { Plugin } from 'vite'
 
-const LAYER         = 'components'
+const LAYER = 'components'
 const SPECIAL_QUERY = /[?&](?:inline|raw|url)\b/
 
 const layered = (css: string): string => `@layer ${LAYER} {\n${css}\n}`

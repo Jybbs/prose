@@ -177,7 +177,7 @@ mise run rust:test
 mise review
 ```
 
-`rust:test` and `rust:suite` each take a filter after `--` and append it to every `cargo test` they run, behind the flags the task sets, so `mise run rust:suite -- reflow_parentheses` runs only the tests whose names hold `reflow_parentheses`. The arguments after a second `--` reach the test binaries in the same way. A `--test` target is not a filter, since the `prose_wasm` run of `rust:test` holds no test target and fails on one, and `rust:suite` runs it beside the targets it already names.
+`rust:test` and `rust:suite` each take a filter after `--` and pass it to nextest and the separate doctests, behind the flags the task sets, so `mise run rust:suite -- reflow_parentheses` runs only the tests whose names hold `reflow_parentheses`. The arguments after a second `--` reach the test binaries in the same way. A `--test` target is not a filter, since the `prose_wasm` run of `rust:test` holds no test target and fails on one, and `rust:suite` runs it beside the targets it already names.
 
 `mise review` opens every pending snapshot as a diff. Read the Python it proposes as a reader would rather than only checking that the branch is covered, and accept only what reads the way the rule should leave it, since an accepted snapshot becomes the living specification of what that rule produces.
 
@@ -237,6 +237,18 @@ That Python is the task scripts under `.mise/tasks/`, the pytest suite under `te
 A task script written in Python carries a `.py` suffix, which mise drops from the task's name, so `.mise/tasks/repo/audit.py` runs as `repo:audit`. `mise run repo:audit` fails on a tracked file without the suffix that runs through `uv run --script` or carries a [**PEP 723**](https://peps.python.org/pep-0723/) `script` block, since `mise lint` reads only `.py` files. A docstring in that Python opens on a verb in the third person (*"Returns the config"* rather than *"Return the config"*).
 
 ---
+
+### Local tools and caches
+
+After upgrading to `mr-boxington` 2.2.0, run `mise run rust:adopt` in a checkout with an existing Cargo target directory. It keeps eligible build products and leaves a link to the managed target. No global setup is needed.
+
+Bun and uv share their default download caches. Worktrees can share Playwright revisions by linking `.cache/playwright` to the project store. Each checkout keeps its own virtual environment, installed packages, browser contexts, Vitest module cache, reports, and site bundle.
+
+The Chromium-only tasks launch the revision pinned by Playwright through `agent-browser` with audio muted. The WebAssembly smoke tests open their Vitest page directly. The page suites and README recorder connect through the Chrome DevTools Protocol for isolated contexts, input, and frame capture. Runs that include the render suite share one Playwright server each for Chromium and WebKit.
+
+After `mise bake`, run `mise x -- hk check` for staged files or `mise run repo:style` for the whole checkout. Both check for merge conflicts and oversized files, validate TOML syntax and formatting with `taplo`, and check TypeScript with `oxfmt` and `oxlint`. To format a TOML file, run `mise x -- taplo fmt --config .mise/taplo.toml <file>`.
+
+The Rust suites, including `rust:proof` and the corpus sweeps, run under `cargo-nextest`. `PROSE_PROOF_PROFILE` selects the Cargo build profile. `rust:test` and `rust:suite` run documentation tests separately with `cargo test --doc`.
 
 ## 🪵 Lifting a Pin
 
@@ -345,22 +357,22 @@ The table lists each row beside the task that runs the same check locally:
 |---|---|---|---|
 | `🪶 Format` | `🪻 CI` | `mise run rust:check` | Rust source matches `rustfmt` |
 | `🪵 Lockfile` | `🪻 CI`, `🪻 Deploy` | `mise run lock:check` | Every lockfile matches its manifest |
-| `🪲 Advisories` | `🪻 CI` | `mise run lock:audit` | `mise audit` and `bun audit` find no published advisory against a tool `.mise/config.toml` pins or a package `site/bun.lock` resolves, and `mise audit` lists no tool as unchecked unless an `AUDIT_IGNORE` entry names it. The `AUDIT_IGNORE` variable of `.mise/config.toml` sets an advisory aside beside its reason only while it names no patched release, and an ignored advisory that gains one fails the row, naming the entry to delete and the release to lift to |
+| `🪲 Advisories` | `🪻 CI` | `mise run lock:audit` | `uv audit --locked` checks the Python lockfile. `mise audit` and `bun audit` find no published advisory against a tool `.mise/config.toml` pins or a package `site/bun.lock` resolves, and `mise audit` lists no tool as unchecked unless an `AUDIT_IGNORE` entry names it. The `AUDIT_IGNORE` variable of `.mise/config.toml` sets an advisory aside beside its reason only while it names no patched release, and an ignored advisory that gains one fails the row, naming the entry to delete and the release to lift to |
 | `🪷 Audit` | `🪻 CI`, `🪻 Deploy` | `mise run repo:audit` | Every invariant the docstring at the head of `.mise/tasks/repo/audit.py` lists holds, from cross-config pin parity to the pull-request path filters, and the pytest suite under `tests/scripts` passes |
 | `🧷 Workflows` | `🪻 CI` | `mise run repo:lint` | `zizmor` reports no finding across the workflows and composite actions |
 | `🪓 Unused` | `🪻 CI` | `mise run rust:unused` | Every dependency resolves the same features under `--workspace --exclude prose_wasm`, `-p prose`, and `-p prose -p prose_harness`, and `cargo-shear` reports no unused or misplaced dependency and no empty or unlinked source file |
 | `🛂 Crates` | `🪻 CI` | `mise run rust:deny` | `cargo-deny` finds no vulnerable or yanked crate, no unmaintained crate a workspace member lists directly, no license outside the allow list, no source but crates.io, no wildcard requirement, and no second version of a crate unless `.cargo/deny.toml` skips it |
 | `📎 Clippy` | `🪻 CI` | `mise run rust:lint` | `clippy` reports nothing across every target or in the build without the `native` feature |
-| `🪚 Suite` | `🪻 CI` | `mise run rust:suite` | Every Rust suite passes apart from the `corpus` and `settle` targets, which the `🥃 Proof` rows run, and the `prose_wasm` tests, which `☂️ Coverage` runs against `prose` built without `native` |
+| `🧵 Style` | `🪻 CI`, `🪻 Deploy` | `mise run repo:style` | All tracked files pass the pre-commit checks, including TOML formatting with `taplo` and TypeScript formatting with `oxfmt` |
 | `🧬 Parity` | `🪻 CI` | `mise run rust:parity` | Building the `prose` binary after the workspace tests compiles the `prose` library no second time |
 | `🥃 Proof · Corpus` | `🪻 CI` | `PROSE_PROOF_PROFILE=probe mise run rust:proof corpus` | The fixture tree settles in one pass at every line length and budget axis under both `target-version` settings, with every reported fix applied |
 | `🥃 Proof · Settle` | `🪻 CI` | `PROSE_PROOF_PROFILE=probe mise run rust:proof settle` | Each rule alone and each ordered rule pair settles the fixture tree in one pass at every line length under both `target-version` settings, every seating that result rests on is declared in the registry, and each rule declaring `PRESERVES_TREE` keeps its input's tree |
 | `🪻 Prose` | `🪻 CI` | `mise run py:lint` | The checkout's own build of *Prose* reports no rewrite and no lint finding in the repository's Python outside the fixture trees |
 | `🛶 Wasm` | `🪻 CI` | `mise run wasm:lint` | `clippy` reports nothing in `prose_wasm` for the wasm target |
 | `🪃 Browser` | `🪻 CI` | `mise run wasm:smoke` | The packed web module formats Python in a browser smoke test |
-| `☂️ Coverage` | `🪻 CI`, `🪻 Deploy` | `mise run rust:coverage`, `mise run site:coverage` | The `prose_wasm` tests pass against `prose` built without `native`, and the Rust and docs-site coverage reports reach Codecov, whose status checks fail below **95%** on the project total and on each patch |
+| `☂️ Coverage` | `🪻 CI`, `🪻 Deploy` | `mise run rust:coverage`, `mise run site:coverage` | The locked Rust workspace tests run under `cargo llvm-cov nextest`, with `prose_wasm` tested separately against `prose` built without `native`. The vendored library sits outside the workspace, so its tests run under `cargo nextest run` before eligible doctests run under `cargo test --doc`. The Rust and docs-site coverage reports reach Codecov, whose status checks fail below **95%** on the project total and on each patch |
 | `🪡 Typecheck` | `🪻 Deploy` | `mise run site:typecheck` | `tsc` reports no type error in the docs site |
-| `🧶 Lint` | `🪻 Deploy` | `mise run site:lint` | `oxlint` reports nothing in the docs site's TypeScript |
+| `🧶 Lint` | `🪻 Deploy` | `mise run site:lint` | The site's TypeScript passes `oxfmt` and `oxlint`, and contains no lint suppressions |
 | `🧹 Cruft` | `🪻 Deploy` | `mise run site:cruft` | `knip` finds no dead code or unused dependency in the docs site |
 | `🎞️ Press` | `🪻 Deploy` | `mise run site:links` | The docs site builds and every internal link resolves |
 | `🖋️ Render` | `🪻 Deploy` | `mise run site:bake`, `mise run site:provision`, `mise run site:render` | Chromium computes the expected value for the marks, narrow breakpoints, and neutral surfaces the render suite lists on the pressed docs site, the shell card's language label clears its code, and in Chromium and WebKit the rules index eases its height with its rows through a family filter and keeps each slug on one line |

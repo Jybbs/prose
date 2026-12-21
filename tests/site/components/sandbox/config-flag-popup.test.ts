@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { mount }    from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
-import { Popup }                      from '../../../../site/.vitepress/kit'
-import { ConfigFlagPopup }            from '../../../../site/.vitepress/theme/components/sandbox/ConfigFlagPopup'
+import { Popup } from '../../../../site/.vitepress/kit'
+import { ConfigFlagPopup } from '../../../../site/.vitepress/theme/components/sandbox/ConfigFlagPopup'
 import type { ConfigFlagPopupHandle } from '../../../../site/.vitepress/theme/components/sandbox/ConfigFlagPopup'
 
 const MESSAGE = 'warning: unknown key `rules.align-equals.max-shfit` in [tool.prose]'
@@ -17,15 +17,16 @@ const escape = async (): Promise<void> => {
 // through a token inside the flag.
 async function opened() {
   vi.useFakeTimers()
-  document.body.innerHTML = `<span class="lint-flag" data-message="${MESSAGE}">`
-                          + '<span class="token"></span></span><span class="code"></span>'
-  const flag    = document.querySelector<HTMLElement>('.lint-flag')!
+  document.body.innerHTML =
+    `<span class="lint-flag" data-message="${MESSAGE}">` +
+    '<span class="token"></span></span><span class="code"></span>'
+  const flag = document.querySelector<HTMLElement>('.lint-flag')!
   const wrapper = mount(ConfigFlagPopup, {
-    attachTo : document.body,
-    global   : { stubs: { teleport: true } },
-    props    : { rules: [] }
+    attachTo: document.body,
+    global: { stubs: { teleport: true } },
+    props: { rules: [] }
   })
-  const popup  = wrapper.vm as unknown as ConfigFlagPopupHandle
+  const popup = wrapper.vm as unknown as ConfigFlagPopupHandle
   const isOpen = () => wrapper.findComponent(Popup).props('open')
   popup.show({ target: flag.querySelector('.token') } as unknown as Event)
   await vi.runAllTimersAsync()
@@ -33,11 +34,13 @@ async function opened() {
 }
 
 describe('ConfigFlagPopup', () => {
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('closes the card on Escape and leaves focus where it is', async () => {
     const { isOpen } = await opened()
-    const before     = document.activeElement
+    const before = document.activeElement
     await escape()
     expect(isOpen()).toBe(false)
     expect(document.activeElement).toBe(before)
@@ -83,10 +86,10 @@ describe('ConfigFlagPopup', () => {
   it('closes on the schedule of the first leave however many leaves follow', async () => {
     vi.useFakeTimers()
     const flag = document.createElement('span')
-    flag.className       = 'lint-flag'
+    flag.className = 'lint-flag'
     flag.dataset.message = MESSAGE
     const wrapper = mount(ConfigFlagPopup, { global: { stubs: { teleport: true } }, props: { rules: [] } })
-    const popup   = wrapper.vm as unknown as ConfigFlagPopupHandle
+    const popup = wrapper.vm as unknown as ConfigFlagPopupHandle
     popup.show({ target: flag } as unknown as Event)
     await nextTick()
     expect(wrapper.findComponent(Popup).props('open')).toBe(true)

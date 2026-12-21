@@ -1,22 +1,22 @@
 interface SplittableToken {
   content: string
-  level  : number
-  type   : string
+  level: number
+  type: string
 }
 
 type TokenCtor<T> = new (type: string, tag: string, nesting: 0 | 1 | -1) => T
 
 function splitTextToken<T extends SplittableToken>(
-  child    : T,
-  pattern  : RegExp,
+  child: T,
+  pattern: RegExp,
   TokenCtor: TokenCtor<T>,
-  replace  : (match: RegExpExecArray) => T[] | null
+  replace: (match: RegExpExecArray) => T[] | null
 ): T | T[] {
   const text = child.content
   pattern.lastIndex = 0
   const out: T[] = []
-  let   cursor   = 0
-  let   match: RegExpExecArray | null
+  let cursor = 0
+  let match: RegExpExecArray | null
 
   while ((match = pattern.exec(text)) !== null) {
     const replacement = replace(match)
@@ -37,18 +37,18 @@ function splitTextToken<T extends SplittableToken>(
 }
 
 export function replaceTextTokens<T extends SplittableToken>(
-  children : T[],
+  children: T[],
   TokenCtor: TokenCtor<T>,
-  pattern  : RegExp,
-  replace  : (match: RegExpExecArray, child: T) => T[] | null,
-  options  : { skipInsideLinks?: boolean } = {}
+  pattern: RegExp,
+  replace: (match: RegExpExecArray, child: T) => T[] | null,
+  options: { skipInsideLinks?: boolean } = {}
 ): T[] {
   const out: T[] = []
-  let   inLink   = 0
+  let inLink = 0
 
   for (const child of children) {
     if (options.skipInsideLinks) {
-      if (child.type === 'link_open')  inLink++
+      if (child.type === 'link_open') inLink++
       if (child.type === 'link_close') inLink--
     }
     if (child.type !== 'text' || inLink > 0) {
@@ -57,19 +57,15 @@ export function replaceTextTokens<T extends SplittableToken>(
     }
     const replaced = splitTextToken(child, pattern, TokenCtor, m => replace(m, child))
     if (Array.isArray(replaced)) out.push(...replaced)
-    else                         out.push(replaced)
+    else out.push(replaced)
   }
 
   return out
 }
 
-function makeText<T extends SplittableToken>(
-  content  : string,
-  level    : number,
-  TokenCtor: TokenCtor<T>
-): T {
-  const t   = new TokenCtor('text', '', 0)
+function makeText<T extends SplittableToken>(content: string, level: number, TokenCtor: TokenCtor<T>): T {
+  const t = new TokenCtor('text', '', 0)
   t.content = content
-  t.level   = level
+  t.level = level
   return t
 }

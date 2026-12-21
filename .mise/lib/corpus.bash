@@ -55,5 +55,5 @@ settle_corpus() {
 }
 
 sweep_test() {
-  cargo test --exclude prose_wasm --locked --profile probe --workspace "$@"
+  cargo nextest run --cargo-profile probe --exclude prose_wasm --locked --workspace "$@"
 }

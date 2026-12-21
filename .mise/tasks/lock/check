@@ -11,6 +11,9 @@
 
 (cd site && bun install --dry-run --frozen-lockfile)
 cargo metadata --format-version 1 --locked > /dev/null
-mise lock --check
-MISE_LOCKED_SCOPES=project mise install --dry-run --force --locked
+(
+  unset MISE_ENABLE_TOOLS
+  mise lock --check --json
+  MISE_LOCKED_SCOPES=project mise install --dry-run --force --locked
+)
 uv lock --check --project crate

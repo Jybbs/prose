@@ -1,31 +1,30 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { requireString } from './require-string.ts'
-import { parseToml }     from './toml.ts'
+import { parseToml } from './toml.ts'
 
-export function readPackageVersions(
-  siteDir : string,
-  names   : readonly string[]
-): Record<string, string> {
+export function readPackageVersions(siteDir: string, names: readonly string[]): Record<string, string> {
   const manifestPath = path.join(siteDir, 'package.json')
-  const parsed       = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
-    devDependencies? : Record<string, unknown>
-    overrides?       : Record<string, unknown>
+  const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    devDependencies?: Record<string, unknown>
+    overrides?: Record<string, unknown>
   }
-  return Object.fromEntries(names.map(name => [
-    name,
-    requireString(
-      parsed.devDependencies?.[name] ?? parsed.overrides?.[name],
-      `Could not find devDependencies['${name}'] or overrides['${name}'] in ${manifestPath}`
-    )
-  ]))
+  return Object.fromEntries(
+    names.map(name => [
+      name,
+      requireString(
+        parsed.devDependencies?.[name] ?? parsed.overrides?.[name],
+        `Could not find devDependencies['${name}'] or overrides['${name}'] in ${manifestPath}`
+      )
+    ])
+  )
 }
 
 export function readRequiresPython(crateDir: string): string {
   const projectPath = path.join(crateDir, 'pyproject.toml')
-  const parsed      = parseToml(projectPath) as { project?: { 'requires-python'?: unknown } }
-  const bound       = requireString(
+  const parsed = parseToml(projectPath) as { project?: { 'requires-python'?: unknown } }
+  const bound = requireString(
     parsed.project?.['requires-python'],
     `Could not find project.requires-python in ${projectPath}`
   )
@@ -34,7 +33,7 @@ export function readRequiresPython(crateDir: string): string {
 
 export function readRuffRelease(crateDir: string): string {
   const cargoPath = path.join(crateDir, 'Cargo.toml')
-  const parsed    = parseToml(cargoPath) as {
+  const parsed = parseToml(cargoPath) as {
     package?: { metadata?: { ruff?: { release?: unknown } } }
   }
   return requireString(

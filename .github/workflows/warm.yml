@@ -46,20 +46,25 @@ jobs:
       matrix:
         include:
           - command    : mise run rust:lint
+            tools      : rust mr-boxington
             name       : 📎 Clippy
             shared-key : prose-clippy
           - command    : mise run rust:build
+            tools      : rust mr-boxington
             name       : 🗜️ Build
             shared-key : prose-debug
           - command    : mise run wasm:smoke
+            tools      : rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
             module     : 'true'
             name       : 🪃 Browser
             save       : 'false'
             shared-key : prose-wasm
           - command    : mise run rust:upload
+            tools      : rust mr-boxington python ruff aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
             shared-key : prose-coverage
           - command    : mise run rust:probe
+            tools      : rust mr-boxington cargo-nextest
             name       : 🔦 Probe
             shared-key : prose-probe-workspace
 
@@ -74,13 +79,15 @@ jobs:
         with:
           save       : ${{ matrix.save }}
           shared-key : ${{ matrix.shared-key }}
+          tools      : ${{ matrix.tools }}
 
       - name : Restore the wasm module
+        id   : wasm-module
         if   : ${{ matrix.module == 'true' }}
         uses : $/.github/actions/restore-wasm
 
       - name : ${{ matrix.command }}
-        env  : { CODECOV_TOKEN: "${{ endsWith(matrix.command, ':upload') && secrets.CODECOV_TOKEN || '' }}" }
+        env  : { PROSE_WASM_RESTORED: "${{ steps.wasm-module.outputs.cache-hit }}", CODECOV_TOKEN: "${{ endsWith(matrix.command, ':upload') && secrets.CODECOV_TOKEN || '' }}" }
         run  : ${{ matrix.command }}
 
   packages:

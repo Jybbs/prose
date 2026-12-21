@@ -1,6 +1,6 @@
-import loader           from '../../../site/.vitepress/lib/reference/config-keys.data'
+import loader from '../../../site/.vitepress/lib/reference/config-keys.data'
 import { declaredKeys } from '../../../site/.vitepress/lib/shared/rule-schema'
-import { SCHEMA }       from '../schema'
+import { SCHEMA } from '../schema'
 
 const keys = await loader.load([])
 

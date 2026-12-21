@@ -2,17 +2,23 @@
 import { nextTick, shallowRef } from 'vue'
 
 import { coverOf, placeCard, useKeyCard } from '../../../site/.vitepress/lib/composables/use-key-card'
-import { domTest, mountSetup, stubRect }  from '../dom'
+import { domTest, mountSetup, stubRect } from '../dom'
 
-const box = (left: number, top: number, width: number, height: number) =>
-  ({ bottom: top + height, height, left, right: left + width, top, width })
+const box = (left: number, top: number, width: number, height: number) => ({
+  bottom: top + height,
+  height,
+  left,
+  right: left + width,
+  top,
+  width
+})
 
 describe('placeCard', () => {
-  it('hangs the card at its key\'s right where the page has room', () => {
+  it("hangs the card at its key's right where the page has room", () => {
     expect(placeCard(box(100, 50, 200, 24), 300, 1440, 80)).toStrictEqual({ gap: 14, side: 'right', x: 314, y: 50 })
   })
 
-  it('hangs the card at its key\'s left where the right runs past the page', () => {
+  it("hangs the card at its key's left where the right runs past the page", () => {
     expect(placeCard(box(900, 50, 200, 24), 300, 1200, 80)).toStrictEqual({ gap: 14, side: 'left', x: 586, y: 50 })
   })
 

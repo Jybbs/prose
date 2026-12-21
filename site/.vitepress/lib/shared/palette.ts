@@ -5,7 +5,7 @@ import type { GlossaryFamily, SectionSlug } from './registries.ts'
 export type Scheme = (typeof SCHEMES)[number]
 
 type Ground = keyof typeof GROUNDS | 'any' | 'card' | 'chip' | 'selected' | 'wash'
-type Text   = 'text-1' | 'text-2' | 'text-3'
+type Text = 'text-1' | 'text-2' | 'text-3'
 
 export const SCHEMES = ['dark', 'light'] as const
 
@@ -24,21 +24,21 @@ export const srgbMix = (base: string, hue: string, share: number): string =>
   formatHex(interpolate([base, hue], 'rgb')(share / 100))
 
 export const HUES = {
-  apricot      : '#e8876f',
-  casper       : '#adbdcd',
-  celadon      : '#8cc5a3',
-  chambray     : '#7db3e0',
-  champagne    : '#f0e9bc',
-  dexter       : '#6db0b5',
-  eureka       : '#e8c840',
-  'grams-hair' : '#f6f8fa',
-  heath        : '#c08597',
-  oat          : '#cdbda5',
-  rainee       : '#b8c8a8',
-  toronto      : '#5069ad',
-  ube          : '#8a80cb',
-  whiskey      : '#d4a574',
-  woodsmoke    : '#17171b'
+  apricot: '#e8876f',
+  casper: '#adbdcd',
+  celadon: '#8cc5a3',
+  chambray: '#7db3e0',
+  champagne: '#f0e9bc',
+  dexter: '#6db0b5',
+  eureka: '#e8c840',
+  'grams-hair': '#f6f8fa',
+  heath: '#c08597',
+  oat: '#cdbda5',
+  rainee: '#b8c8a8',
+  toronto: '#5069ad',
+  ube: '#8a80cb',
+  whiskey: '#d4a574',
+  woodsmoke: '#17171b'
 } as const
 
 export const BRAND = 'ube' satisfies keyof typeof HUES
@@ -46,16 +46,17 @@ export const BRAND = 'ube' satisfies keyof typeof HUES
 // Declares each shade of the brand hue as the color it mixes toward and the
 // share it takes of that color.
 export const BRAND_SHADES = {
-  'ube-deep'  : { share: 22, toward: 'black' },
-  'ube-mid'   : { share: 18, toward: 'white' },
-  'ube-night' : { share: 45, toward: 'black' },
-  'ube-pale'  : { share: 36, toward: 'white' }
-} as const satisfies Record<string, { share: number, toward: 'black' | 'white' }>
+  'ube-deep': { share: 22, toward: 'black' },
+  'ube-mid': { share: 18, toward: 'white' },
+  'ube-night': { share: 45, toward: 'black' },
+  'ube-pale': { share: 36, toward: 'white' }
+} as const satisfies Record<string, { share: number; toward: 'black' | 'white' }>
 
 export const PALETTE = {
   ...HUES,
-  ...Object.fromEntries(Object.entries(BRAND_SHADES).map(([name, { share, toward }]) =>
-    [name, oklchMix(HUES[BRAND], toward, share)])) as Record<keyof typeof BRAND_SHADES, string>
+  ...(Object.fromEntries(
+    Object.entries(BRAND_SHADES).map(([name, { share, toward }]) => [name, oklchMix(HUES[BRAND], toward, share)])
+  ) as Record<keyof typeof BRAND_SHADES, string>)
 }
 
 // Holds the grounds each scheme draws on, the page being VitePress's
@@ -64,42 +65,42 @@ export const PALETTE = {
 // Grams Hair in the light scheme and the `github-dark` theme's editor background
 // in the dark.
 export const GROUNDS = {
-  code : { dark: '#24292e', light: HUES['grams-hair'] },
-  page : { dark: '#1b1b1f', light: '#ffffff' },
-  soft : { dark: HUES.woodsmoke, light: '#f6f6f7' }
+  code: { dark: '#24292e', light: HUES['grams-hair'] },
+  page: { dark: '#1b1b1f', light: '#ffffff' },
+  soft: { dark: HUES.woodsmoke, light: '#f6f6f7' }
 } satisfies Record<string, Record<Scheme, string>>
 
 // Holds VitePress's three text colors and its `--vp-c-bg-alt` and
 // `--vp-c-gray-soft` grounds, the last as the opaque color its alpha leaves
 // over the page.
 export const VITEPRESS: Record<Text | 'bg-alt' | 'gray-soft', Record<Scheme, string>> = {
-  'bg-alt'    : { dark: '#161618', light: '#f6f6f7' },
-  'gray-soft' : { dark: srgbMix(GROUNDS.page.dark, '#657585', 16), light: srgbMix(GROUNDS.page.light, '#8e96aa', 14) },
-  'text-1'    : { dark: '#dfdfd6', light: '#3c3c43' },
-  'text-2'    : { dark: '#98989f', light: '#67676c' },
-  'text-3'    : { dark: '#6a6a71', light: '#929295' }
+  'bg-alt': { dark: '#161618', light: '#f6f6f7' },
+  'gray-soft': { dark: srgbMix(GROUNDS.page.dark, '#657585', 16), light: srgbMix(GROUNDS.page.light, '#8e96aa', 14) },
+  'text-1': { dark: '#dfdfd6', light: '#3c3c43' },
+  'text-2': { dark: '#98989f', light: '#67676c' },
+  'text-3': { dark: '#6a6a71', light: '#929295' }
 }
 
 export const FAMILIES: Record<GlossaryFamily, string> = {
-  alignment  : PALETTE.eureka,
-  cli        : PALETTE['ube-night'],
-  docs       : PALETTE.celadon,
-  engine     : PALETTE.ube,
-  formatting : PALETTE.heath,
-  layout     : PALETTE.toronto,
-  lint       : PALETTE.apricot,
-  ordering   : PALETTE.chambray
+  alignment: PALETTE.eureka,
+  cli: PALETTE['ube-night'],
+  docs: PALETTE.celadon,
+  engine: PALETTE.ube,
+  formatting: PALETTE.heath,
+  layout: PALETTE.toronto,
+  lint: PALETTE.apricot,
+  ordering: PALETTE.chambray
 }
 
 // Keyed by section slug so a rename in the `SECTIONS` registry fails here,
 // where the accent tokens the OG cards resolve are emitted. Rules pages
 // accent by family instead, so the `rules` slug carries no section hue.
 export const SECTIONS: Record<Exclude<SectionSlug, 'rules'>, string> = {
-  architecture : PALETTE.dexter,
-  guide        : PALETTE.oat,
-  integrations : PALETTE.rainee,
-  reference    : PALETTE.casper,
-  sandbox      : PALETTE.whiskey
+  architecture: PALETTE.dexter,
+  guide: PALETTE.oat,
+  integrations: PALETTE.rainee,
+  reference: PALETTE.casper,
+  sandbox: PALETTE.whiskey
 }
 
 type Hue = GlossaryFamily | keyof typeof PALETTE | Text
@@ -136,9 +137,9 @@ const SHADES: [colors: readonly Hue[], grounds: readonly Ground[], ratios: reado
 // toward white on a dark one, which is `hue` itself wherever the hue already
 // reads at that ratio.
 export function shadeReading(grounds: string | readonly string[], hue: string, ratio: number): string {
-  const all    = [grounds].flat()
+  const all = [grounds].flat()
   const toward = wcagLuminance(all[0]!) > 0.5 ? 'black' : 'white'
-  const shades = Array.from({ length: 101 }, (_, share) => share ? oklchMix(hue, toward, share) : hue)
+  const shades = Array.from({ length: 101 }, (_, share) => (share ? oklchMix(hue, toward, share) : hue))
   return shades.find(shade => all.every(ground => wcagContrast(shade, ground) >= ratio))!
 }
 
@@ -146,19 +147,25 @@ export function shadeReading(grounds: string | readonly string[], hue: string, r
 function groundsOf(ground: Ground, scheme: Scheme): string[] {
   const page = GROUNDS.page[scheme]
   switch (ground) {
-    case 'any'      : return [page, GROUNDS.soft[scheme], GROUNDS.code[scheme]]
-    case 'card'     : return [page, GROUNDS.soft[scheme]]
-    case 'chip'     : return [srgbMix(page, VITEPRESS['text-1'][scheme], 5)]
-    case 'selected' : return [srgbMix(page, PALETTE.ube, 12)]
-    case 'wash'     : return [srgbMix(page, VITEPRESS['bg-alt'][scheme], 30)]
-    default         : return [GROUNDS[ground][scheme]]
+    case 'any':
+      return [page, GROUNDS.soft[scheme], GROUNDS.code[scheme]]
+    case 'card':
+      return [page, GROUNDS.soft[scheme]]
+    case 'chip':
+      return [srgbMix(page, VITEPRESS['text-1'][scheme], 5)]
+    case 'selected':
+      return [srgbMix(page, PALETTE.ube, 12)]
+    case 'wash':
+      return [srgbMix(page, VITEPRESS['bg-alt'][scheme], 30)]
+    default:
+      return [GROUNDS[ground][scheme]]
   }
 }
 
 // Returns the hex `hue` names in `scheme`.
 function hexOf(hue: Hue, scheme: Scheme): string {
   if (hue in FAMILIES) return FAMILIES[hue as GlossaryFamily]
-  if (hue in PALETTE)  return PALETTE[hue as keyof typeof PALETTE]
+  if (hue in PALETTE) return PALETTE[hue as keyof typeof PALETTE]
   return VITEPRESS[hue as Text][scheme]
 }
 
@@ -169,11 +176,18 @@ export function shadeName(hue: string, ground: string, ratio: number): string {
 }
 
 function shadesOf(scheme: Scheme): Record<string, string> {
-  return Object.fromEntries(SHADES.flatMap(([colors, grounds, ratios]) =>
-    colors.flatMap(hue => grounds.flatMap(ground => ratios.map(ratio => [
-      shadeName(hue, ground, ratio),
-      shadeReading(groundsOf(ground, scheme), hexOf(hue, scheme), ratio)
-    ])))))
+  return Object.fromEntries(
+    SHADES.flatMap(([colors, grounds, ratios]) =>
+      colors.flatMap(hue =>
+        grounds.flatMap(ground =>
+          ratios.map(ratio => [
+            shadeName(hue, ground, ratio),
+            shadeReading(groundsOf(ground, scheme), hexOf(hue, scheme), ratio)
+          ])
+        )
+      )
+    )
+  )
 }
 
 // Lists the roles whose color depends on the scheme. The link is Ube Deep, or
@@ -182,17 +196,13 @@ function shadesOf(scheme: Scheme): Record<string, string> {
 // code ground turned to Ube's hue at a low chroma and nearly its lightness.
 function schemeRoles(scheme: Scheme): Record<string, string> {
   const gray = oklch(VITEPRESS['gray-soft'][scheme])!
-  const ube  = oklch(HUES.ube)!
-  const code = scheme === 'light'
-    ? { c: 0.026, l: gray.l - 0.008 }
-    : { c: 0.04, l: gray.l }
-  const aside = scheme === 'light'
-    ? { c: 0.035, h: 62, l: 0.39 }
-    : { c: 0.036, h: 55, l: 0.83 }
+  const ube = oklch(HUES.ube)!
+  const code = scheme === 'light' ? { c: 0.026, l: gray.l - 0.008 } : { c: 0.04, l: gray.l }
+  const aside = scheme === 'light' ? { c: 0.035, h: 62, l: 0.39 } : { c: 0.036, h: 55, l: 0.83 }
   return {
-    aside         : formatHex({ mode: 'oklch', ...aside }),
-    'code-ground' : formatHex({ mode: 'oklch', h: ube.h, ...code }),
-    link          : scheme === 'light' ? PALETTE['ube-deep'] : PALETTE['ube-pale']
+    aside: formatHex({ mode: 'oklch', ...aside }),
+    'code-ground': formatHex({ mode: 'oklch', h: ube.h, ...code }),
+    link: scheme === 'light' ? PALETTE['ube-deep'] : PALETTE['ube-pale']
   }
 }
 
@@ -215,23 +225,31 @@ function prefixed(prefix: string, colors: Record<string, string>): Record<string
 // under a rule's hover card, its hue beside a nib shade reading 4.5:1 and an
 // edge shade reading 3.4:1 on each ground a badge sits on.
 function familyAccents(): string {
-  const shades = (Object.keys(ACCENT_RATIOS) as (keyof typeof ACCENT_RATIOS)[]).flatMap(kind => ['', '-card', '-chip', '-soft'].map(ground => ({ ground, kind })))
-  return Object.keys(FAMILIES).map(family => {
-    const lines = [
-      `  --family-color: var(--color-family-${family});`,
-      ...shades.map(({ ground, kind }) =>
-        `  --family-${kind}${ground}: var(--prose-shade-${shadeName(family, ground.slice(1) || 'page', ACCENT_RATIOS[kind])});`)
-    ]
-    return `[data-family="${family}"],\n[data-popup="rule-card"]:has(.rule-card[data-family="${family}"]) {\n${lines.join('\n')}\n}\n`
-  }).join('')
+  const shades = (Object.keys(ACCENT_RATIOS) as (keyof typeof ACCENT_RATIOS)[]).flatMap(kind =>
+    ['', '-card', '-chip', '-soft'].map(ground => ({ ground, kind }))
+  )
+  return Object.keys(FAMILIES)
+    .map(family => {
+      const lines = [
+        `  --family-color: var(--color-family-${family});`,
+        ...shades.map(
+          ({ ground, kind }) =>
+            `  --family-${kind}${ground}: var(--prose-shade-${shadeName(family, ground.slice(1) || 'page', ACCENT_RATIOS[kind])});`
+        )
+      ]
+      return `[data-family="${family}"],\n[data-popup="rule-card"]:has(.rule-card[data-family="${family}"]) {\n${lines.join('\n')}\n}\n`
+    })
+    .join('')
 }
 
 // Writes the shades, the shiki ground, and each family's accents, none of which
 // Tailwind's theme declares.
 export function paletteCss(): string {
-  return block(':root', { ...prefixed('--prose-shade-', SCHEME_SHADES.light), '--prose-shiki-dark-bg': GROUNDS.code.dark })
-    + block('.dark', prefixed('--prose-shade-', SCHEME_SHADES.dark))
-    + familyAccents()
+  return (
+    block(':root', { ...prefixed('--prose-shade-', SCHEME_SHADES.light), '--prose-shiki-dark-bg': GROUNDS.code.dark }) +
+    block('.dark', prefixed('--prose-shade-', SCHEME_SHADES.dark)) +
+    familyAccents()
+  )
 }
 
 // Writes what the Tailwind entry takes from the palette, meaning the palette,

@@ -1,5 +1,5 @@
 import { defaultDocument, useMutationObserver, whenever } from '@vueuse/core'
-import { shallowRef }                                     from 'vue'
+import { shallowRef } from 'vue'
 
 const CARRIED = ['aria-selected', 'id']
 
@@ -28,17 +28,23 @@ export function useSearchRoles(): void {
   // The box teleports to the body as it opens.
   useMutationObserver(
     defaultDocument?.body,
-    () => { box.value = document.querySelector<HTMLElement>('body > .VPLocalSearchBox') },
+    () => {
+      box.value = document.querySelector<HTMLElement>('body > .VPLocalSearchBox')
+    },
     { childList: true }
   )
   useMutationObserver(box, carry, { attributeFilter: CARRIED, childList: true, subtree: true })
 
   // Runs once the observer above attaches, covering every row rendered before it.
-  whenever(box, opened => {
-    opened.setAttribute('role', 'dialog')
-    opened.removeAttribute('aria-expanded')
-    opened.removeAttribute('aria-haspopup')
-    for (const key of opened.querySelectorAll('kbd[aria-label]')) key.setAttribute('role', 'img')
-    carry()
-  }, { flush: 'post' })
+  whenever(
+    box,
+    opened => {
+      opened.setAttribute('role', 'dialog')
+      opened.removeAttribute('aria-expanded')
+      opened.removeAttribute('aria-haspopup')
+      for (const key of opened.querySelectorAll('kbd[aria-label]')) key.setAttribute('role', 'img')
+      carry()
+    },
+    { flush: 'post' }
+  )
 }

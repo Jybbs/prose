@@ -3,7 +3,7 @@ import type { Plugin } from 'vite'
 import { resetFixtureEntries } from './render.ts'
 
 interface VitePressSite {
-  __dirty ?: boolean
+  __dirty?: boolean
 }
 
 // Keeps the dev server rendering current fixtures. Two caches sit in front of
@@ -14,8 +14,8 @@ interface VitePressSite {
 export function fixtureReloadPlugin(fixturesRoot: string): Plugin {
   let site: VitePressSite | undefined
   return {
-    apply : 'serve',
-    name  : 'prose-fixture-reload',
+    apply: 'serve',
+    name: 'prose-fixture-reload',
     configResolved(config) {
       site = (config as { vitepress?: VitePressSite }).vitepress
     },

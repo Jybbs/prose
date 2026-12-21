@@ -2,8 +2,8 @@
 import { mount } from '@vue/test-utils'
 
 import { RunSummaryExplorer } from '../../../site/.vitepress/theme/components/reference/RunSummaryExplorer'
-import * as runSummary        from '../../../site/.vitepress/lib/reference/run-summary'
-import { rendersAccessibly }  from '../axe'
+import * as runSummary from '../../../site/.vitepress/lib/reference/run-summary'
+import { rendersAccessibly } from '../axe'
 
 const mountExplorer = () => mount(RunSummaryExplorer)
 
@@ -24,10 +24,8 @@ describe('RunSummaryExplorer', () => {
   })
 
   it('drops the anchor under --quiet', async () => {
-    const w     = mountExplorer()
-    const quiet = w
-      .findAll('.run-summary-opt')
-      .find(opt => opt.get('.run-summary-opt-mono').text() === '--quiet')
+    const w = mountExplorer()
+    const quiet = w.findAll('.run-summary-opt').find(opt => opt.get('.run-summary-opt-mono').text() === '--quiet')
 
     expect(quiet).toBeDefined()
     await w.findAll('.run-summary-select-trigger')[1].trigger('click')

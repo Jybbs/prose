@@ -1,0 +1,4 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE description = "Move this checkout's existing Cargo target under mbx management when eligible"
+
+mbx adopt "$MISE_PROJECT_ROOT"

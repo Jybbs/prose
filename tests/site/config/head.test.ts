@@ -1,19 +1,19 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import matter                            from 'gray-matter'
+import matter from 'gray-matter'
 import { createTitle, notFoundPageData } from 'vitepress/dist/client/shared.js'
 
-import * as head                                 from '../../../site/.vitepress/lib/config/head'
+import * as head from '../../../site/.vitepress/lib/config/head'
 import { SITE_ALT, SITE_HOSTNAME, SITE_TAGLINE } from '../../../site/.vitepress/lib/shared/constants'
-import { frontmatterDescription }                from '../../../site/.vitepress/lib/shared/content-page'
-import { pagesDir }                              from '../../../site/.vitepress/lib/shared/paths'
-import { SECTIONS }                              from '../../../site/.vitepress/lib/shared/registries'
+import { frontmatterDescription } from '../../../site/.vitepress/lib/shared/content-page'
+import { pagesDir } from '../../../site/.vitepress/lib/shared/paths'
+import { SECTIONS } from '../../../site/.vitepress/lib/shared/registries'
 
 import type { HeadConfig, PageData, SiteData } from 'vitepress'
 
 const srcDir = pagesDir(import.meta.url)
-const files  = fs.globSync('**/*.md', { cwd: srcDir })
+const files = fs.globSync('**/*.md', { cwd: srcDir })
 
 function page(overrides: Partial<PageData>): PageData {
   return { description: '', frontmatter: {}, relativePath: '', title: '', ...overrides } as PageData
@@ -32,9 +32,9 @@ function jsonLd(tags: HeadConfig[]): unknown {
 describe('pageHead', () => {
   it('emits the article shape for a content page', () => {
     const data = page({
-      description  : 'd',
-      relativePath : 'guide/quick-start.md',
-      title        : 'Quick Start'
+      description: 'd',
+      relativePath: 'guide/quick-start.md',
+      title: 'Quick Start'
     })
     const tags = head.pageHead(data, '0.1.0')
     expect(content(tags, 'og:title')).toBe('Quick Start')
@@ -51,10 +51,9 @@ describe('pageHead', () => {
     expect(content(tags, 'og:type')).toBe('website')
     expect(content(tags, 'og:image')).toBe(`${SITE_HOSTNAME}/og.png`)
     expect(content(tags, 'og:image:alt')).toBe(SITE_ALT)
-    expect(jsonLd(tags)).toMatchObject({ '@graph': [
-      { '@type': 'WebSite' },
-      { '@type': 'SoftwareApplication', softwareVersion: '0.1.0' }
-    ] })
+    expect(jsonLd(tags)).toMatchObject({
+      '@graph': [{ '@type': 'WebSite' }, { '@type': 'SoftwareApplication', softwareVersion: '0.1.0' }]
+    })
   })
 
   it('leaves the version out of the landing graph where none is known', () => {
@@ -65,10 +64,10 @@ describe('pageHead', () => {
 
   it('falls back to the landing card and drops og:url and JSON-LD on the 404', () => {
     const data = page({
-      description  : 'Not Found',
-      isNotFound   : true,
-      relativePath : '404.md',
-      title        : '404'
+      description: 'Not Found',
+      isNotFound: true,
+      relativePath: '404.md',
+      title: '404'
     })
     const tags = head.pageHead(data, '0.1.0')
     expect(content(tags, 'og:title')).toBe('Prose')
@@ -82,9 +81,9 @@ describe('pageHead', () => {
 
   it('prefers the frontmatter name over the page title', () => {
     const data = page({
-      frontmatter  : { name: 'Align Equals' },
-      relativePath : 'rules/alignment/align-equals.md',
-      title        : 'align-equals'
+      frontmatter: { name: 'Align Equals' },
+      relativePath: 'rules/alignment/align-equals.md',
+      title: 'align-equals'
     })
     expect(content(head.pageHead(data, '0.1.0'), 'og:title')).toBe('Align Equals')
   })
@@ -100,11 +99,11 @@ describe('describePage', () => {
   })
 
   it.each([
-    [{ caption: 'c', summary: 's' },                   'c'],
-    [{ summary: 's', caption: 'c' },                   'c'],
+    [{ caption: 'c', summary: 's' }, 'c'],
+    [{ summary: 's', caption: 'c' }, 'c'],
     [{ description: 'd', caption: 'c', summary: 's' }, 'd'],
-    [{ description: ['d'], caption: 'c' },             'c'],
-    [{ summary: '`s`' },                               's']
+    [{ description: ['d'], caption: 'c' }, 'c'],
+    [{ summary: '`s`' }, 's']
   ])('takes the first string among description, caption, and summary from %o', (frontmatter, expected) => {
     const data = page({ frontmatter })
     head.describePage(data)
@@ -142,9 +141,9 @@ describe('TITLE_TEMPLATE', () => {
 
   it.each([
     ['rules/alignment/align-equals.md', 'align-equals', 'align-equals · Prose'],
-    ['guide/quick-start.md',            'Quick Start',  'Quick Start · Prose'],
-    ['index.md',                        '',             SITE_ALT],
-    ['sandbox/index.md',                '',             'Sandbox · Prose']
+    ['guide/quick-start.md', 'Quick Start', 'Quick Start · Prose'],
+    ['index.md', '', SITE_ALT],
+    ['sandbox/index.md', '', 'Sandbox · Prose']
   ])('renders the <title> of %s through VitePress', (relativePath, title, expected) => {
     const data = page({ relativePath, title })
     head.describePage(data)
@@ -156,11 +155,14 @@ describe('every page', () => {
   const pages = [...files.map(relativePath => page({ relativePath })), notFoundPageData]
 
   it.each(pages)('$relativePath links the touch icon', data => {
-    expect(head.pageHead(data, '0.1.0')).toContainEqual(['link', {
-      href  : '/apple-touch-icon.png',
-      rel   : 'apple-touch-icon',
-      sizes : '180x180'
-    }])
+    expect(head.pageHead(data, '0.1.0')).toContainEqual([
+      'link',
+      {
+        href: '/apple-touch-icon.png',
+        rel: 'apple-touch-icon',
+        sizes: '180x180'
+      }
+    ])
   })
 })
 

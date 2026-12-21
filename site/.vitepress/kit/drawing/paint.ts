@@ -1,7 +1,6 @@
 // Reads a custom property `tokens.css` declares off the root element, which is
 // empty where the property is absent.
-const rootProperty = (name: string): string =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+const rootProperty = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 
 // Reads a CSS time such as `0.4s` or `400ms`, or the first of a list of them,
 // as milliseconds.

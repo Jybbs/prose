@@ -1,11 +1,11 @@
 declare global {
   interface Window {
     proseMorphProbe?: {
-      cap     : number
-      churn   : number
-      lines   : readonly [number, number]
-      morphed : boolean
-      shifts  : number
+      cap: number
+      churn: number
+      lines: readonly [number, number]
+      morphed: boolean
+      shifts: number
     }
   }
 }
@@ -15,9 +15,9 @@ declare global {
 export const MORPH_LINE_CHURN_CAP = 60
 
 export interface MorphMeasure {
-  churn  : number
-  lines  : readonly [number, number]
-  shifts : number
+  churn: number
+  lines: readonly [number, number]
+  shifts: number
 }
 
 // Sorts each line position into what the renderer will pay for it. A line
@@ -29,11 +29,11 @@ export interface MorphMeasure {
 // independent of how the machine last split its tokens.
 export function lineChurn(from: string, to: string): MorphMeasure {
   const before = from.split('\n')
-  const after  = to.split('\n')
+  const after = to.split('\n')
   const shared = Math.min(before.length, after.length)
-  const bare   = (line: string) => line.replaceAll(/\s+/gu, '')
+  const bare = (line: string) => line.replaceAll(/\s+/gu, '')
   let rewrites = before.length + after.length - shared * 2
-  let shifts   = 0
+  let shifts = 0
   for (let line = 0; line < shared; line += 1) {
     if (before[line] === after[line]) continue
     if (bare(before[line]) === bare(after[line])) shifts += 1
@@ -48,10 +48,10 @@ export function lineChurn(from: string, to: string): MorphMeasure {
 export function noteMorphDecision(measure: MorphMeasure, morphed: boolean): void {
   if (typeof window === 'undefined') return
   window.proseMorphProbe = {
-    cap     : MORPH_LINE_CHURN_CAP,
-    churn   : measure.churn,
-    lines   : measure.lines,
+    cap: MORPH_LINE_CHURN_CAP,
+    churn: measure.churn,
+    lines: measure.lines,
     morphed,
-    shifts  : measure.shifts
+    shifts: measure.shifts
   }
 }

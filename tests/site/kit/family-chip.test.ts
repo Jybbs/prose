@@ -8,7 +8,9 @@ const current = vi.hoisted(() => ({ value: null as { family: string } | null }))
 vi.mock('../../../site/.vitepress/lib/composables/route', () => ({ useCurrentRule: () => current }))
 
 describe('FamilyChip', () => {
-  afterEach(() => { current.value = null })
+  afterEach(() => {
+    current.value = null
+  })
 
   it('sets the family badge on the tint beside the label, linked to the family page', () => {
     const chip = mount(FamilyChip, { props: { family: 'alignment' } })
@@ -27,11 +29,10 @@ describe('FamilyChip', () => {
   })
 
   it('links no page where the chip is told not to', () => {
-    expect(mount(FamilyChip, { props: { family: 'lint', linked: false } }).attributes('href'))
-      .toBeUndefined()
+    expect(mount(FamilyChip, { props: { family: 'lint', linked: false } }).attributes('href')).toBeUndefined()
   })
 
-  it('reads the current rule page\'s family where none is given', () => {
+  it("reads the current rule page's family where none is given", () => {
     current.value = { family: 'ordering' }
     expect(mount(FamilyChip).attributes('href')).toBe('/rules/ordering/')
   })

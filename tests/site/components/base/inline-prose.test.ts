@@ -1,28 +1,33 @@
 // @vitest-environment happy-dom
-import { mount }              from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 
 import { provideAriaHidden } from '../../../../site/.vitepress/lib/composables/use-aria-hidden'
-import { GlossaryTerm }      from '../../../../site/.vitepress/theme/components/glossary/GlossaryTerm'
-import { InlineProse }       from '../../../../site/.vitepress/theme/components/base/InlineProse'
-import { InlineRuleLink }    from '../../../../site/.vitepress/theme/components/rules/InlineRuleLink'
+import { GlossaryTerm } from '../../../../site/.vitepress/theme/components/glossary/GlossaryTerm'
+import { InlineProse } from '../../../../site/.vitepress/theme/components/base/InlineProse'
+import { InlineRuleLink } from '../../../../site/.vitepress/theme/components/rules/InlineRuleLink'
 
 import type { InlineNode } from '../../../../site/.vitepress/lib/markdown/inline-nodes'
 
 vi.mock('../../../../site/.vitepress/lib/glossary/glossary.data', () => ({ data: { entries: [] } }))
 vi.mock('../../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }]))
+  (await import('../../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }])
+)
 
 const STUBS = { global: { stubs: { GlossaryTerm: true, InlineRuleLink: true } } }
 
 const render = (nodes: InlineNode[]) => mount(InlineProse, { ...STUBS, props: { nodes } })
 
-const renderHidden = (nodes: InlineNode[]) => mount(
-  defineComponent({
-    setup: () => { provideAriaHidden(true); return () => h(InlineProse, { nodes }) }
-  }),
-  STUBS
-)
+const renderHidden = (nodes: InlineNode[]) =>
+  mount(
+    defineComponent({
+      setup: () => {
+        provideAriaHidden(true)
+        return () => h(InlineProse, { nodes })
+      }
+    }),
+    STUBS
+  )
 
 describe('InlineProse', () => {
   it('renders every node kind, so no branch silently drops out of the v-if chain', () => {
@@ -50,12 +55,14 @@ describe('InlineProse', () => {
   })
 
   it('recurses so a term nested inside an element still mounts', () => {
-    const w = render([{
-      kind     : 'el',
-      tag      : 'strong',
-      attrs    : {},
-      children : [{ kind: 'term', slug: 'atomic', text: 'atom' }]
-    }])
+    const w = render([
+      {
+        kind: 'el',
+        tag: 'strong',
+        attrs: {},
+        children: [{ kind: 'term', slug: 'atomic', text: 'atom' }]
+      }
+    ])
     expect(w.findComponent(GlossaryTerm).props('slug')).toBe('atomic')
   })
 
@@ -66,32 +73,38 @@ describe('InlineProse', () => {
   })
 
   it('drops an element anchor out of the tab order inside an aria-hidden subtree', () => {
-    const nodes: InlineNode[] = [{
-      kind     : 'el',
-      tag      : 'a',
-      attrs    : { href: '/guide/' },
-      children : [{ kind: 'text', text: 'Guide' }]
-    }]
+    const nodes: InlineNode[] = [
+      {
+        kind: 'el',
+        tag: 'a',
+        attrs: { href: '/guide/' },
+        children: [{ kind: 'text', text: 'Guide' }]
+      }
+    ]
     expect(renderHidden(nodes).get('a').attributes('tabindex')).toBe('-1')
   })
 
-  it('leaves an element\'s own tabindex alone outside an aria-hidden subtree', () => {
-    const w = render([{
-      kind     : 'el',
-      tag      : 'a',
-      attrs    : { href: '/guide/', tabindex: '0' },
-      children : [{ kind: 'text', text: 'Guide' }]
-    }])
+  it("leaves an element's own tabindex alone outside an aria-hidden subtree", () => {
+    const w = render([
+      {
+        kind: 'el',
+        tag: 'a',
+        attrs: { href: '/guide/', tabindex: '0' },
+        children: [{ kind: 'text', text: 'Guide' }]
+      }
+    ])
     expect(w.get('a').attributes('tabindex')).toBe('0')
   })
 
   it('carries an element attribute through to the rendered tag', () => {
-    const w = render([{
-      kind     : 'el',
-      tag      : 'a',
-      attrs    : { class: 'body-link', href: '/guide/' },
-      children : [{ kind: 'text', text: 'Guide' }]
-    }])
+    const w = render([
+      {
+        kind: 'el',
+        tag: 'a',
+        attrs: { class: 'body-link', href: '/guide/' },
+        children: [{ kind: 'text', text: 'Guide' }]
+      }
+    ])
     expect(w.get('a').attributes()).toMatchObject({ class: 'body-link', href: '/guide/' })
   })
 })

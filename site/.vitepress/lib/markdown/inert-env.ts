@@ -5,8 +5,8 @@ import type { Env } from 'markdown-it'
 // injection in place of Vue component tags, which only compiled page
 // bodies can mount.
 export type InertEnv = {
-  inertHtml?  : boolean
-  plainTerms? : boolean
+  inertHtml?: boolean
+  plainTerms?: boolean
 }
 
 export function inertEnv(): InertEnv {

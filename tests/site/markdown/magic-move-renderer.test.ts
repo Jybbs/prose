@@ -2,16 +2,20 @@
 import { MagicMoveRenderer } from '@shikijs/magic-move/renderer'
 
 interface Token {
-  content    : string
-  key        : string
-  offset     : number
-  htmlStyle ?: Record<string, string>
+  content: string
+  key: string
+  offset: number
+  htmlStyle?: Record<string, string>
 }
 
-const token = (key: string, content: string, htmlStyle?: Record<string, string>): Token =>
-  ({ content, htmlStyle, key, offset: 0 })
+const token = (key: string, content: string, htmlStyle?: Record<string, string>): Token => ({
+  content,
+  htmlStyle,
+  key,
+  offset: 0
+})
 
-const step = (...tokens: Token[]) => ({ tokens } as never)
+const step = (...tokens: Token[]) => ({ tokens }) as never
 
 // Builds a renderer over a fresh container, counting how often it rebuilds
 // its children.
@@ -30,7 +34,7 @@ const mounted = () => {
   return { container, rebuilds: () => rebuilds, renderer }
 }
 
-const RED  = { color: '#222' }
+const RED = { color: '#222' }
 const BLUE = { color: '#00b' }
 
 // One pass over the shapes the surface actually produces, an identical
@@ -40,15 +44,14 @@ const SEQUENCE: ReadonlyArray<readonly ['render' | 'replace', ReturnType<typeof 
   ['replace', step(token('a', 'x', RED), token('b', ' = 1'))],
   ['replace', step(token('a', 'x', RED), token('b', ' = 1'))],
   ['replace', step(token('a', 'x', BLUE), token('b', ' = 1'))],
-  ['render',  step(token('a', 'x', BLUE), token('b', ' = 2'))],
+  ['render', step(token('a', 'x', BLUE), token('b', ' = 2'))],
   ['replace', step(token('a', 'x', BLUE), token('b', ' = 2'))],
   ['replace', step(token('a', 'x', BLUE))],
   ['replace', step(token('a', 'x', BLUE), token('c', ' = 3'))],
   ['replace', step(token('a', 'xx', BLUE), token('c', ' = 3'))]
 ]
 
-const contents = (container: HTMLElement) =>
-  [...container.children].slice(1).map(el => el.textContent)
+const contents = (container: HTMLElement) => [...container.children].slice(1).map(el => el.textContent)
 
 describe('MagicMoveRenderer', () => {
   it('skips the child rebuild when the same step lands twice', () => {
@@ -68,7 +71,7 @@ describe('MagicMoveRenderer', () => {
   })
 
   it.each([
-    ['a token drops out, dropping the stranded element',       step(token('a', 'x')),                     ['x']],
+    ['a token drops out, dropping the stranded element', step(token('a', 'x')), ['x']],
     ['one token is substituted for another of the same count', step(token('a', 'x'), token('c', ' = 2')), ['x', ' = 2']]
   ])('rebuilds when %s', (_name, next, expected) => {
     const { container, rebuilds, renderer } = mounted()
@@ -101,7 +104,7 @@ describe('MagicMoveRenderer', () => {
 
   it('draws what the unguarded renderer would draw at every step', async () => {
     const guarded = mounted()
-    const plain   = mounted()
+    const plain = mounted()
 
     // Both guard families answer through instance methods, so shadowing them
     // gives an unguarded renderer to compare against without a second build.

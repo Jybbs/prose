@@ -1,30 +1,40 @@
-import { onKeyStroke }                    from '@vueuse/core'
+import { onKeyStroke } from '@vueuse/core'
 import { computed, defineComponent, ref } from 'vue'
-import type { PropType }                  from 'vue'
+import type { PropType } from 'vue'
 
 import { NibBadge, ScrollRegion } from '../../../kit'
-import { RuleCard }               from '../rules/RuleCard'
-import { SandboxPlate }           from './SandboxPlate'
-import { SandboxRuler }           from './SandboxRuler'
+import { RuleCard } from '../rules/RuleCard'
+import { SandboxPlate } from './SandboxPlate'
+import { SandboxRuler } from './SandboxRuler'
 
-import * as chipPanel        from '../../../lib/composables/use-chip-panel'
+import * as chipPanel from '../../../lib/composables/use-chip-panel'
 import type { ProseSandbox } from '../../../lib/composables/use-prose-sandbox'
-import { data as rules }     from '../../../lib/rules/rules.data'
-import { familyEmblem }      from '../../../lib/shared/emblems'
+import { data as rules } from '../../../lib/rules/rules.data'
+import { familyEmblem } from '../../../lib/shared/emblems'
 
 export const ProseSandboxControls = defineComponent({
-  name  : 'ProseSandboxControls',
-  props : {
-    sandbox : { required: true, type: Object as PropType<ProseSandbox> }
+  name: 'ProseSandboxControls',
+  props: {
+    sandbox: { required: true, type: Object as PropType<ProseSandbox> }
   },
-  emits : {
-    dragging : (key: string, hue: string) => typeof key === 'string' && typeof hue === 'string',
-    preview  : (key: string, value: number) => typeof key === 'string' && typeof value === 'number'
+  emits: {
+    dragging: (key: string, hue: string) => typeof key === 'string' && typeof hue === 'string',
+    preview: (key: string, value: number) => typeof key === 'string' && typeof value === 'number'
   },
   setup(props, { emit }) {
     const {
-      enabledFacet, isOn, lengthValue, openFacets, openSlug, ruleData,
-      setLength, setPanel, subFacets, toggle, visible, visibleLengths
+      enabledFacet,
+      isOn,
+      lengthValue,
+      openFacets,
+      openSlug,
+      ruleData,
+      setLength,
+      setPanel,
+      subFacets,
+      toggle,
+      visible,
+      visibleLengths
     } = chipPanel.useChipPanel(props.sandbox, rules.bySlug)
 
     const hoveredSlug = ref('')
@@ -35,18 +45,19 @@ export const ProseSandboxControls = defineComponent({
     // height a hovered card will take, whatever the viewport wraps it to.
     const idleCard = computed(() => ruleData(visible.value[0]?.slug ?? ''))
 
-    const allOff = computed(() =>
-      visible.value.length > 0 && visible.value.every(rule => !isOn(rule)))
+    const allOff = computed(() => visible.value.length > 0 && visible.value.every(rule => !isOn(rule)))
 
     function toggleAll(): void {
       const next = allOff.value
       for (const rule of visible.value) props.sandbox.setFacet(rule.slug, enabledFacet(rule), next)
     }
-    const openRule   = computed(() => visible.value.find(rule => rule.slug === openSlug.value) ?? null)
-    const pinnedCard = computed(() => openRule.value ? ruleData(openRule.value.slug) : null)
+    const openRule = computed(() => visible.value.find(rule => rule.slug === openSlug.value) ?? null)
+    const pinnedCard = computed(() => (openRule.value ? ruleData(openRule.value.slug) : null))
 
     // Escape closes the plate from anywhere on the page.
-    onKeyStroke('Escape', () => { openSlug.value = '' })
+    onKeyStroke('Escape', () => {
+      openSlug.value = ''
+    })
 
     function hover(rule: chipPanel.RuleControl): void {
       hoveredSlug.value = rule.slug
@@ -93,7 +104,9 @@ export const ProseSandboxControls = defineComponent({
                 type="button"
               >
                 {rule.family ? <NibBadge emblem={familyEmblem(rule.family)} size={12} /> : null}
-                <span class="font-mono text-0-68rem tracking-0-05em text-text-1 uppercase group-data-off:text-text-2 group-data-off:line-through group-data-off:decoration-text-2">{rule.slug}</span>
+                <span class="font-mono text-0-68rem tracking-0-05em text-text-1 uppercase group-data-off:text-text-2 group-data-off:line-through group-data-off:decoration-text-2">
+                  {rule.slug}
+                </span>
               </button>
               {subFacets(rule).length > 0 ? (
                 <button
@@ -114,31 +127,35 @@ export const ProseSandboxControls = defineComponent({
             </div>
           ))}
         </div>
-        <ScrollRegion as="aside" class="sandbox-tags-banner flex max-h-tags-banner min-h-5-5rem overflow-y-auto panel bg-bg-soft px-1-25rem py-0-9rem">
+        <ScrollRegion
+          as="aside"
+          class="sandbox-tags-banner flex max-h-tags-banner min-h-5-5rem overflow-y-auto panel bg-bg-soft px-1-25rem py-0-9rem"
+        >
           {{
-            default: () => (
-              openRule.value
-                  ? (
-                    <SandboxPlate
-                      card={pinnedCard.value}
-                      facets={subFacets(openRule.value)}
-                      onClose={() => { openSlug.value = '' }}
-                      ref={setPanel}
-                      rule={openRule.value}
-                      sandbox={props.sandbox}
-                    />
-                  )
-                  : hoverCard.value
-                  ? <RuleCard key={hoverCard.value.slug} rule={hoverCard.value} />
-                  : idleCard.value
-                  ? (
-                    <div class="relative flex w-full">
-                      <RuleCard aria-hidden="true" class="invisible" clickable={false} rule={idleCard.value} />
-                      <p class="absolute inset-0 m-0 grid place-items-center text-center text-sm text-text-3">Hover a rule to read what it does.</p>
-                    </div>
-                  )
-                  : <p class="text-center text-sm text-text-3">Hover a rule to read what it does.</p>
-            )
+            default: () =>
+              openRule.value ? (
+                <SandboxPlate
+                  card={pinnedCard.value}
+                  facets={subFacets(openRule.value)}
+                  onClose={() => {
+                    openSlug.value = ''
+                  }}
+                  ref={setPanel}
+                  rule={openRule.value}
+                  sandbox={props.sandbox}
+                />
+              ) : hoverCard.value ? (
+                <RuleCard key={hoverCard.value.slug} rule={hoverCard.value} />
+              ) : idleCard.value ? (
+                <div class="relative flex w-full">
+                  <RuleCard aria-hidden="true" class="invisible" clickable={false} rule={idleCard.value} />
+                  <p class="absolute inset-0 m-0 grid place-items-center text-center text-sm text-text-3">
+                    Hover a rule to read what it does.
+                  </p>
+                </div>
+              ) : (
+                <p class="text-center text-sm text-text-3">Hover a rule to read what it does.</p>
+              )
           }}
         </ScrollRegion>
       </div>

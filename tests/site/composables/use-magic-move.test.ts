@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-import { useMagicMove }         from '../../../site/.vitepress/lib/composables/use-magic-move'
-import { magicMoveWatchdogMs }  from '../../../site/.vitepress/lib/markdown/magic-move-options'
+import { useMagicMove } from '../../../site/.vitepress/lib/composables/use-magic-move'
+import { magicMoveWatchdogMs } from '../../../site/.vitepress/lib/markdown/magic-move-options'
 
 const commits: string[] = []
-const retained = { current: { tokens: [{ key: 'k', content: 'x' }] }, previous: { tokens: [{ key: 'j', content: 'y' }] } }
+const retained = {
+  current: { tokens: [{ key: 'k', content: 'x' }] },
+  previous: { tokens: [{ key: 'j', content: 'y' }] }
+}
 let resets = 0
 
 vi.mock('@shikijs/magic-move/vue', () => ({
@@ -11,19 +14,22 @@ vi.mock('@shikijs/magic-move/vue', () => ({
 }))
 
 vi.mock('../../../site/.vitepress/lib/markdown/magic-move', () => ({
-  magicMoveMachine: () => Promise.resolve({
-    commit : (code: string) => {
-      commits.push(code)
-      return retained
-    },
-    reset  : () => { resets += 1 }
-  })
+  magicMoveMachine: () =>
+    Promise.resolve({
+      commit: (code: string) => {
+        commits.push(code)
+        return retained
+      },
+      reset: () => {
+        resets += 1
+      }
+    })
 }))
 
 describe('useMagicMove', () => {
   beforeEach(() => {
     commits.length = 0
-    resets         = 0
+    resets = 0
   })
 
   it('tokenizes only the incoming state when stepping forward', async () => {
@@ -42,7 +48,7 @@ describe('useMagicMove', () => {
     const { precompile } = useMagicMove()
     await precompile('a', 'b')
     commits.length = 0
-    resets         = 0
+    resets = 0
 
     // The surface still shows `a`, so `b` is not the state to step from.
     await precompile('a', 'c')
@@ -51,8 +57,10 @@ describe('useMagicMove', () => {
   })
 
   it('copies each step out of the machine rather than sharing its state', async () => {
-    const { precompile }      = useMagicMove()
-    const { steps: [from, to] } = await precompile('a', 'b')
+    const { precompile } = useMagicMove()
+    const {
+      steps: [from, to]
+    } = await precompile('a', 'b')
 
     // The panel assigns `key` onto the tokens it is handed, so a shared object
     // would let that write reach back into the machine's retained state.
@@ -71,7 +79,9 @@ describe('useMagicMove', () => {
     expect(watchdogMs.value).toBe(magicMoveWatchdogMs(0))
 
     document.documentElement.style.setProperty('--prose-rule-draw-ms', '300')
-    onTestFinished(() => { document.documentElement.style.removeProperty('--prose-rule-draw-ms') })
+    onTestFinished(() => {
+      document.documentElement.style.removeProperty('--prose-rule-draw-ms')
+    })
     await precompile('a', 'b')
     expect(panel.value).not.toBeNull()
     expect(watchdogMs.value).toBe(magicMoveWatchdogMs(300))

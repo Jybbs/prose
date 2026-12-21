@@ -9,8 +9,7 @@ export async function tracked<T>(job: () => Promise<T>): Promise<T> {
   count++
   try {
     return await job()
-  }
-  finally {
+  } finally {
     if (--count === 0) waiters.splice(0).forEach(wake => wake())
   }
 }

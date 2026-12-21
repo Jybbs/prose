@@ -1,6 +1,10 @@
 import { useTabSelect } from '../../../site/.vitepress/lib/composables/use-tab-select'
 
-const items = [{ id: 'a', n: 1 }, { id: 'b', n: 2 }, { id: 'c', n: 3 }]
+const items = [
+  { id: 'a', n: 1 },
+  { id: 'b', n: 2 },
+  { id: 'c', n: 3 }
+]
 
 describe('useTabSelect', () => {
   it('starts on the first item', () => {

@@ -1,9 +1,9 @@
 import { computed, defineComponent, ref } from 'vue'
 
 import { CopyButton, Tabs } from '../../../kit'
-import type { TabsScope }   from '../../../kit'
+import type { TabsScope } from '../../../kit'
 
-import * as job            from '../../../lib/integrations/actions-job'
+import * as job from '../../../lib/integrations/actions-job'
 import { data as actions } from '../../../lib/integrations/actions-job.data'
 
 const ADDED = ['cache', 'ruff'] as const
@@ -15,11 +15,11 @@ const FULLEST = actions.workflows[job.choiceKey({ cache: true, format: job.UPLOA
 // workflow beneath, whose panel holds the height of the workflow every step and
 // the upload add up to.
 export const ActionsJob = defineComponent({
-  name : 'ActionsJob',
+  name: 'ActionsJob',
   setup() {
     const choice = ref<job.JobChoice>({ cache: false, format: job.DEFAULT_FORMAT, ruff: false })
-    const html   = computed(() => actions.workflows[job.choiceKey(choice.value)]!)
-    const yaml   = computed(() => job.jobYaml(choice.value))
+    const html = computed(() => actions.workflows[job.choiceKey(choice.value)]!)
+    const yaml = computed(() => job.jobYaml(choice.value))
 
     return () => (
       <figure class="my-1-25rem">
@@ -28,7 +28,9 @@ export const ActionsJob = defineComponent({
           <Tabs
             label="Output format"
             modelValue={choice.value.format}
-            onUpdate:modelValue={format => { choice.value = { ...choice.value, format } }}
+            onUpdate:modelValue={format => {
+              choice.value = { ...choice.value, format }
+            }}
           >
             {{
               default: (tabs: TabsScope<string>) => (
@@ -40,7 +42,9 @@ export const ActionsJob = defineComponent({
                       aria-controls={undefined}
                       class="code-pill border-none"
                       type="button"
-                    >{format === job.DEFAULT_FORMAT ? format : `--output-format ${format}`}</button>
+                    >
+                      {format === job.DEFAULT_FORMAT ? format : `--output-format ${format}`}
+                    </button>
                   ))}
                 </span>
               )
@@ -52,13 +56,20 @@ export const ActionsJob = defineComponent({
               aria-pressed={choice.value[step]}
               class="code-pill border-1 border-divider aria-pressed:border-text-2"
               key={step}
-              onClick={() => { choice.value = { ...choice.value, [step]: !choice.value[step] } }}
+              onClick={() => {
+                choice.value = { ...choice.value, [step]: !choice.value[step] }
+              }}
               type="button"
             >{`+ ${step}`}</button>
           ))}
         </figcaption>
         <div class="copy-host relative grid overflow-hidden panel bg-code-block">
-          <div aria-hidden="true" class="invisible col-start-1 row-start-1 min-w-0 flush-code-block" inert innerHTML={FULLEST} />
+          <div
+            aria-hidden="true"
+            class="invisible col-start-1 row-start-1 min-w-0 flush-code-block"
+            inert
+            innerHTML={FULLEST}
+          />
           <div class="col-start-1 row-start-1 min-w-0 flush-code-block" innerHTML={html.value} />
           <CopyButton label="Copy workflow" source={yaml.value} />
         </div>

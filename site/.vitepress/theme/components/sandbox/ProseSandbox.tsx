@@ -1,26 +1,26 @@
-import { refAutoReset, useClipboard, useStorage }                   from '@vueuse/core'
+import { refAutoReset, useClipboard, useStorage } from '@vueuse/core'
 import { computed, defineComponent, onMounted, ref, withModifiers } from 'vue'
 
 import { CopyButton, Disclosure } from '../../../kit'
-import type { DisclosureScope }   from '../../../kit'
-import { ProseSandboxControls }   from './ProseSandboxControls'
-import { ProseSandboxSurface }    from './ProseSandboxSurface'
-import { ProseSandboxToml }       from './ProseSandboxToml'
+import type { DisclosureScope } from '../../../kit'
+import { ProseSandboxControls } from './ProseSandboxControls'
+import { ProseSandboxSurface } from './ProseSandboxSurface'
+import { ProseSandboxToml } from './ProseSandboxToml'
 
 import { useProseSandbox } from '../../../lib/composables/use-prose-sandbox'
-import { data as schema }  from '../../../lib/sandbox/config-schema.data'
-import { data as pool }    from '../../../lib/sandbox/pool.data'
-import { counted }         from '../../../lib/shared/numerals'
+import { data as schema } from '../../../lib/sandbox/config-schema.data'
+import { data as pool } from '../../../lib/sandbox/pool.data'
+import { counted } from '../../../lib/shared/numerals'
 
 export const ProseSandbox = defineComponent({
   name: 'ProseSandbox',
   setup() {
-    const deckLocked   = useStorage('prose-sandbox-pinned', false)
-    const deckOpen     = useStorage('prose-sandbox-deck-open', true)
-    const editing      = ref(false)
-    const guide        = ref<{ hue: string, value: number } | null>(null)
+    const deckLocked = useStorage('prose-sandbox-pinned', false)
+    const deckOpen = useStorage('prose-sandbox-deck-open', true)
+    const editing = ref(false)
+    const guide = ref<{ hue: string; value: number } | null>(null)
     const refreshArmed = refAutoReset(false, 4000)
-    const sandbox      = useProseSandbox({ cases: pool.cases, schema })
+    const sandbox = useProseSandbox({ cases: pool.cases, schema })
 
     function onDragging(key: string, hue: string): void {
       guide.value = key ? { hue, value: sandbox.lengthValue(key) } : null
@@ -41,13 +41,13 @@ export const ProseSandbox = defineComponent({
     // refresh arms first and discards only on the confirming second click. A
     // source matching any pool example verbatim is nobody's work, whichever
     // session it was restored from, so it refreshes without the arm.
-    const dirty = computed(() =>
-      sandbox.configToml.value !== '' ||
-      !pool.cases.some(entry => entry.source === sandbox.source.value))
+    const dirty = computed(
+      () => sandbox.configToml.value !== '' || !pool.cases.some(entry => entry.source === sandbox.source.value)
+    )
 
     const announcement = computed(() => {
       const findings = sandbox.diagnostics.value.length
-      const lines    = sandbox.formatted.value.trimEnd().split('\n').length
+      const lines = sandbox.formatted.value.trimEnd().split('\n').length
       return `Formatted ${counted(lines, 'line')}, ${counted(findings, 'lint finding')}.`
     })
 
@@ -65,15 +65,17 @@ export const ProseSandbox = defineComponent({
     onMounted(sandbox.start)
 
     return () => (
-      <div
-        class="relative left-1/2 w-sandbox -translate-x-1/2"
-        data-editing={editing.value || null}
-      >
+      <div class="relative left-1/2 w-sandbox -translate-x-1/2" data-editing={editing.value || null}>
         <section
           class="relative z-20 mb-1-5rem panel bg-bg-soft transition-opacity in-data-editing:pointer-events-none in-data-editing:opacity-50 data-locked:sticky data-locked:top-nav max-tablet:data-locked:static"
           data-locked={deckLocked.value || undefined}
         >
-          <Disclosure onUpdate:open={next => { deckOpen.value = next }} open={deckOpen.value}>
+          <Disclosure
+            onUpdate:open={next => {
+              deckOpen.value = next
+            }}
+            open={deckOpen.value}
+          >
             {{
               default: (disclosure: DisclosureScope) => (
                 <>
@@ -89,7 +91,9 @@ export const ProseSandbox = defineComponent({
                     aria-label={deckLocked.value ? 'Unpin the configuration' : 'Pin the configuration while scrolling'}
                     aria-pressed={deckLocked.value}
                     class="absolute top-4 right-8 z-1 border-none p-6 text-text-3 transition-colors hover:text-text-1 focus-visible:outline-offset-1 aria-pressed:text-brand-1 max-tablet:hidden"
-                    onClick={withModifiers(() => { deckLocked.value = !deckLocked.value }, ['stop'])}
+                    onClick={withModifiers(() => {
+                      deckLocked.value = !deckLocked.value
+                    }, ['stop'])}
                     title={deckLocked.value ? 'Unpin from scroll' : 'Pin while scrolling'}
                     type="button"
                   >
@@ -112,10 +116,16 @@ export const ProseSandbox = defineComponent({
               editing={editing.value}
               guide={guide.value?.value ?? null}
               guideHue={guide.value?.hue}
-              onUpdate:editing={next => { editing.value = next }}
+              onUpdate:editing={next => {
+                editing.value = next
+              }}
               sandbox={sandbox}
             />
-            <CopyButton label="Copy the formatted Python" source={sandbox.formatted.value} style={{ display: editing.value ? 'none' : undefined }} />
+            <CopyButton
+              label="Copy the formatted Python"
+              source={sandbox.formatted.value}
+              style={{ display: editing.value ? 'none' : undefined }}
+            />
             <button
               aria-label={refreshArmed.value ? 'Click again to proceed with a new example' : 'New example'}
               class="panel-corner right-40 panel-seat size-28 data-armed:border-eureka-page-35 data-armed:text-eureka-page-45 data-armed:opacity-100"
@@ -141,9 +151,9 @@ export const ProseSandbox = defineComponent({
               type="button"
             >
               <svg aria-hidden="true" class="glyph" fill="none" viewBox="0 0 24 24">
-                {linkCopied.value
-                  ? <path d="M4 12.5l5 5L20 6.5" />
-                  : (
+                {linkCopied.value ? (
+                  <path d="M4 12.5l5 5L20 6.5" />
+                ) : (
                   <>
                     <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
                     <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
@@ -155,9 +165,14 @@ export const ProseSandbox = defineComponent({
               <span
                 class="pointer-events-none absolute top-8 right-108 z-3 flex h-28 items-center rounded-sm border-1 border-eureka-page-35 bg-bg px-10 font-mono text-xxs tracking-0-04em whitespace-nowrap text-text-1 shadow-tooltip"
                 role="status"
-              > Click again to proceed with a new example </span>
+              >
+                {' '}
+                Click again to proceed with a new example{' '}
+              </span>
             ) : null}
-            <p aria-live="polite" class="sr-only">{announcement.value}</p>
+            <p aria-live="polite" class="sr-only">
+              {announcement.value}
+            </p>
           </div>
           <ProseSandboxToml sandbox={sandbox} />
         </div>

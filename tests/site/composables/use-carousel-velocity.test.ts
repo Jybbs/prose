@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { nextTick, ref, type Ref } from 'vue'
 
-import { useCarouselVelocity }     from '../../../site/.vitepress/lib/composables/use-carousel-velocity'
+import { useCarouselVelocity } from '../../../site/.vitepress/lib/composables/use-carousel-velocity'
 import { mountSetup, rectElement } from '../dom'
 
 // The mock hands the composable a visibility ref the test flips, since
@@ -9,7 +9,7 @@ import { mountSetup, rectElement } from '../dom'
 const visibility = vi.hoisted(() => ({ current: undefined as Ref<boolean> | undefined }))
 
 vi.mock('@vueuse/core', async importOriginal => {
-  const actual          = await importOriginal<typeof import('@vueuse/core')>()
+  const actual = await importOriginal<typeof import('@vueuse/core')>()
   const { ref: vueRef } = await import('vue')
   return {
     ...actual,
@@ -25,7 +25,7 @@ const surfaceCard = (left: number, right: number): HTMLElement => {
   return el
 }
 
-const pointerOn = (el: HTMLElement): PointerEvent => ({ target: el } as unknown as PointerEvent)
+const pointerOn = (el: HTMLElement): PointerEvent => ({ target: el }) as unknown as PointerEvent
 
 let frame: FrameRequestCallback | undefined
 
@@ -33,10 +33,12 @@ const step = (timestamp: number): void => frame?.(timestamp)
 
 const mountVelocity = (halfWidth: number, fits = false, reducedMotion = false) => {
   const viewport = rectElement({ left: 0, right: 500 })
-  return mountSetup(() => useCarouselVelocity(ref(viewport), ref(halfWidth), ref(fits), {
-    ...OPTIONS,
-    reducedMotion: ref(reducedMotion)
-  }))
+  return mountSetup(() =>
+    useCarouselVelocity(ref(viewport), ref(halfWidth), ref(fits), {
+      ...OPTIONS,
+      reducedMotion: ref(reducedMotion)
+    })
+  )
 }
 
 beforeEach(() => {
@@ -120,12 +122,14 @@ describe('useCarouselVelocity', () => {
   })
 
   it('drops a drifted offset to the origin once the track starts fitting', async () => {
-    const fits     = ref(false)
+    const fits = ref(false)
     const viewport = rectElement({ left: 0, right: 500 })
-    const api      = mountSetup(() => useCarouselVelocity(ref(viewport), ref(1000), fits, {
-      ...OPTIONS,
-      reducedMotion: ref(false)
-    }))
+    const api = mountSetup(() =>
+      useCarouselVelocity(ref(viewport), ref(1000), fits, {
+        ...OPTIONS,
+        reducedMotion: ref(false)
+      })
+    )
     step(1000)
     step(2000)
     expect(api.offset.value).toBe(100)

@@ -1,5 +1,5 @@
 import { glob, rmdir } from 'node:fs/promises'
-import path            from 'node:path'
+import path from 'node:path'
 
 import * as cacache from 'cacache'
 
@@ -13,7 +13,7 @@ declare module 'cacache' {
 
 export async function pruneEntries(cacheDir: string, live: Iterable<string>): Promise<void> {
   try {
-    const keep  = new Set(live)
+    const keep = new Set(live)
     const index = await cacache.ls(cacheDir)
     const stale = Object.keys(index).filter(key => !keep.has(key))
     if (stale.length === 0) return
@@ -22,8 +22,7 @@ export async function pruneEntries(cacheDir: string, live: Iterable<string>): Pr
     await Promise.all(stale.map(key => cacache.rm.entry(cacheDir, key, { removeFully: true })))
     await cacache.verify(cacheDir)
     await removeEmptyBuckets(cacheDir)
-  }
-  catch {
+  } catch {
     // Prune is best-effort housekeeping
   }
 }
@@ -41,8 +40,7 @@ async function removeEmptyBuckets(cacheDir: string): Promise<void> {
 export async function readEntry(cacheDir: string, key: string): Promise<Buffer | null> {
   try {
     return (await cacache.get(cacheDir, key)).data
-  }
-  catch {
+  } catch {
     // A miss or a failed integrity check both fall through to a fresh render
     return null
   }
@@ -53,9 +51,12 @@ export async function readEntry(cacheDir: string, key: string): Promise<Buffer |
 export async function readEntries(cacheDir: string): Promise<Map<string, Buffer>> {
   try {
     const index = Object.entries(await cacache.ls(cacheDir))
-    return new Map(await Promise.all(index.map(async ([key, { integrity }]) => [key, await cacache.get.byDigest(cacheDir, integrity)] as const)))
-  }
-  catch {
+    return new Map(
+      await Promise.all(
+        index.map(async ([key, { integrity }]) => [key, await cacache.get.byDigest(cacheDir, integrity)] as const)
+      )
+    )
+  } catch {
     // A store that fails to read leaves every block to a fresh highlight
     return new Map()
   }
@@ -64,8 +65,7 @@ export async function readEntries(cacheDir: string): Promise<Map<string, Buffer>
 export async function writeEntry(cacheDir: string, key: string, data: Buffer | string): Promise<void> {
   try {
     await cacache.put(cacheDir, key, data)
-  }
-  catch {
+  } catch {
     // A failed write still leaves the caller its rendered value
   }
 }

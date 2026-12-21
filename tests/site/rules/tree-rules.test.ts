@@ -2,13 +2,14 @@
 import { mount } from '@vue/test-utils'
 
 import { InlineRuleLink } from '../../../site/.vitepress/theme/components/rules/InlineRuleLink'
-import { TreeRules }      from '../../../site/.vitepress/theme/components/rules/TreeRules'
+import { TreeRules } from '../../../site/.vitepress/theme/components/rules/TreeRules'
 
 vi.mock('../../../site/.vitepress/lib/rules/rules.data', async () =>
   (await import('../rules-data-stub')).rulesDataStub([
     { slug: 'align-equals' },
     { family: 'layout', slug: 'reflow-calls' }
-  ]))
+  ])
+)
 
 vi.mock('../../../site/.vitepress/lib/rules/pipeline.data', () => ({
   data: {
@@ -22,7 +23,7 @@ vi.mock('../../../site/.vitepress/lib/rules/pipeline.data', () => ({
 
 describe('TreeRules', () => {
   it.each([
-    ['kept',    ['align-equals']],
+    ['kept', ['align-equals']],
     ['changed', ['reflow-calls']]
   ] as const)('lists the rules whose tree is %s', (tree, slugs) => {
     const rendered = mount(TreeRules, { global: { components: { InlineRuleLink } }, props: { tree } })

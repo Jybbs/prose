@@ -2,18 +2,18 @@ import path from 'node:path'
 
 import { defineLoader } from 'vitepress'
 
-import { markdownH1 }                   from '../markdown/h1.ts'
+import { markdownH1 } from '../markdown/h1.ts'
 import { inlineNodes, type InlineNode } from '../markdown/inline-nodes.ts'
-import { getRenderer }                  from '../markdown/renderer.ts'
-import { matterPages }                  from '../shared/content-page.ts'
-import { pagesDir }                     from '../shared/paths.ts'
-import { requireString }                from '../shared/require-string.ts'
+import { getRenderer } from '../markdown/renderer.ts'
+import { matterPages } from '../shared/content-page.ts'
+import { pagesDir } from '../shared/paths.ts'
+import { requireString } from '../shared/require-string.ts'
 
 interface IntegrationCard {
-  href         : string
-  summaryNodes : InlineNode[]
-  tagline      : string
-  title        : string
+  href: string
+  summaryNodes: InlineNode[]
+  tagline: string
+  title: string
 }
 
 declare const data: readonly IntegrationCard[]
@@ -30,15 +30,12 @@ export default defineLoader({
     const md = await getRenderer()
     return matterPages(directory).map(({ content, data: fm, slug }) => {
       const summary = requireString(fm.summary, fieldMessage(slug, 'summary'))
-      const title   = requireString(
-        markdownH1(content),
-        `integrations/${slug}.md has no H1 for its index card`
-      )
+      const title = requireString(markdownH1(content), `integrations/${slug}.md has no H1 for its index card`)
       return {
-        href         : `/integrations/${slug}`,
-        summaryNodes : inlineNodes(md, summary),
-        tagline      : requireString(fm.tagline, fieldMessage(slug, 'tagline')),
-        title        : title
+        href: `/integrations/${slug}`,
+        summaryNodes: inlineNodes(md, summary),
+        tagline: requireString(fm.tagline, fieldMessage(slug, 'tagline')),
+        title: title
       }
     })
   }

@@ -5,16 +5,24 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/workspace.bash"
 
 members=$(workspace_members)
+roots=(tests/rust)
+while IFS= read -r member; do
+  roots+=("$member")
+done <<< "$members"
 references="$PWD/.cache/insta/references"
 mkdir -p "${references%/*}"
 : > "$references"
 
 INSTA_SNAPSHOT_REFERENCES_FILE="$references" \
-  cargo insta test --exclude prose_wasm --unreferenced=ignore --workspace
-cargo test --locked --package prose_wasm
+  cargo insta test --exclude prose_wasm --test-runner nextest \
+    --unreferenced=ignore --workspace
+cargo nextest run --locked --package prose_wasm
 
 referenced=$(tr '\n' '\0' < "$references" | xargs -0 realpath | sort -u)
-snapshots=$(find $members tests/rust -name '*.snap' -print0 | xargs -0 realpath | sort)
+snapshots=$(
+  rg --files --glob '*.snap' --hidden --no-ignore --null -- "${roots[@]}" \
+    | xargs -0 realpath | sort -u
+)
 orphans=$(comm -13 <(echo "$referenced") <(echo "$snapshots"))
 
 if [[ -n $orphans ]]; then

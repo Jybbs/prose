@@ -1,7 +1,7 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
-import * as platforms  from '../../../site/.vitepress/lib/guide/platforms'
+import * as platforms from '../../../site/.vitepress/lib/guide/platforms'
 import { supportTest } from '../support'
 
 // Writes `toml` as the manifest a repository root at `root` carries.
@@ -13,13 +13,22 @@ function manifest(root: string, toml: string): string {
 
 describe('readPlatforms', () => {
   supportTest('splits each wheel label and skips the entry that builds no wheel', ({ tmpDir }) => {
-    const root = manifest(tmpDir, [
-      '[[platforms]]', 'label = "🐧 Linux x86_64"', 'manylinux = "2_17"', 'target = "x86_64-unknown-linux-gnu"',
-      '[[platforms]]', 'label = "📦 Source distribution"',
-      '[[platforms]]', 'label = "🍎 macOS aarch64"', 'target = "aarch64-apple-darwin"'
-    ].join('\n'))
+    const root = manifest(
+      tmpDir,
+      [
+        '[[platforms]]',
+        'label = "🐧 Linux x86_64"',
+        'manylinux = "2_17"',
+        'target = "x86_64-unknown-linux-gnu"',
+        '[[platforms]]',
+        'label = "📦 Source distribution"',
+        '[[platforms]]',
+        'label = "🍎 macOS aarch64"',
+        'target = "aarch64-apple-darwin"'
+      ].join('\n')
+    )
     expect(platforms.readPlatforms(root)).toStrictEqual([
-      { emoji: '🐧', label: 'Linux x86_64',  manylinux: true,  name: 'Linux', target: 'x86_64-unknown-linux-gnu' },
+      { emoji: '🐧', label: 'Linux x86_64', manylinux: true, name: 'Linux', target: 'x86_64-unknown-linux-gnu' },
       { emoji: '🍎', label: 'macOS aarch64', manylinux: false, name: 'macOS', target: 'aarch64-apple-darwin' }
     ])
   })

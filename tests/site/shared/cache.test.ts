@@ -1,10 +1,10 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import * as cacache from 'cacache'
 
-import * as cache            from '../../../site/.vitepress/lib/shared/cache'
-import { supportTest }       from '../support'
+import * as cache from '../../../site/.vitepress/lib/shared/cache'
+import { supportTest } from '../support'
 
 // A plain file where cacache expects a directory, which every store call fails against.
 const blockedStore = (dir: string): string => {
@@ -15,12 +15,13 @@ const blockedStore = (dir: string): string => {
 
 // Counts the bucket files under the store's `index-*` directory and the
 // directories there that hold nothing.
-const indexTree = (dir: string): { buckets: number, empty: number } => {
+const indexTree = (dir: string): { buckets: number; empty: number } => {
   const entries = fs.globSync('index-*/**/*', { cwd: dir, withFileTypes: true })
   return {
-    buckets : entries.filter(entry => entry.isFile()).length,
-    empty   : entries.filter(entry => entry.isDirectory()
-      && fs.readdirSync(path.join(entry.parentPath, entry.name)).length === 0).length
+    buckets: entries.filter(entry => entry.isFile()).length,
+    empty: entries.filter(
+      entry => entry.isDirectory() && fs.readdirSync(path.join(entry.parentPath, entry.name)).length === 0
+    ).length
   }
 }
 
@@ -39,7 +40,12 @@ describe('readEntries', () => {
   supportTest('reads every entry the store holds', async ({ tmpDir }) => {
     await cache.writeEntry(tmpDir, 'a', 'A')
     await cache.writeEntry(tmpDir, 'b', Buffer.from('B'))
-    await expect(cache.readEntries(tmpDir)).resolves.toStrictEqual(new Map([['a', Buffer.from('A')], ['b', Buffer.from('B')]]))
+    await expect(cache.readEntries(tmpDir)).resolves.toStrictEqual(
+      new Map([
+        ['a', Buffer.from('A')],
+        ['b', Buffer.from('B')]
+      ])
+    )
   })
 
   supportTest('resolves an empty map from a store it cannot read', async ({ tmpDir }) => {
@@ -49,8 +55,7 @@ describe('readEntries', () => {
 
 describe('writeEntry', () => {
   supportTest('swallows a store it cannot write', async ({ tmpDir }) => {
-    await expect(cache.writeEntry(blockedStore(tmpDir), 'key', Buffer.from('PNG')))
-      .resolves.toBeUndefined()
+    await expect(cache.writeEntry(blockedStore(tmpDir), 'key', Buffer.from('PNG'))).resolves.toBeUndefined()
   })
 })
 
@@ -62,7 +67,7 @@ describe('pruneEntries', () => {
     expect(Object.keys(await cacache.ls(tmpDir))).toStrictEqual(['live'])
   })
 
-  supportTest('drops a pruned key\'s bucket and reads the live entry back', async ({ tmpDir }) => {
+  supportTest("drops a pruned key's bucket and reads the live entry back", async ({ tmpDir }) => {
     await cache.writeEntry(tmpDir, 'live', Buffer.from('A'))
     await cache.writeEntry(tmpDir, 'stale', Buffer.from('B'))
     await cache.pruneEntries(tmpDir, ['live'])

@@ -3,12 +3,12 @@ import { defineComponent } from 'vue'
 // Draws a two-state button in the `switch` role, its thumb at the track's end
 // while `checked` holds, emitting `toggle` on each press.
 export const Switch = defineComponent({
-  name  : 'Switch',
-  props : {
-    checked : { required: true, type: Boolean },
-    label   : { required: true, type: String }
+  name: 'Switch',
+  props: {
+    checked: { required: true, type: Boolean },
+    label: { required: true, type: String }
   },
-  emits : { toggle: () => true },
+  emits: { toggle: () => true },
   setup(props, { emit }) {
     return () => (
       <button

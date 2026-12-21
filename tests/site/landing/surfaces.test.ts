@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 
-import { Surfaces }                         from '../../../site/.vitepress/theme/components/landing/surfaces/Surfaces'
+import { Surfaces } from '../../../site/.vitepress/theme/components/landing/surfaces/Surfaces'
 import { AXE_TIMEOUT_MS, expectAccessible } from '../axe'
-import { domTest }                          from '../dom'
+import { domTest } from '../dom'
 
 vi.mock('vitepress', () => ({ defineLoader: () => {}, useRoute: () => ({ path: '/' }) }))
 
@@ -11,16 +11,18 @@ vi.mock('../../../site/.vitepress/lib/landing/landing.data', () => ({
   data: {
     surfaces: [
       {
-        bodyNodes : [{ kind: 'text', text: 'Columns line up around an ' },
-                     { kind: 'term', slug: 'atomic', text: 'atomic' },
-                     { kind: 'text', text: ' value.' }],
-        family    : 'alignment',
-        number    : 'I'
+        bodyNodes: [
+          { kind: 'text', text: 'Columns line up around an ' },
+          { kind: 'term', slug: 'atomic', text: 'atomic' },
+          { kind: 'text', text: ' value.' }
+        ],
+        family: 'alignment',
+        number: 'I'
       },
       {
-        bodyNodes : [{ kind: 'text', text: 'Siblings sort.' }],
-        family    : 'ordering',
-        number    : 'II'
+        bodyNodes: [{ kind: 'text', text: 'Siblings sort.' }],
+        family: 'ordering',
+        number: 'II'
       }
     ],
     workflow: []
@@ -31,18 +33,19 @@ vi.mock('../../../site/.vitepress/lib/glossary/glossary.data', () => ({
   data: {
     entries: {
       atomic: {
-        aliases        : [],
-        definitionHtml : '<p>An indivisible literal.</p>',
-        families       : ['engine'],
-        href           : '/reference/glossary#atomic',
-        slug           : 'atomic'
+        aliases: [],
+        definitionHtml: '<p>An indivisible literal.</p>',
+        families: ['engine'],
+        href: '/reference/glossary#atomic',
+        slug: 'atomic'
       }
     }
   }
 }))
 
 vi.mock('../../../site/.vitepress/lib/rules/rules.data', async () =>
-  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }]))
+  (await import('../rules-data-stub')).rulesDataStub([{ slug: 'align-equals' }])
+)
 
 const mountSurfaces = () => mount(Surfaces)
 
@@ -51,21 +54,27 @@ describe('Surfaces', () => {
     reducedMotion(true)
     const cards = mountSurfaces().findAll('.surface-card')
     expect(cards).toHaveLength(4)
-    expect(cards.map(c => c.attributes('data-family')))
-      .toStrictEqual(['alignment', 'ordering', 'alignment', 'ordering'])
-    expect(cards.map(c => c.attributes('aria-hidden')))
-      .toStrictEqual([undefined, undefined, 'true', 'true'])
+    expect(cards.map(c => c.attributes('data-family'))).toStrictEqual([
+      'alignment',
+      'ordering',
+      'alignment',
+      'ordering'
+    ])
+    expect(cards.map(c => c.attributes('aria-hidden'))).toStrictEqual([undefined, undefined, 'true', 'true'])
   })
 
-  domTest('sets each card\'s disc in its family\'s large badge', ({ reducedMotion }) => {
+  domTest("sets each card's disc in its family's large badge", ({ reducedMotion }) => {
     reducedMotion(true)
-    expect(mountSurfaces().findAll('.surface-card-icon use').map(use => use.attributes('href')))
-      .toStrictEqual(['#nib-ladder-large', '#nib-harp-large', '#nib-ladder-large', '#nib-harp-large'])
+    expect(
+      mountSurfaces()
+        .findAll('.surface-card-icon use')
+        .map(use => use.attributes('href'))
+    ).toStrictEqual(['#nib-ladder-large', '#nib-harp-large', '#nib-ladder-large', '#nib-harp-large'])
   })
 
   domTest('leaves every focusable node in the hidden copy out of the tab order', ({ reducedMotion }) => {
     reducedMotion(true)
-    const cards      = mountSurfaces().findAll('.surface-card')
+    const cards = mountSurfaces().findAll('.surface-card')
     const tabindexes = (card: (typeof cards)[number]): (string | undefined)[] =>
       card.findAll('a, button').map(node => node.attributes('tabindex'))
 
@@ -74,7 +83,7 @@ describe('Surfaces', () => {
     expect(tabindexes(cards[2]).every(t => t === '-1')).toBe(true)
   })
 
-  domTest('drops the hidden copy\'s glossary anchors out of the tab order too', ({ reducedMotion }) => {
+  domTest("drops the hidden copy's glossary anchors out of the tab order too", ({ reducedMotion }) => {
     reducedMotion(true)
     const cards = mountSurfaces().findAll('.surface-card')
     expect(cards[0].get('.glossary-anchor').attributes('tabindex')).toBe('0')
@@ -93,8 +102,12 @@ describe('Surfaces', () => {
     expect(first.get('.surface-pip').attributes('href')).toBe('/rules/alignment/align-equals')
   })
 
-  domTest('renders with no axe violations', async ({ reducedMotion }) => {
-    reducedMotion(true)
-    await expectAccessible(mountSurfaces().html())
-  }, AXE_TIMEOUT_MS)
+  domTest(
+    'renders with no axe violations',
+    async ({ reducedMotion }) => {
+      reducedMotion(true)
+      await expectAccessible(mountSurfaces().html())
+    },
+    AXE_TIMEOUT_MS
+  )
 })

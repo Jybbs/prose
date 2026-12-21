@@ -1,31 +1,32 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 
-import { ToolIcon }          from '../../../site/.vitepress/kit'
-import { ShellCompletions }  from '../../../site/.vitepress/theme/components/integrations/ShellCompletions'
+import { ToolIcon } from '../../../site/.vitepress/kit'
+import { ShellCompletions } from '../../../site/.vitepress/theme/components/integrations/ShellCompletions'
 import { rendersAccessibly } from '../axe'
-import { isInert }           from '../dom'
+import { isInert } from '../dom'
 
 import type loader from '../../../site/.vitepress/lib/shared/tools.data'
 
-vi.mock('../../../site/.vitepress/lib/shared/tools.data', async importOriginal =>
-  ({ data: await (await importOriginal<{ default: typeof loader }>()).default.load([]) }))
+vi.mock('../../../site/.vitepress/lib/shared/tools.data', async importOriginal => ({
+  data: await (await importOriginal<{ default: typeof loader }>()).default.load([])
+}))
 
 vi.mock('../../../site/.vitepress/lib/integrations/shell-completions.data', () => ({
   data: [
     {
-      caption   : 'completions bash',
-      codeHtml  : '<pre>prose completions bash</pre>',
-      name      : 'Bash',
-      noteNodes : [{ kind: 'text', text: 'Reload the shell.' }],
-      slug      : 'bash'
+      caption: 'completions bash',
+      codeHtml: '<pre>prose completions bash</pre>',
+      name: 'Bash',
+      noteNodes: [{ kind: 'text', text: 'Reload the shell.' }],
+      slug: 'bash'
     },
     {
-      caption   : 'completions fish',
-      codeHtml  : '<pre>prose completions fish</pre>',
-      name      : 'fish',
-      noteNodes : [{ kind: 'text', text: 'Completions load lazily.' }],
-      slug      : 'fish'
+      caption: 'completions fish',
+      codeHtml: '<pre>prose completions fish</pre>',
+      name: 'fish',
+      noteNodes: [{ kind: 'text', text: 'Completions load lazily.' }],
+      slug: 'fish'
     }
   ]
 }))
@@ -40,31 +41,38 @@ describe('ShellCompletions', () => {
     expect(shown(w).get('.kicker').text()).toBe('completions bash')
   })
 
-  it('stacks every shell\'s panel in the modal, leaving all but the selected one inert', () => {
+  it("stacks every shell's panel in the modal, leaving all but the selected one inert", () => {
     const panels = mount(ShellCompletions).findAll('.shell-card-modal > div')
     expect(panels.map(isInert)).toStrictEqual([false, true])
-    for (const panel of panels) expect(panel.classes()).toStrictEqual(expect.arrayContaining(['col-start-1', 'row-start-1']))
+    for (const panel of panels)
+      expect(panel.classes()).toStrictEqual(expect.arrayContaining(['col-start-1', 'row-start-1']))
   })
 
-  it('sets each tab\'s mark and the modal\'s in a ring holding no link', () => {
+  it("sets each tab's mark and the modal's in a ring holding no link", () => {
     const w = mount(ShellCompletions)
     expect(w.findAll('.tool-ring svg')).toHaveLength(4)
     expect(w.find('.tool-ring a').exists()).toBe(false)
-    expect(w.findAllComponents(ToolIcon).map(icon => icon.props('slug')))
-      .toStrictEqual(['bash', 'fish', 'bash', 'fish'])
+    expect(w.findAllComponents(ToolIcon).map(icon => icon.props('slug'))).toStrictEqual([
+      'bash',
+      'fish',
+      'bash',
+      'fish'
+    ])
   })
 
   it('draws each tab in gray at rest and the selected one on the page with a Ube edge', () => {
     const tab = mount(ShellCompletions).get('.shell-card-tab')
-    expect(tab.classes()).toStrictEqual(expect.arrayContaining([
-      'bg-bg-soft',
-      'border-divider',
-      'group',
-      'text-text-2',
-      'aria-selected:bg-bg',
-      'aria-selected:border-ube',
-      'aria-selected:text-text-1'
-    ]))
+    expect(tab.classes()).toStrictEqual(
+      expect.arrayContaining([
+        'bg-bg-soft',
+        'border-divider',
+        'group',
+        'text-text-2',
+        'aria-selected:bg-bg',
+        'aria-selected:border-ube',
+        'aria-selected:text-text-1'
+      ])
+    )
     expect(tab.get('.tool-ring').classes()).toContain('group-aria-selected:text-link')
   })
 

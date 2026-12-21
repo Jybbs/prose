@@ -1,26 +1,27 @@
 import { fc, test } from '@fast-check/vitest'
 
 import type { RenderedGlossaryEntry } from '../../../site/.vitepress/lib/glossary/glossary.data'
-import * as folio                     from '../../../site/.vitepress/lib/glossary/folio'
+import * as folio from '../../../site/.vitepress/lib/glossary/folio'
 
-const entry = (
-  slug: string, overrides: Partial<RenderedGlossaryEntry> = {}
-): RenderedGlossaryEntry => ({
-  aliases         : [],
-  definitionHtml  : '',
-  definitionNodes : [],
-  families        : ['engine'],
-  initial         : slug[0]?.toUpperCase() ?? '#',
-  primaryFamily   : 'engine',
-  slug            : slug,
+const entry = (slug: string, overrides: Partial<RenderedGlossaryEntry> = {}): RenderedGlossaryEntry => ({
+  aliases: [],
+  definitionHtml: '',
+  definitionNodes: [],
+  families: ['engine'],
+  initial: slug[0]?.toUpperCase() ?? '#',
+  primaryFamily: 'engine',
+  slug: slug,
   ...overrides
 })
 
 const lowerArb = fc.string({
-  unit: fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz'), minLength: 1, maxLength: 10
+  unit: fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz'),
+  minLength: 1,
+  maxLength: 10
 })
 
-const fcEntry = fc.record({ aliases: fc.array(lowerArb, { maxLength: 2 }), slug: lowerArb })
+const fcEntry = fc
+  .record({ aliases: fc.array(lowerArb, { maxLength: 2 }), slug: lowerArb })
   .map(({ aliases, slug }) => entry(slug, { aliases }))
 
 describe('filterEntries', () => {
@@ -66,7 +67,7 @@ describe('filterEntries', () => {
 describe('groupByInitial', () => {
   it('buckets by the precomputed initial, the buckets sorted, each group in input order', () => {
     const entries = [
-      entry('beta',  { initial: 'B' }),
+      entry('beta', { initial: 'B' }),
       entry('alpha', { initial: 'A' }),
       entry('apple', { initial: 'A' })
     ]
@@ -78,9 +79,9 @@ describe('groupByInitial', () => {
 
   test.prop([fc.array(fcEntry, { maxLength: 30 })])(
     'partitions every entry into sorted buckets, dropping none',
-    (pool) => {
+    pool => {
       const groups = folio.groupByInitial(pool)
-      const flat   = groups.flatMap(([, es]) => es)
+      const flat = groups.flatMap(([, es]) => es)
       expect(flat).toHaveLength(pool.length)
       expect(new Set(flat)).toStrictEqual(new Set(pool))
       const letters = groups.map(([letter]) => letter)
@@ -91,13 +92,12 @@ describe('groupByInitial', () => {
 
 describe('cycleIndex', () => {
   it.each([
-    { delta:  1, expected: 1, index:  0, length: 3 },
-    { delta:  1, expected: 0, index:  2, length: 3 },
-    { delta: -1, expected: 2, index:  0, length: 3 },
-    { delta:  1, expected: 0, index: -1, length: 3 },
+    { delta: 1, expected: 1, index: 0, length: 3 },
+    { delta: 1, expected: 0, index: 2, length: 3 },
+    { delta: -1, expected: 2, index: 0, length: 3 },
+    { delta: 1, expected: 0, index: -1, length: 3 },
     { delta: -1, expected: 0, index: -1, length: 3 }
-  ])('cycles index $index by $delta over length $length to $expected',
-     ({ delta, expected, index, length }) => {
+  ])('cycles index $index by $delta over length $length to $expected', ({ delta, expected, index, length }) => {
     expect(folio.cycleIndex(index, delta, length)).toBe(expected)
   })
 
@@ -135,7 +135,7 @@ describe('compareCaseless', () => {
     expect(Math.sign(folio.compareCaseless(a, b))).toBe(ba === 0 ? 0 : -ba)
   })
 
-  test.prop([wordArb])('is reflexive', (a) => {
+  test.prop([wordArb])('is reflexive', a => {
     expect(folio.compareCaseless(a, a)).toBe(0)
   })
 })

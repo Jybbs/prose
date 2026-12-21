@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils'
-import { ref }           from 'vue'
+import { ref } from 'vue'
 
-import { useMeasuredCssVar }              from '../../../site/.vitepress/lib/composables/use-measured-css-var'
+import { useMeasuredCssVar } from '../../../site/.vitepress/lib/composables/use-measured-css-var'
 import { domTest, mountSetup, nextFrame } from '../dom'
 
 describe('useMeasuredCssVar', () => {
   domTest('writes the measured width to the prop once the fonts settle', async ({ fonts }) => {
-    const el     = document.createElement('div')
+    const el = document.createElement('div')
     const target = ref<HTMLElement | null>(el)
     mountSetup(() => useMeasuredCssVar({ measure: () => 42, propName: '--w', target }))
     fonts.settle()
@@ -17,7 +17,7 @@ describe('useMeasuredCssVar', () => {
   })
 
   domTest('leaves the prop unset when the measure returns null', async ({ fonts }) => {
-    const el     = document.createElement('div')
+    const el = document.createElement('div')
     const target = ref<HTMLElement | null>(el)
     mountSetup(() => useMeasuredCssVar({ measure: () => null, propName: '--w', target }))
     fonts.settle()
@@ -27,8 +27,8 @@ describe('useMeasuredCssVar', () => {
   })
 
   domTest('re-measures when a trigger changes', async ({ fonts }) => {
-    const el      = document.createElement('div')
-    const target  = ref<HTMLElement | null>(el)
+    const el = document.createElement('div')
+    const target = ref<HTMLElement | null>(el)
     const trigger = ref(0)
     const measure = vi.fn<() => number>(() => 10)
     mountSetup(() => useMeasuredCssVar({ measure, propName: '--w', target, triggers: [trigger] }))

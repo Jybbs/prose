@@ -1,11 +1,11 @@
 import { COMPOSITION_RULE, fixtureId, gaugeId } from '../../../site/.vitepress/lib/fixtures/entry'
-import { LINT_FINDINGS_FILE }                    from '../../../site/.vitepress/lib/fixtures/lint-findings'
-import * as render                               from '../../../site/.vitepress/lib/fixtures/render'
-import * as walker                               from '../../../site/.vitepress/lib/fixtures/walker'
-import { CASES, FIXTURES, hasSidecar }           from '../corpus'
+import { LINT_FINDINGS_FILE } from '../../../site/.vitepress/lib/fixtures/lint-findings'
+import * as render from '../../../site/.vitepress/lib/fixtures/render'
+import * as walker from '../../../site/.vitepress/lib/fixtures/walker'
+import { CASES, FIXTURES, hasSidecar } from '../corpus'
 
 const CANONICAL = CASES.find(entry => walker.readFixtureDocs(entry.inputPath)?.canonical === true)!
-const LINTING   = CASES.find(entry => hasSidecar(entry.inputPath, LINT_FINDINGS_FILE))!
+const LINTING = CASES.find(entry => hasSidecar(entry.inputPath, LINT_FINDINGS_FILE))!
 
 describe('fixtureEntries', () => {
   it('renders a case to its before-and-after panes', async () => {
@@ -17,7 +17,7 @@ describe('fixtureEntries', () => {
 
   it('titles a case from its meta.toml, rendering backticks as code spans', async () => {
     const titled = CASES.find(entry => walker.fixtureTitle(walker.readFixtureDocs(entry.inputPath))?.includes('`'))!
-    const entry  = (await render.fixtureEntries(FIXTURES, [titled.id]))[titled.id]
+    const entry = (await render.fixtureEntries(FIXTURES, [titled.id]))[titled.id]
     expect(entry.titleHtml).toContain('<code>')
     expect(entry.titleHtml).not.toContain('`')
   })
@@ -44,7 +44,7 @@ describe('fixtureEntries', () => {
   })
 
   it('renders a case reached from two pages once', async () => {
-    const first  = await render.fixtureEntries(FIXTURES, [CANONICAL.id])
+    const first = await render.fixtureEntries(FIXTURES, [CANONICAL.id])
     const second = await render.fixtureEntries(FIXTURES, [CANONICAL.id])
     expect(first[CANONICAL.id]).toBe(second[CANONICAL.id])
   })
@@ -59,14 +59,13 @@ describe('fixtureEntries', () => {
 
   it('names a case carrying no input and snapshot pair', async () => {
     const missing = fixtureId('__no_such_rule__', '__no_such_case__')
-    await expect(render.fixtureEntries(FIXTURES, [missing]))
-      .rejects.toThrow(/has no input and snapshot pair/)
+    await expect(render.fixtureEntries(FIXTURES, [missing])).rejects.toThrow(/has no input and snapshot pair/)
   })
 })
 
 describe('fixtureGauges', () => {
   const request = { case: 'wide_target_breaks_run', rule: 'align_equals', setting: 'max-shift' }
-  const id      = gaugeId(request.rule, request.case, request.setting)
+  const id = gaugeId(request.rule, request.case, request.setting)
 
   it('steps each requested gauge, keyed by its id', async () => {
     const gauges = await render.fixtureGauges(FIXTURES, [{ ...request, id }])
@@ -75,7 +74,7 @@ describe('fixtureGauges', () => {
   })
 
   it('steps a gauge reached from two pages once', async () => {
-    const first  = await render.fixtureGauges(FIXTURES, [{ ...request, id }])
+    const first = await render.fixtureGauges(FIXTURES, [{ ...request, id }])
     const second = await render.fixtureGauges(FIXTURES, [{ ...request, id }])
     expect(first[id]).toBe(second[id])
   })
@@ -91,7 +90,7 @@ describe('fixtureTrails', () => {
   })
 
   it('runs a trail reached from two pages once', async () => {
-    const first  = await render.fixtureTrails(FIXTURES, [id])
+    const first = await render.fixtureTrails(FIXTURES, [id])
     const second = await render.fixtureTrails(FIXTURES, [id])
     expect(first[id]).toBe(second[id])
   })

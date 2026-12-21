@@ -57,7 +57,7 @@ path = "../tests/rust/site.rs"
 
 [features]
 default = ["native"]
-native  = [
+native = [
     "dep:annotate-snippets",
     "dep:anstream",
     "dep:anstyle",
@@ -80,7 +80,7 @@ native  = [
     "dep:serde-sarif",
     "dep:similar",
     "dep:tempfile",
-    "dep:winapi-util",
+    "dep:winapi-util"
 ]
 
 [lints]
@@ -141,12 +141,12 @@ rustix = { version = "1.1.5", features = ["fs"], optional = true }
 winapi-util = { version = "0.1.11", optional = true }
 
 [dev-dependencies]
-assert_cmd            = "2.2.2"
-indoc                 = "2.0.8"
-insta                 = { workspace = true }
-proptest              = "1.12.0"
-prose_harness         = { path = "../harness" }
-rand                  = { workspace = true }
-regex                 = "1.13.1"
-rstest                = { workspace = true }
-wait-timeout          = "0.2.1"
+assert_cmd    = "2.2.2"
+indoc         = "2.0.8"
+insta         = { workspace = true }
+proptest      = "1.12.0"
+prose_harness = { path = "../harness" }
+rand          = { workspace = true }
+regex         = "1.13.1"
+rstest        = { workspace = true }
+wait-timeout  = "0.2.1"

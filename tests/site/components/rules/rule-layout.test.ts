@@ -2,12 +2,12 @@
 import { mount } from '@vue/test-utils'
 
 import { CompositionCards } from '../../../../site/.vitepress/theme/components/rules/CompositionCards'
-import { RuleLayout }       from '../../../../site/.vitepress/theme/components/rules/RuleLayout'
+import { RuleLayout } from '../../../../site/.vitepress/theme/components/rules/RuleLayout'
 
 vi.mock('../../../../site/.vitepress/lib/rules/composition.data', () => ({
   data: {
-    byRule : { 'align-equals': ['alpha_case', 'beta_case'] },
-    cases  : [{ case: 'alpha_case' }, { case: 'beta_case' }]
+    byRule: { 'align-equals': ['alpha_case', 'beta_case'] },
+    cases: [{ case: 'alpha_case' }, { case: 'beta_case' }]
   }
 }))
 
@@ -28,12 +28,12 @@ vi.mock('vitepress', async importOriginal => ({
 const STUBS = {
   global: {
     stubs: {
-      CompositionCards : true,
-      DocHeading       : true,
-      Fixture          : true,
-      RuleCardList     : true,
-      RuleConfigTable  : true,
-      RuleFixtures     : true
+      CompositionCards: true,
+      DocHeading: true,
+      Fixture: true,
+      RuleCardList: true,
+      RuleConfigTable: true,
+      RuleFixtures: true
     }
   }
 }
@@ -44,7 +44,9 @@ const composes = (): boolean =>
     .exists()
 
 describe('RuleLayout', () => {
-  afterEach(() => { delete frontmatter.value.inlineFixtures })
+  afterEach(() => {
+    delete frontmatter.value.inlineFixtures
+  })
 
   it('renders the composition cards while the page embeds only some of its cases inline', () => {
     frontmatter.value.inlineFixtures = ['composition/alpha_case']

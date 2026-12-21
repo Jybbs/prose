@@ -1,10 +1,6 @@
 import { errorMessage } from './error-message.ts'
 
-export function withFallback<T>(
-  label    : string,
-  fn       : () => T | Promise<T>,
-  fallback : T
-): Promise<T> {
+export function withFallback<T>(label: string, fn: () => T | Promise<T>, fallback: T): Promise<T> {
   return Promise.try(fn).catch(err => {
     warnFallback(label, err)
     return fallback

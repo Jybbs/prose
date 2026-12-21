@@ -10,10 +10,10 @@ const HEADER = /^(\s*\[\[?)(?=[\w"'-][^\]]*\]\]?\s*(?:#.*)?$)/
 // `pyproject.toml`, prefixing each table header and opening any keys above the
 // first header under `[tool.prose]`.
 export function pyprojectForm(toml: string): string {
-  const lines  = toml.trimEnd().split('\n')
-  const first  = lines.findIndex(line => HEADER.test(line))
+  const lines = toml.trimEnd().split('\n')
+  const first = lines.findIndex(line => HEADER.test(line))
   const rooted = lines.slice(0, first === -1 ? undefined : first).some(line => /^\s*[^\s#]/.test(line))
-  return [...rooted ? ['[tool.prose]'] : [], ...lines.map(line => line.replace(HEADER, '$1tool.prose.'))].join('\n')
+  return [...(rooted ? ['[tool.prose]'] : []), ...lines.map(line => line.replace(HEADER, '$1tool.prose.'))].join('\n')
 }
 
 // Sets each `toml config` fence as a code group holding its `prose.toml` and

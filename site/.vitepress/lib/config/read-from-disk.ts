@@ -1,4 +1,4 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { normalizePath, type Plugin } from 'vite'
@@ -10,10 +10,7 @@ import { normalizePath, type Plugin } from 'vite'
 // to `root` as well, and a module or glob matching no file throws. The files a
 // reader's globs match also go into that reader's `fsModuleCache` key, since
 // Vitest otherwise serves the cached transform without calling `transform`.
-export function readFromDiskPlugin(
-  readers : Readonly<Record<string, readonly string[]>>,
-  root    : string
-): Plugin {
+export function readFromDiskPlugin(readers: Readonly<Record<string, readonly string[]>>, root: string): Plugin {
   const stale = Object.entries(readers)
     .flatMap(([module, globs]) => [module, ...globs])
     .filter(glob => fs.globSync(glob, { cwd: root }).length === 0)

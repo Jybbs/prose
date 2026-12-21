@@ -1,6 +1,6 @@
 """
 Pins which changes since `origin/main` lead `rust:affected` to run the Rust
-suite, and the arguments it hands `cargo test`.
+suite, and the arguments it hands `cargo nextest run`.
 """
 
 from collections.abc import Callable
@@ -8,10 +8,10 @@ from pytest          import mark, param
 from subprocess      import CompletedProcess
 
 SUITE = [
-    "cargo test --bins --exclude prose_wasm --lib --locked --workspace",
-    "cargo test --lib --locked --package annotate-snippets@0.12.18"
+    "cargo nextest run --bins --exclude prose_wasm --lib --locked --workspace",
+    "cargo nextest run --lib --locked --package annotate-snippets@0.12.18"
 ]
-WASM = [*SUITE, "cargo test --locked --package prose_wasm"]
+WASM = [*SUITE, "cargo nextest run --locked --package prose_wasm"]
 
 
 @mark.parametrize(
@@ -41,10 +41,10 @@ def test_affected_runs_the_suite_once_a_change_reaches_a_rust_path(
     Pins that a change to a Rust source, a workspace member `cargo metadata`
     lists, the integration tests and fixtures under `tests/rust/`, the
     vendored crates under `vendor/`, or a file configuring the workspace's
-    build or its toolchain runs both `cargo test` commands of `rust:suite`,
-    followed by the `prose_wasm` tests only where the change reaches
-    `prose_wasm`, a member it depends on outside its dev dependencies, or
-    the workspace manifest and lockfile.
+    build or its toolchain runs both `cargo nextest run` commands of
+    `rust:suite`, followed by the `prose_wasm` tests only where the
+    change reaches `prose_wasm`, a member it depends on outside its dev
+    dependencies, or the workspace manifest and lockfile.
     """
     finished = affected(changed, "edited", group="rust")
 
@@ -131,12 +131,12 @@ def test_affected_skips_the_suite_for_changes_the_branch_did_not_make(
     assert finished.stdout == "No Rust file changed since origin/main\n"
 
 
-def test_affected_hands_its_arguments_to_cargo_test(
+def test_affected_hands_its_arguments_to_nextest(
     affected: Callable[..., CompletedProcess]
 ):
     """
     Pins that the arguments the task is given follow the flags of each
-    `cargo test` run.
+    `cargo nextest run` run.
     """
     finished = affected(
         "crate/src/lib.rs",
@@ -147,4 +147,5 @@ def test_affected_hands_its_arguments_to_cargo_test(
         group = "rust"
     )
 
-    assert finished.stdout.splitlines() == [f"{line} -- --exact name" for line in WASM]
+    suffix = "--no-tests=pass -- --exact name"
+    assert finished.stdout.splitlines() == [f"{line} {suffix}" for line in WASM]

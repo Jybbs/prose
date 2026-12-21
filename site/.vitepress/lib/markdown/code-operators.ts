@@ -1,8 +1,8 @@
 import type { MarkdownIt, StateCore, Token } from 'markdown-it'
 
 export interface CodePart {
-  op   : boolean
-  text : string
+  op: boolean
+  text: string
 }
 
 // Matches text that closes each quote it opens and holds no `#` outside a quote,
@@ -14,7 +14,8 @@ const CODE_PREFIX = /^(?:[^"'#]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*$/
 // while `name=value`, `a[1:2]`, a URL, and the `in` of a `for` clause do not. The
 // third group holds a word operator, which `codeParts` sets only where `CODE_PREFIX`
 // matches the text before it and the span does not end on a period.
-const OPERATOR = /(^|\s)((is not|not in|is|(?<!\bfor\b.*)in)|==|!=|<=|>=|\*\*=|\/\/=|>>=|<<=|[-+*/%@&|^]=|=|<|>|:|#)(?=\s|$)/g
+const OPERATOR =
+  /(^|\s)((is not|not in|is|(?<!\bfor\b.*)in)|==|!=|<=|>=|\*\*=|\/\/=|>>=|<<=|[-+*/%@&|^]=|=|<|>|:|#)(?=\s|$)/g
 
 // Matches the punctuation a chip holds on its own line.
 const CHIP_TRAIL = /^[,.;:!?)\]}'"’”…]+/
@@ -29,7 +30,7 @@ const OPENERS: Record<string, string> = { em_close: 'em_open', link_close: 'link
 // Splits a code span's text into its operators and the runs between them.
 export function codeParts(text: string): CodePart[] {
   const parts = [] as CodePart[]
-  let at      = 0
+  let at = 0
   for (const match of text.matchAll(OPERATOR)) {
     const start = match.index + match[1]!.length
     if (match[3] && (text.endsWith('.') || !CODE_PREFIX.test(text.slice(0, start)))) continue
@@ -50,7 +51,9 @@ export function codeOperatorPlugin(md: MarkdownIt): void {
     if (linked(tokens, idx)) return plain(tokens, idx, options, env, self)
     const token = tokens[idx]!
     const inner = codeParts(token.content)
-      .map(({ op, text }) => op ? `<span class="code-op">${md.utils.escapeHtml(text)}</span>` : md.utils.escapeHtml(text))
+      .map(({ op, text }) =>
+        op ? `<span class="code-op">${md.utils.escapeHtml(text)}</span>` : md.utils.escapeHtml(text)
+      )
       .join('')
     return `<code${self.renderAttrs(token)}>${inner}</code>`
   }
@@ -73,19 +76,19 @@ export function codeUnitPlugin(md: MarkdownIt): void {
 // holds more than that chip stays where it is.
 function codeUnits(children: readonly Token[], Make: StateCore['Token']): Token[] {
   const tokens = [...children]
-  const make   = (type: string, tag: string, nesting: 0 | 1 | -1) => new Make(type, tag, nesting)
+  const make = (type: string, tag: string, nesting: 0 | 1 | -1) => new Make(type, tag, nesting)
   for (let at = tokens.length - 1; at >= 0; at--) {
     if (!chip(tokens[at]!)) continue
 
     let end = at + 1
     while (tokens[end]?.type && tokens[end]!.type in OPENERS) end++
     const after = tokens[end]
-    const tail  = after?.type === 'text' ? CHIP_TRAIL.exec(after.content)?.[0] : undefined
+    const tail = after?.type === 'text' ? CHIP_TRAIL.exec(after.content)?.[0] : undefined
     if (!tail) continue
 
     const closers = tokens.slice(at + 1, end)
-    let start     = at
-    let matched   = 0
+    let start = at
+    let matched = 0
     while (matched < closers.length && tokens[start - 1]?.type === OPENERS[closers[matched]!.type]) {
       start--
       matched++
@@ -95,8 +98,8 @@ function codeUnits(children: readonly Token[], Make: StateCore['Token']): Token[
 
     const open = make('code_unit_open', 'span', 1)
     open.attrSet('class', 'code-unit')
-    const text    = (content: string) => Object.assign(make('text', '', 0), { content })
-    const rest    = after!.content.slice(tail.length)
+    const text = (content: string) => Object.assign(make('text', '', 0), { content })
+    const rest = after!.content.slice(tail.length)
     const opening = outer.map(({ tag, type }) => make(OPENERS[type]!, tag, 1)).toReversed()
     tokens.splice(
       start,

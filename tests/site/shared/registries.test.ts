@@ -1,10 +1,10 @@
 import markdownit from 'markdown-it'
 
-import * as head                from '../../../site/.vitepress/lib/config/head'
+import * as head from '../../../site/.vitepress/lib/config/head'
 import { sectionHeadingPlugin } from '../../../site/.vitepress/lib/markdown/section-heading-plugin'
-import { enumeratePages }       from '../../../site/.vitepress/lib/og/pages'
-import * as registries          from '../../../site/.vitepress/lib/shared/registries'
-import { fixtureDir }           from '../support'
+import { enumeratePages } from '../../../site/.vitepress/lib/og/pages'
+import * as registries from '../../../site/.vitepress/lib/shared/registries'
+import { fixtureDir } from '../support'
 
 import type { PageData } from 'vitepress'
 
@@ -12,12 +12,17 @@ describe('a relabeled section', () => {
   const guide = registries.SECTIONS.find(section => section.slug === 'guide') as { label: string }
   const label = guide.label
 
-  beforeEach(() => { guide.label = 'Walkthrough' })
-  afterEach(() => { guide.label = label })
+  beforeEach(() => {
+    guide.label = 'Walkthrough'
+  })
+  afterEach(() => {
+    guide.label = label
+  })
 
   it('heads its index page with the new label', () => {
-    expect(markdownit().use(sectionHeadingPlugin).render('Body.', { relativePath: 'guide/index.md' }))
-      .toBe('<h1>Walkthrough</h1>\n<p>Body.</p>\n')
+    expect(markdownit().use(sectionHeadingPlugin).render('Body.', { relativePath: 'guide/index.md' })).toBe(
+      '<h1>Walkthrough</h1>\n<p>Body.</p>\n'
+    )
   })
 
   it('titles its index page with the new label', () => {
@@ -27,24 +32,25 @@ describe('a relabeled section', () => {
   })
 
   it('names its og breadcrumb and index card with the new label', () => {
-    expect(enumeratePages(fixtureDir(`${import.meta.dirname}/../og`), ['guide/index.md']))
-      .toMatchObject([{ breadcrumb: ['Walkthrough'], title: 'Walkthrough' }])
+    expect(enumeratePages(fixtureDir(`${import.meta.dirname}/../og`), ['guide/index.md'])).toMatchObject([
+      { breadcrumb: ['Walkthrough'], title: 'Walkthrough' }
+    ])
   })
 })
 
 describe('sectionOf', () => {
   it.each([
-    ['index.md',                        null],
-    ['reference/cli.md',                'reference'],
+    ['index.md', null],
+    ['reference/cli.md', 'reference'],
     ['rules/alignment/align-equals.md', 'rules'],
-    ['sandbox/index.md',                'sandbox']
+    ['sandbox/index.md', 'sandbox']
   ] as const)('maps %s to %s', (rel, expected) => {
     expect(registries.sectionOf(rel)).toBe(expected)
   })
 })
 
 describe('GLOSSARY_FAMILY_META', () => {
-  it.each([...registries.FAMILY_ORDER])('carries %s unchanged from registries.FAMILY_META', (family) => {
+  it.each([...registries.FAMILY_ORDER])('carries %s unchanged from registries.FAMILY_META', family => {
     expect(registries.GLOSSARY_FAMILY_META[family]).toMatchObject(registries.FAMILY_META[family])
   })
 })

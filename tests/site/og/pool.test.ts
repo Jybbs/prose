@@ -3,9 +3,9 @@ import { renderCards } from '../../../site/.vitepress/lib/og/render/pool'
 type Emit = (event: string, value: unknown) => void
 
 const { rasterize, start, terminate } = vi.hoisted(() => ({
-  rasterize : vi.fn<() => Uint8Array>(),
-  start     : vi.fn<(emit: Emit) => void>(),
-  terminate : vi.fn<() => void>()
+  rasterize: vi.fn<() => Uint8Array>(),
+  start: vi.fn<(emit: Emit) => void>(),
+  terminate: vi.fn<() => void>()
 }))
 
 vi.mock('node:worker_threads', () => ({
@@ -31,10 +31,10 @@ vi.mock('@resvg/resvg-js', () => ({
 }))
 
 const brand = {
-  fonts            : [],
-  glyph            : 'g',
-  titleWithTagline : { aspect: 1, src: 't' },
-  wordmark         : { aspect: 1, src: 'w' }
+  fonts: [],
+  glyph: 'g',
+  titleWithTagline: { aspect: 1, src: 't' },
+  wordmark: { aspect: 1, src: 'w' }
 }
 
 const task = { card: 'icon', key: 'key', outputPath: 'guide/start.png' } as const
@@ -73,9 +73,12 @@ describe('renderCards', () => {
       emit('exit', 1)
     })
     const cause = new Error('invalid SVG')
-    rasterize.mockImplementation(() => { throw cause })
+    rasterize.mockImplementation(() => {
+      throw cause
+    })
     await expect(renderCards(brand, null, [task])).rejects.toMatchObject({
-      cause, message: expect.stringContaining(task.outputPath)
+      cause,
+      message: expect.stringContaining(task.outputPath)
     })
     expect(terminate).toHaveBeenCalledOnce()
     expect(rasterize).toHaveBeenCalledOnce()

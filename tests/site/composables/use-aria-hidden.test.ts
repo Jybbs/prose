@@ -1,19 +1,25 @@
 // @vitest-environment happy-dom
-import { mount }                   from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 
 import * as ariaHidden from '../../../site/.vitepress/lib/composables/use-aria-hidden'
-import { mountSetup }  from '../dom'
+import { mountSetup } from '../dom'
 
 type HiddenSource = Parameters<typeof ariaHidden.provideAriaHidden>[0]
 
 function mountProviding<T>(source: HiddenSource, read: () => T): T {
   let injected!: T
   const Child = defineComponent({
-    setup: () => { injected = read(); return () => h('span') }
+    setup: () => {
+      injected = read()
+      return () => h('span')
+    }
   })
   const Parent = defineComponent({
-    setup: () => { ariaHidden.provideAriaHidden(source); return () => h(Child) }
+    setup: () => {
+      ariaHidden.provideAriaHidden(source)
+      return () => h(Child)
+    }
   })
   mount(Parent)
   return injected
@@ -47,7 +53,7 @@ describe('useHiddenTabindex', () => {
   })
 
   it('follows a provided source that changes', () => {
-    const source   = ref(false)
+    const source = ref(false)
     const tabindex = mountProviding(source, ariaHidden.useHiddenTabindex)
     expect(tabindex.value).toBeUndefined()
     source.value = true

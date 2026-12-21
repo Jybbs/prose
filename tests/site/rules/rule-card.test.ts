@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 
-import { RuleCard }          from '../../../site/.vitepress/theme/components/rules/RuleCard'
+import { RuleCard } from '../../../site/.vitepress/theme/components/rules/RuleCard'
 import { rendersAccessibly } from '../axe'
-import { rulesDataStub }     from '../rules-data-stub'
+import { rulesDataStub } from '../rules-data-stub'
 
 const { data } = rulesDataStub([{ family: 'layout', slug: 'reflow-calls' }])
 
-const card = (clickable = true) => mount(RuleCard, {
-  props: { clickable, rule: data.bySlug['reflow-calls'] }
-})
+const card = (clickable = true) =>
+  mount(RuleCard, {
+    props: { clickable, rule: data.bySlug['reflow-calls'] }
+  })
 
 describe('RuleCard', () => {
-  it('heads the card at its right end with the family\'s nib, a middle dot, and its name', () => {
+  it("heads the card at its right end with the family's nib, a middle dot, and its name", () => {
     const mark = card().get('.rule-card-mark')
     expect(mark.get('use').attributes('href')).toBe('#nib-basket-small')
     expect(mark.get('svg').attributes('aria-hidden')).toBe('true')
@@ -20,7 +21,7 @@ describe('RuleCard', () => {
     expect(mark.get('.kicker').text()).toBe('Layout')
   })
 
-  it('sets the slug and the caption in the card\'s body', () => {
+  it("sets the slug and the caption in the card's body", () => {
     const body = card().get('.rule-card-body')
     expect(body.get('.rule-card-slug').attributes('title')).toBe('reflow-calls')
     expect(body.get('.rule-card-caption').text()).toBe('What reflow-calls does.')

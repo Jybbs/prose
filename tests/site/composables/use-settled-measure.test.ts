@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils'
-import { ref }           from 'vue'
+import { ref } from 'vue'
 
-import { useSettledMeasure }   from '../../../site/.vitepress/lib/composables/use-settled-measure'
+import { useSettledMeasure } from '../../../site/.vitepress/lib/composables/use-settled-measure'
 import { domTest, mountSetup } from '../dom'
 
 describe('useSettledMeasure', () => {

@@ -1,7 +1,7 @@
 import { GIFEncoder, nearestColorIndex, quantize } from 'gifenc'
 
-const COLORS      = 255
-const KEEP        = 1
+const COLORS = 255
+const KEEP = 1
 const TRANSPARENT = [0, 0, 0]
 
 // Encodes RGBA frames of one size into an endlessly looping GIF against one
@@ -9,16 +9,16 @@ const TRANSPARENT = [0, 0, 0]
 // index matches the frame before it as transparent, leaving the earlier pixel
 // in place.
 export class LoopEncoder {
-  readonly #gif     = GIFEncoder()
+  readonly #gif = GIFEncoder()
   readonly #nearest = new Map<number, number>()
-  readonly #palette : number[][]
-  #previous         : Uint8Array | null = null
+  readonly #palette: number[][]
+  #previous: Uint8Array | null = null
 
   constructor(
-    readonly delay  : number,
-    readonly height : number,
-    readonly width  : number,
-    samples         : readonly Uint8Array[]
+    readonly delay: number,
+    readonly height: number,
+    readonly width: number,
+    samples: readonly Uint8Array[]
   ) {
     this.#palette = LoopEncoder.palette(samples)
   }
@@ -29,7 +29,7 @@ export class LoopEncoder {
   // `quantize` reads the buffer from offset zero.
   static palette(samples: readonly Uint8Array[]): number[][] {
     const sheet = new Uint8Array(samples.reduce((size, sample) => size + sample.length, 0))
-    let offset  = 0
+    let offset = 0
     for (const sample of samples) {
       sheet.set(sample, offset)
       offset += sample.length
@@ -50,29 +50,29 @@ export class LoopEncoder {
   }
 
   #nearestTo(color: number): number {
-    const at = nearestColorIndex(this.#palette, [color & 0xff, color >> 8 & 0xff, color >> 16 & 0xff])
+    const at = nearestColorIndex(this.#palette, [color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff])
     this.#nearest.set(color, at)
     return at
   }
 
   add(rgba: Uint8Array): void {
-    const index    = this.index(rgba)
+    const index = this.index(rgba)
     const previous = this.#previous
     this.#previous = index.slice()
     if (previous === null) {
       this.#gif.writeFrame(index, this.width, this.height, {
-        delay   : this.delay,
-        palette : [...this.#palette, TRANSPARENT],
-        repeat  : 0
+        delay: this.delay,
+        palette: [...this.#palette, TRANSPARENT],
+        repeat: 0
       })
       return
     }
     maskUnchanged(index, this.#palette.length, previous)
     this.#gif.writeFrame(index, this.width, this.height, {
-      delay            : this.delay,
-      dispose          : KEEP,
-      transparent      : true,
-      transparentIndex : this.#palette.length
+      delay: this.delay,
+      dispose: KEEP,
+      transparent: true,
+      transparentIndex: this.#palette.length
     })
   }
 
@@ -85,5 +85,7 @@ export class LoopEncoder {
 // Replaces each entry of `index` matching `previous` at the same pixel with
 // `clear`, the palette's transparent index.
 export function maskUnchanged(index: Uint8Array, clear: number, previous: Uint8Array): void {
-  index.forEach((value, at) => { if (value === previous[at]) index[at] = clear })
+  index.forEach((value, at) => {
+    if (value === previous[at]) index[at] = clear
+  })
 }

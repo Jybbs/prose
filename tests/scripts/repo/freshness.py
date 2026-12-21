@@ -24,8 +24,8 @@ RUST_GROUP = [
     ".cargo/**/*", ".github/ISSUE_TEMPLATE/unstable-output.yml", ".mise/config.toml",
     ".mise/lib/workspace.bash", "Cargo.lock", "Cargo.toml",
     "corpus/**/*", "crate/**/*", "harness/**/*",
-    "site/**/*.md", "tests/rust/**/*", "vendor/**/*",
-    "wasm/**/*", "!@gitignore"
+    "site/**/*.md", "tests/rust/**/*", "unify/**/*",
+    "vendor/**/*", "wasm/**/*", "!@gitignore"
 ]
 SITE     = ["@group:crate", "@group:site"]
 SKIPPING = {
@@ -151,3 +151,12 @@ def test_rust_group_lists_every_input_the_rust_tasks_read():
     """
     config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
     assert config["task_config"]["input_groups"]["rust"] == RUST_GROUP
+
+
+def test_unify_changes_invalidate_both_suites():
+    """
+    The Rust suite and the script checks both read the feature unifier.
+    """
+    config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
+    for group in ("rust", "tree"):
+        assert "unify/**/*" in config["task_config"]["input_groups"][group]

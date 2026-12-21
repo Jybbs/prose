@@ -1,21 +1,17 @@
 import type { KeyedTokensInfo } from '@shikijs/magic-move/types'
-import { defineLoader }         from 'vitepress'
+import { defineLoader } from 'vitepress'
 
-import * as typingDemo         from './typing-demo.ts'
+import * as typingDemo from './typing-demo.ts'
 import { precompileMagicMove } from '../markdown/magic-move.ts'
-import * as paths              from '../shared/paths.ts'
+import * as paths from '../shared/paths.ts'
 
-export type {
-  LandingTypingDemoEditEntry,
-  LandingTypingDemoEntry,
-  LandingTypingDemoResetRow
-} from './typing-demo.ts'
+export type { LandingTypingDemoEditEntry, LandingTypingDemoEntry, LandingTypingDemoResetRow } from './typing-demo.ts'
 
 interface LandingTypingDemoData {
-  entries          : readonly typingDemo.LandingTypingDemoEntry[]
-  prelude          : string
-  pythonStateSteps : readonly KeyedTokensInfo[]
-  resetRows        : readonly typingDemo.LandingTypingDemoResetRow[]
+  entries: readonly typingDemo.LandingTypingDemoEntry[]
+  prelude: string
+  pythonStateSteps: readonly KeyedTokensInfo[]
+  resetRows: readonly typingDemo.LandingTypingDemoResetRow[]
 }
 
 declare const data: LandingTypingDemoData
@@ -37,10 +33,10 @@ export default defineLoader({
     }
 
     return {
-      entries          : typingDemo.ENTRIES,
-      prelude          : typingDemo.PRELUDE,
-      pythonStateSteps : await precompileMagicMove(states),
-      resetRows        : typingDemo.RESET_ROWS
+      entries: typingDemo.ENTRIES,
+      prelude: typingDemo.PRELUDE,
+      pythonStateSteps: await precompileMagicMove(states),
+      resetRows: typingDemo.RESET_ROWS
     }
   }
 })

@@ -1,5 +1,5 @@
 import { readPublishedVersion } from '../../../site/.vitepress/lib/shared/published-version'
-import { supportTest }          from '../support'
+import { supportTest } from '../support'
 
 const LATEST = 'https://api.github.com/repos/Jybbs/prose/releases/latest'
 
@@ -10,14 +10,17 @@ beforeEach(() => {
 describe('readPublishedVersion', () => {
   supportTest('reads the tag of the latest release with the build token', async ({ tmpDir }) => {
     vi.stubEnv('GITHUB_TOKEN', 'ghs_token')
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response('{"draft":false,"tag_name":"0.11.0"}', { status: 200 })
-    )
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('{"draft":false,"tag_name":"0.11.0"}', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     await expect(readPublishedVersion(tmpDir)).resolves.toBe('0.11.0')
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(LATEST, expect.objectContaining({
-      headers: expect.objectContaining({ Authorization: 'Bearer ghs_token' })
-    }))
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      LATEST,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer ghs_token' })
+      })
+    )
   })
 
   supportTest('returns no version on a 404 from a cold store', async ({ tmpDir, warn }) => {
@@ -30,8 +33,8 @@ describe('readPublishedVersion', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 200 })))
     await expect(readPublishedVersion(tmpDir)).resolves.toBeNull()
     expect(warn).toHaveBeenCalledWith(
-      '[data:published-version] payload rejected (Could not find tag_name in the latest release), '
-      + 'seeding the fallback'
+      '[data:published-version] payload rejected (Could not find tag_name in the latest release), ' +
+        'seeding the fallback'
     )
   })
 

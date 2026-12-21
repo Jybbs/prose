@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { useHashOpen } from '../../../site/.vitepress/lib/composables/use-hash-open'
-import { mountSetup }  from '../dom'
+import { mountSetup } from '../dom'
 
 describe('useHashOpen', () => {
-  afterEach(() => { window.location.hash = '' })
+  afterEach(() => {
+    window.location.hash = ''
+  })
 
   it('reports the bare fragment the address bar already carries', () => {
     window.location.hash = '#dict_expand_sort_align'

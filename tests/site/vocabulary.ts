@@ -1,4 +1,4 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import {
@@ -19,48 +19,73 @@ import {
   tokenize
 } from '@csstools/css-tokenizer'
 import { parse as parseColor } from 'culori'
-import { parse }               from 'postcss'
+import { parse } from 'postcss'
 
-import { paletteCss, themeCss }       from '../../site/.vitepress/lib/shared/palette'
+import { paletteCss, themeCss } from '../../site/.vitepress/lib/shared/palette'
 import { siteDir, vitepressThemeDir } from '../../site/.vitepress/lib/shared/paths'
 
 import type { ComponentValue, FunctionNode } from '@csstools/css-parser-algorithms'
-import type { TokenIdent }                   from '@csstools/css-tokenizer'
-import type { AtRule, Declaration, Root }    from 'postcss'
+import type { TokenIdent } from '@csstools/css-tokenizer'
+import type { AtRule, Declaration, Root } from 'postcss'
 
 // Holds the absolute and font-relative length units CSS Values 4 defines,
 // leaving out the viewport and container units, which measure a share of the
 // viewport or of a container.
-const LENGTH_UNITS   = new Set([
-  'cap', 'ch', 'cm', 'em', 'ex', 'ic', 'in', 'lh', 'mm', 'pc', 'pt', 'px', 'q', 'rcap', 'rch',
-  'rem', 'rex', 'ric', 'rlh'
+const LENGTH_UNITS = new Set([
+  'cap',
+  'ch',
+  'cm',
+  'em',
+  'ex',
+  'ic',
+  'in',
+  'lh',
+  'mm',
+  'pc',
+  'pt',
+  'px',
+  'q',
+  'rcap',
+  'rch',
+  'rem',
+  'rex',
+  'ric',
+  'rlh'
 ])
 // Holds the keywords the `font` shorthand writes for its size or line height,
 // meaning the `font-size` keywords CSS Fonts 4 defines and the `normal` line
 // height.
-const SIZE_KEYWORDS  = new Set([
-  'large', 'larger', 'math', 'medium', 'normal', 'small', 'smaller', 'x-large', 'x-small',
-  'xx-large', 'xx-small', 'xxx-large'
+const SIZE_KEYWORDS = new Set([
+  'large',
+  'larger',
+  'math',
+  'medium',
+  'normal',
+  'small',
+  'smaller',
+  'x-large',
+  'x-small',
+  'xx-large',
+  'xx-small',
+  'xxx-large'
 ])
 const COLOR_KEYWORDS = new Set(['currentcolor', 'transparent'])
-const SYSTEM_FONTS   = new Set([
-  'caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'
-])
-const WIDE_KEYWORDS  = new Set(['inherit', 'initial', 'revert', 'revert-layer', 'unset'])
+const SYSTEM_FONTS = new Set(['caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'])
+const WIDE_KEYWORDS = new Set(['inherit', 'initial', 'revert', 'revert-layer', 'unset'])
 
 // Holds the inline elements that set words apart in running text, beside the
 // values that keep one of them in a text color or the aside ink.
 export const INLINE_TEXT = new Set(['b', 'em', 'i', 'mark', 'strong'])
-export const TEXT_COLOR  = /^(?:var\(--(?:vp-c-text-[123]|color-aside)\)|inherit|currentcolor)$/i
-export const SITE        = siteDir(import.meta.url)
-export const TOKENS      = '.vitepress/theme/styles/tokens.css'
+export const TEXT_COLOR = /^(?:var\(--(?:vp-c-text-[123]|color-aside)\)|inherit|currentcolor)$/i
+export const SITE = siteDir(import.meta.url)
+export const TOKENS = '.vitepress/theme/styles/tokens.css'
 
 type Kind = 'color' | 'length' | 'media' | 'share' | 'token' | 'typeface'
 
 interface Stray {
-  kind  : Kind
-  line  : number
-  value : string
+  kind: Kind
+  line: number
+  value: string
 }
 
 // Holds the custom properties the token sheets declare and the breakpoints the
@@ -68,10 +93,10 @@ interface Stray {
 // `color-mix()` or read as a font family.
 class Vocabulary {
   constructor(
-    readonly breakpoints : Set<string>,
-    readonly faces       : Set<string>,
-    readonly mixed       : Set<string>,
-    readonly properties  : Set<string>
+    readonly breakpoints: Set<string>,
+    readonly faces: Set<string>,
+    readonly mixed: Set<string>,
+    readonly properties: Set<string>
   ) {}
 
   // Reads each custom property the `declaring` sheets or the `@theme` blocks of
@@ -80,11 +105,15 @@ class Vocabulary {
   static read(declaring: Root[], reading: Root[]): Vocabulary {
     const vocabulary = new Vocabulary(breakpointsOf(reading), facedBy(reading), mixedBy(reading), new Set())
     for (const root of declaring) {
-      root.walkDecls(/^--/, decl => { vocabulary.properties.add(decl.prop) })
+      root.walkDecls(/^--/, decl => {
+        vocabulary.properties.add(decl.prop)
+      })
     }
     for (const root of reading) {
       root.walkAtRules('theme', theme => {
-        theme.walkDecls(/^--/, decl => { vocabulary.properties.add(decl.prop) })
+        theme.walkDecls(/^--/, decl => {
+          vocabulary.properties.add(decl.prop)
+        })
       })
     }
     return vocabulary
@@ -100,10 +129,10 @@ class Vocabulary {
     if (decl.prop.startsWith('--prose-')) {
       found.push({ kind: 'token', line: decl.source!.start!.line, value: decl.prop })
     }
-    const lead    = decl.prop.length + decl.raws.between!.length
-    const report  = (kind: Kind, offset: number, value: string) =>
+    const lead = decl.prop.length + decl.raws.between!.length
+    const report = (kind: Kind, offset: number, value: string) =>
       found.push({ kind, line: decl.positionInside(lead + offset).line, value })
-    const nodes   = parseListOfComponentValues(tokenize({ css: decl.value }))
+    const nodes = parseListOfComponentValues(tokenize({ css: decl.value }))
     const parents = new Map<unknown, unknown>()
 
     walk(nodes, ({ node, parent }) => {
@@ -121,14 +150,19 @@ class Vocabulary {
       }
       if (!isTokenNode(node)) return
       const token = node.value
-      const host  = named(parent, 'var') ? parents.get(parent) : parent
+      const host = named(parent, 'var') ? parents.get(parent) : parent
       if (isTokenDimension(token) && LENGTH_UNITS.has(token[4].unit.toLowerCase())) {
         report('length', token[2], token[1])
-      } else if (isTokenPercentage(token)
-        && (named(host, 'color-mix') || (parent.value === nodes && this.mixed.has(decl.prop)))) {
+      } else if (
+        isTokenPercentage(token) &&
+        (named(host, 'color-mix') || (parent.value === nodes && this.mixed.has(decl.prop)))
+      ) {
         report('share', token[2], token[1])
-      } else if ((isTokenHash(token) || isTokenIdent(token))
-        && !COLOR_KEYWORDS.has(token[1].toLowerCase()) && parseColor(token[1])) {
+      } else if (
+        (isTokenHash(token) || isTokenIdent(token)) &&
+        !COLOR_KEYWORDS.has(token[1].toLowerCase()) &&
+        parseColor(token[1])
+      ) {
         report('color', token[2], token[1])
       }
     })
@@ -155,7 +189,7 @@ class Vocabulary {
       const media = rule.name === 'media'
       for (const token of tokenize({ css: rule.params })) {
         const dimension = isTokenDimension(token) && !(media && this.breakpoints.has(token[1]))
-        const custom    = media && isTokenIdent(token) && token[4].value.startsWith('--')
+        const custom = media && isTokenIdent(token) && token[4].value.startsWith('--')
         if (dimension || custom) found.push({ kind: 'media', line: rule.source!.start!.line, value: token[1] })
       }
     })
@@ -172,7 +206,9 @@ class Vocabulary {
   // sits on.
   strays(root: Root): Stray[] {
     const found = this.mediaStrays(root)
-    root.walkDecls(decl => { found.push(...this.declarationStrays(decl)) })
+    root.walkDecls(decl => {
+      found.push(...this.declarationStrays(decl))
+    })
     return found.toSorted((a, b) => a.line - b.line)
   }
 }
@@ -182,15 +218,18 @@ export const read = (file: string): string => fs.readFileSync(path.join(SITE, fi
 // Reports whether a declaration declares a Tailwind breakpoint, which the theme
 // writes as a literal since a breakpoint variant reads no `var()`.
 function breakpoint(decl: Declaration): boolean {
-  return decl.prop.startsWith('--breakpoint-') && decl.parent?.type === 'atrule'
-    && (decl.parent as AtRule).name === 'theme'
+  return (
+    decl.prop.startsWith('--breakpoint-') && decl.parent?.type === 'atrule' && (decl.parent as AtRule).name === 'theme'
+  )
 }
 
 // Names the value of each breakpoint the `@theme` blocks of the sheets declare.
 function breakpointsOf(roots: Root[]): Set<string> {
   const values = new Set<string>()
   for (const root of roots) {
-    root.walkDecls(/^--breakpoint-/, decl => { if (breakpoint(decl)) values.add(decl.value) })
+    root.walkDecls(/^--breakpoint-/, decl => {
+      if (breakpoint(decl)) values.add(decl.value)
+    })
   }
   return values
 }
@@ -224,10 +263,12 @@ function families(shorthand: boolean, nodes: ComponentValue[]): ComponentValue[]
   const keyword = (node: ComponentValue) =>
     isTokenNode(node) && isTokenIdent(node.value) ? node.value[4].value.toLowerCase() : ''
   const comma = nodes.findIndex(node => isTokenNode(node) && isTokenComma(node.value))
-  const head  = nodes.slice(0, comma < 0 ? nodes.length : comma)
-  const last  = head.findLastIndex(node => !isWhitespaceNode(node))
-  const sized = head.findLastIndex(node => isFunctionNode(node) || SIZE_KEYWORDS.has(keyword(node))
-    || (isTokenNode(node) && isTokenNumeric(node.value)))
+  const head = nodes.slice(0, comma < 0 ? nodes.length : comma)
+  const last = head.findLastIndex(node => !isWhitespaceNode(node))
+  const sized = head.findLastIndex(
+    node =>
+      isFunctionNode(node) || SIZE_KEYWORDS.has(keyword(node)) || (isTokenNode(node) && isTokenNumeric(node.value))
+  )
   if (shorthand && comma < 0 && last === 0 && SYSTEM_FONTS.has(keyword(head[0]))) return []
   return nodes.slice(shorthand ? Math.min(sized + 1, last) : 0).flatMap(node => {
     if (!named(node, 'var')) return [node]
@@ -261,7 +302,8 @@ export function siteVocabulary(tokens: Root, reading: Root[]): Vocabulary {
 
 // Parses each stylesheet the VitePress default theme ships.
 export function vitepressSheets(): Root[] {
-  return fs.globSync(path.join(vitepressThemeDir(import.meta.url), 'styles/**/*.css'))
+  return fs
+    .globSync(path.join(vitepressThemeDir(import.meta.url), 'styles/**/*.css'))
     .map(file => parse(fs.readFileSync(file, 'utf8')))
 }
 

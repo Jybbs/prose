@@ -1,13 +1,19 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "smoke"
-#MISE depends     = ["site:bake", "wasm:pack"]
-#MISE description = "Copy the packed web module out of `public/` and run the browser smoke test against it"
-#MISE dir         = "site"
+#MISE depends     = ["site:bake"]
+#MISE description = "Run the browser checks on a restored module or a fresh staged build"
 #MISE sources     = ["@group:site", "@group:wasm"]
+#MISE wait_for    = ["wasm:pack"]
 
-pkg=../tests/site/wasm/pkg
-rm -rf "$pkg"
-cp -R public/wasm "$pkg"
+source "$MISE_PROJECT_ROOT/.mise/lib/wasm.bash"
 
-playwright install --only-shell chromium
-vitest run --config .vitepress/vitest.config.ts --project wasm "$@"
+mkdir -p .cache/wasm
+stage=$(mktemp -d "$PWD/.cache/wasm/smoke.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+
+if [[ ${PROSE_WASM_RESTORED:-} == true ]]; then
+  cp -R site/public/wasm "$stage/web"
+else
+  wasm_bind "$stage/web"
+fi
+wasm_smoke "$stage" "$@"

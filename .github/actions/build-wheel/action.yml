@@ -38,10 +38,10 @@ runs:
         tools      : rust mr-boxington
 
     - name : Run maturin
-      env  : { CARGO_TARGET_DIR: "${{ github.workspace }}/target", PIP_BREAK_SYSTEM_PACKAGES: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }
+      env  : { PIP_BREAK_SYSTEM_PACKAGES: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }
       uses : PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
       with:
-        args              : ${{ inputs.command == 'build' && format('--profile {0} --locked {1}', inputs.profile, inputs.args) || inputs.args }}
+        args              : --out ../dist ${{ inputs.command == 'build' && format('--profile {0} --locked {1}', inputs.profile, inputs.args) || inputs.args }}
         command           : ${{ inputs.command }}
         manylinux         : ${{ inputs.manylinux }}
         maturin-version   : v1.16.0
@@ -53,5 +53,5 @@ runs:
       with:
         if-no-files-found : error
         name              : wheels-${{ inputs.name }}
-        path              : target/wheels/*
+        path              : dist/*
         retention-days    : 7

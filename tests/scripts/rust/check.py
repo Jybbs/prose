@@ -28,7 +28,7 @@ def commands(stand_in: Callable[..., Path]):
     [
         param(
             "false",
-            ["cargo fmt --all --check", "mise lock --check"],
+            ["cargo fmt --all --check", "mise lock --check --json"],
             id = "default"
         ),
         param("true", ["cargo fmt --all --check"], id = "rustfmt only")

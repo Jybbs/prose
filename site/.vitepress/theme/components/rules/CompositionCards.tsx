@@ -1,33 +1,33 @@
-import { useResizeObserver }                                    from '@vueuse/core'
-import { mergeProps }                                           from '@zag-js/vue'
-import { useData }                                              from 'vitepress'
+import { useResizeObserver } from '@vueuse/core'
+import { mergeProps } from '@zag-js/vue'
+import { useData } from 'vitepress'
 import { computed, defineComponent, nextTick, ref, shallowRef } from 'vue'
 
-import { Disclosure }           from '../../../kit'
+import { Disclosure } from '../../../kit'
 import type { DisclosureScope } from '../../../kit'
-import { FixturePairDoc }       from '../fixtures/FixturePairDoc'
-import { FixtureToggleSlot }    from '../fixtures/FixtureToggleSlot'
-import { RuleSegmentChip }      from './RuleSegmentChip'
+import { FixturePairDoc } from '../fixtures/FixturePairDoc'
+import { FixtureToggleSlot } from '../fixtures/FixtureToggleSlot'
+import { RuleSegmentChip } from './RuleSegmentChip'
 
-import { useHashOpen }                            from '../../../lib/composables/use-hash-open'
-import { COMPOSITION_RULE, fixtureEntry }         from '../../../lib/fixtures/entry'
-import type { FixtureEntry }                      from '../../../lib/fixtures/entry'
-import type { CompositionCase }                   from '../../../lib/rules/composition'
-import { deckTravel }                             from '../../../lib/rules/deck-travel'
+import { useHashOpen } from '../../../lib/composables/use-hash-open'
+import { COMPOSITION_RULE, fixtureEntry } from '../../../lib/fixtures/entry'
+import type { FixtureEntry } from '../../../lib/fixtures/entry'
+import type { CompositionCase } from '../../../lib/rules/composition'
+import { deckTravel } from '../../../lib/rules/deck-travel'
 import { pageCompositionCases, type RuleSegment } from '../../../lib/rules/rule-view'
-import { data as rules }                          from '../../../lib/rules/rules.data'
-import type { FixtureTab }                        from '../../../lib/shared/fixture-tab'
-import { InlineProse }                            from '../base/InlineProse'
+import { data as rules } from '../../../lib/rules/rules.data'
+import type { FixtureTab } from '../../../lib/shared/fixture-tab'
+import { InlineProse } from '../base/InlineProse'
 
 interface CardRow extends FixtureEntry {
-  case     : string
-  segments : readonly RuleSegment[]
+  case: string
+  segments: readonly RuleSegment[]
 }
 
 export const CompositionCards = defineComponent({
-  name  : 'CompositionCards',
-  props : {
-    rule : String
+  name: 'CompositionCards',
+  props: {
+    rule: String
   },
   setup(props) {
     const { frontmatter } = useData()
@@ -35,8 +35,8 @@ export const CompositionCards = defineComponent({
     function toCardRow(entry: CompositionCase): CardRow {
       return {
         ...fixtureEntry(frontmatter.value, COMPOSITION_RULE, entry.case),
-        case     : entry.case,
-        segments : entry.rules.map((slug, idx) => {
+        case: entry.case,
+        segments: entry.rules.map((slug, idx) => {
           const rule = rules.bySlug[slug] ?? null
           return { family: rule?.family ?? null, index: idx + 1, rule, slug }
         })
@@ -47,11 +47,10 @@ export const CompositionCards = defineComponent({
     // leaves out the cases it embeds inline. Each card leaves its folio empty so
     // the `prose-fixture-folio` counter numbers it in place, continuing the run the
     // fixtures above it started.
-    const cards = computed<readonly CardRow[]>(() =>
-      pageCompositionCases(frontmatter.value, props.rule).map(toCardRow))
+    const cards = computed<readonly CardRow[]>(() => pageCompositionCases(frontmatter.value, props.rule).map(toCardRow))
 
     const activeCase = ref<string | null>(null)
-    const activeTab  = ref<FixtureTab>('after')
+    const activeTab = ref<FixtureTab>('after')
 
     const list = shallowRef<HTMLElement | null>(null)
     const bars = shallowRef<HTMLElement[] | null>(null)
@@ -67,7 +66,9 @@ export const CompositionCards = defineComponent({
     // once its boxes spread and name their rules.
     useResizeObserver(bars, entries => {
       for (const { target } of entries) {
-        target.closest<HTMLElement>('li.fixture-card')?.style.setProperty('--deck-bar-h', `${(target as HTMLElement).offsetHeight}px`)
+        target
+          .closest<HTMLElement>('li.fixture-card')
+          ?.style.setProperty('--deck-bar-h', `${(target as HTMLElement).offsetHeight}px`)
       }
     })
 
@@ -76,11 +77,7 @@ export const CompositionCards = defineComponent({
     })
 
     return () => (
-      <ol
-        aria-label="Composition cards"
-        class="composition-cards-list m-0 list-none p-0"
-        ref={list}
-      >
+      <ol aria-label="Composition cards" class="composition-cards-list m-0 list-none p-0" ref={list}>
         {cards.value.map(row => (
           <Disclosure key={row.case} onUpdate:open={() => toggle(row)} open={activeCase.value === row.case}>
             {{
@@ -127,7 +124,9 @@ export const CompositionCards = defineComponent({
                         class="col-3 row-1 inline-flex items-center"
                         hasToggle={row.hasToggle}
                         modelValue={activeTab.value}
-                        onUpdate:modelValue={next => { activeTab.value = next }}
+                        onUpdate:modelValue={next => {
+                          activeTab.value = next
+                        }}
                         style={{ display: activeCase.value === row.case ? undefined : 'none' }}
                       />
                     </div>

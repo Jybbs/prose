@@ -1,8 +1,8 @@
-import fs   from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { layerIconStylesheet, stylesheetLayerPlugin } from '../../../site/.vitepress/lib/config/stylesheet-layer'
-import { supportTest }                               from '../support'
+import { supportTest } from '../support'
 
 const ENTRY = '/site/.vitepress/theme/styles/tailwind.css'
 
@@ -17,8 +17,8 @@ describe('stylesheetLayerPlugin', () => {
     '\0virtual:prose-palette.css'
   ])('wraps %s in the components layer', id => {
     expect(transform('.a { color: red; }', id)).toStrictEqual({
-      code : '@layer components {\n.a { color: red; }\n}',
-      map  : null
+      code: '@layer components {\n.a { color: red; }\n}',
+      map: null
     })
   })
 
@@ -39,8 +39,9 @@ describe('layerIconStylesheet', () => {
     fs.writeFileSync(path.join(tmpDir, 'vp-icons.1a2b3c4d.css'), '.vpi-sun{--icon:none}')
     fs.writeFileSync(path.join(tmpDir, 'style.1a2b3c4d.css'), '.a{color:red}')
     layerIconStylesheet(tmpDir)
-    expect(fs.readFileSync(path.join(tmpDir, 'vp-icons.1a2b3c4d.css'), 'utf8'))
-      .toBe('@layer components {\n.vpi-sun{--icon:none}\n}')
+    expect(fs.readFileSync(path.join(tmpDir, 'vp-icons.1a2b3c4d.css'), 'utf8')).toBe(
+      '@layer components {\n.vpi-sun{--icon:none}\n}'
+    )
     expect(fs.readFileSync(path.join(tmpDir, 'style.1a2b3c4d.css'), 'utf8')).toBe('.a{color:red}')
   })
 })
