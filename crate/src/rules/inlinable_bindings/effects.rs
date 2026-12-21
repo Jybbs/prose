@@ -178,15 +178,40 @@ impl<'src> Effects<'src> {
         self.order += 1;
     }
 
-    fn exclusive(&self, value: TextRange, read: TextSize, at: TextRange) -> bool {
-        self.arms.enclosing(read).any(|(_, arms, _)| {
+    fn any_reachable<T>(
+        &self,
+        value: TextRange,
+        read: TextSize,
+        mut points: &[T],
+        mut range: impl FnMut(&T) -> TextRange,
+        ahead: impl Fn(&T) -> bool,
+    ) -> bool {
+        while let Some((point, rest)) = points.split_first() {
+            points = rest;
+            if !ahead(point) {
+                continue;
+            }
+            let Some(arm) = self.excluded_arm(value, read, range(point)) else {
+                return true;
+            };
+            // Each arm is visited as a unit. Even in evaluation order,
+            // its remaining effects form one prefix of the slice.
+            let end = rest.partition_point(|next| arm.contains_range(range(next)));
+            points = &rest[end..];
+        }
+        false
+    }
+
+    fn excluded_arm(&self, value: TextRange, read: TextSize, at: TextRange) -> Option<TextRange> {
+        self.arms.enclosing(read).find_map(|(_, arms, _)| {
             let containing = |range: TextRange| {
                 let i = arms.partition_point(|arm| arm.end() < range.end());
                 arms.get(i).filter(|arm| arm.contains_range(range))
             };
-            arms.last().is_some_and(|last| read < last.end())
-                && containing(at).is_some_and(|arm| arm.end() <= read)
-                && containing(value).is_none()
+            if read >= arms.last()?.end() || containing(value).is_some() {
+                return None;
+            }
+            containing(at).filter(|arm| arm.end() <= read).copied()
         })
     }
 
@@ -221,7 +246,6 @@ impl<'src> Effects<'src> {
                     Some((order, reached)) => order < reached,
                     None => at.end() <= statement,
                 }
-                && !self.exclusive(value, read, at)
         };
         let intervenes = |actions: &[Action]| {
             let start = actions.partition_point(|action| {
@@ -234,19 +258,27 @@ impl<'src> Effects<'src> {
                     action.order < order
                 })
             });
-            actions[start.min(end)..end]
-                .iter()
-                .any(|action| ahead(Some(action.order), action.range))
+            self.any_reachable(
+                value,
+                read,
+                &actions[start.min(end)..end],
+                |action| action.range,
+                |action| ahead(Some(action.order), action.range),
+            )
         };
         intervenes(&self.runs)
             || starting_within(&self.reads, value, |read| read.0).any(|&(_, index)| {
                 let writes = &self.writes[index];
                 let start = writes.other.partition_point(|&write| write < value.end());
+                let end = writes.other.partition_point(|&write| write <= statement);
                 intervenes(&writes.ordered)
-                    || writes.other[start..]
-                        .iter()
-                        .take_while(|&&write| write <= statement)
-                        .any(|&write| ahead(None, TextRange::empty(write)))
+                    || self.any_reachable(
+                        value,
+                        read,
+                        &writes.other[start.min(end)..end],
+                        |&write| TextRange::empty(write),
+                        |_| true,
+                    )
             })
             || (!self.deletes.is_empty()
                 && names()
@@ -411,6 +443,18 @@ mod tests {
         true
     )]
     #[case::elif_test_holding_the_read("if c:\n        g()\n    elif x:\n        pass", false)]
+    #[case::guard_after_an_excluded_arm(
+        "if c:\n        g()\n        h()\n    elif k():\n        return x",
+        true
+    )]
+    #[case::writes_after_an_excluded_arm(
+        "if c:\n        n = 1\n        n = 2\n    else:\n        n = 3\n        return x",
+        true
+    )]
+    #[case::deletes_in_an_excluded_arm(
+        "if c:\n        del n\n        del n\n    else:\n        return x",
+        false
+    )]
     #[case::else_beside_a_call("if c:\n        g()\n    else:\n        return x", false)]
     #[case::except_after_a_try_body("try:\n        g()\n    except E:\n        return x", true)]
     #[case::for_else_after_the_loop("for i in xs:\n        g()\n    else:\n        return x", true)]
@@ -430,6 +474,34 @@ mod tests {
     fn between_skips_the_arms_beside_the_read(#[case] arms: &str, #[case] runs: bool) {
         let src = format!("def f(n, m, xs):\n    x = n.size\n    {arms}\n");
         assert_eq!(effect_between(&src), runs, "{arms}");
+    }
+
+    #[test]
+    fn an_excluded_arm_takes_logarithmic_range_probes() {
+        let calls = "        g()\n".repeat(512);
+        let text =
+            format!("def f(n):\n    x = n.size\n    if n:\n{calls}    else:\n        return x\n");
+        let source = parse(&text);
+        let effects = Effects::read(&source.ast().body[0], source.binding_analysis());
+        let start = TextSize::try_from(text.find("n.size").expect("value")).expect("offset");
+        let value = TextRange::at(start, TextSize::of("n.size"));
+        let read = TextSize::try_from(text.rfind('x').expect("read")).expect("offset");
+        let mut probes = 0;
+        assert_eq!(effects.runs.len(), 512);
+        assert!(!effects.any_reachable(
+            value,
+            read,
+            &effects.runs,
+            |action| {
+                probes += 1;
+                action.range
+            },
+            |_| true,
+        ));
+        assert!(
+            probes <= effects.runs.len().ilog2() + 2,
+            "{probes} range probes"
+        );
     }
 
     #[rstest]
