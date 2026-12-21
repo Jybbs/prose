@@ -41,6 +41,7 @@ use crate::{
         range::{blocks_span, overlaps},
         reseat::push_reseat_edits,
         reserve,
+        slots::{item_covering, slot_holding},
     },
     rules::{
         Rule, RuleId, align_equals::AlignEquals, prefer_fstring::PreferFstring,
@@ -362,15 +363,16 @@ impl Rule for ReflowSpanningParentheses {
                 .map(|group| self.printed(source, group))
                 .collect(),
         };
-        let spans: Vec<TextRange> = groups.iter().flatten().map(Edit::range).collect();
+        let spans = merged_ranges(groups.iter().flatten().map(Edit::range).collect());
         if let Some(chains) = &self.chains {
             groups.extend(prepared_groups(chains, source).into_iter().filter(|group| {
                 let breaks = |edit: &Edit| edit.content().is_some_and(|text| text.contains('\n'));
                 group.iter().any(breaks)
                     && group.iter().all(|edit| {
+                        let at = spans.partition_point(|span| span.end() < edit.start());
                         spans
-                            .iter()
-                            .all(|span| span.intersect(edit.range()).is_none())
+                            .get(at)
+                            .is_none_or(|span| span.intersect(edit.range()).is_none())
                     })
             }));
         }
@@ -580,9 +582,8 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
     let merged = merged_ranges(lines.to_vec());
     let mut groups = vec![Vec::new(); merged.len()];
     for edit in edits {
-        if let Some(at) = merged
-            .iter()
-            .position(|line| line.contains_range(edit.range()))
+        if let Some(at) = slot_holding(&merged, edit.start())
+            && merged[at].contains_range(edit.range())
         {
             groups[at].push(edit);
         }
@@ -594,9 +595,10 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// `edits` filed into one group per merged range of `opened` that holds
 /// them and one group per edit outside every range, ascending.
 fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let pairs = outermost(opened.to_vec());
     let (bound, free): (Vec<Edit>, Vec<Edit>) = edits
         .into_iter()
-        .partition(|edit| opened.iter().any(|pair| pair.contains_range(edit.range())));
+        .partition(|edit| item_covering(&pairs, edit.range()).is_some());
     let mut groups = lines_grouped(opened, bound);
     groups.extend(singleton_groups(free));
     groups.sort_by_key(|group| group[0].start());

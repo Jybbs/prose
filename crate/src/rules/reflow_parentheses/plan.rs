@@ -41,7 +41,8 @@ use crate::{
 /// whether a break lands every operand on a row of its own, and whether
 /// the expression is the whole value of a `return` or an assignment. A
 /// pair the break adds spans the bare expression, so its `pair` and
-/// `inner` match.
+/// `inner` match. `reach` is the furthest `inner` end among this
+/// candidate and those ahead of it in its list.
 pub(super) struct Candidate<'src> {
     pub(super) bare: Option<Cow<'src, str>>,
     pub(super) expr: &'src Expr,
@@ -49,6 +50,7 @@ pub(super) struct Candidate<'src> {
     pub(super) inner: TextRange,
     pub(super) links: bool,
     pub(super) pair: TextRange,
+    pub(super) reach: TextSize,
     pub(super) sheds: bool,
     pub(super) stacks: bool,
     pub(super) value: bool,
@@ -265,7 +267,25 @@ fn candidates_in<'src>(
         .map(|c| c.pair.start())
         .collect();
     found.retain(|c| !c.adds() || folds_inside_pairs(source, c.inner, &written));
+    let mut reach = TextSize::default();
+    for candidate in &mut found {
+        reach = reach.max(candidate.inner.end());
+        candidate.reach = reach;
+    }
     found
+}
+
+/// The first of `candidates` whose interior holds `range`, found past
+/// the leading run whose interiors all end short of it.
+pub(super) fn enclosing<'c, 'src>(
+    candidates: &'c [Candidate<'src>],
+    range: TextRange,
+) -> Option<&'c Candidate<'src>> {
+    let from = candidates.partition_point(|other| other.reach < range.end());
+    candidates[from..]
+        .iter()
+        .take_while(|other| other.pair.start() <= range.start())
+        .find(|other| other.inner.contains_range(range))
 }
 
 /// True where every line break inside `inner` closes by folding a pair the
@@ -449,6 +469,7 @@ fn written_candidate<'src>(
             .filter_map(|node| node.as_expr_ref())
             .any(divides),
         pair,
+        reach: TextSize::default(),
         sheds,
         stacks: stacks(expr, parent),
         value: stands_as_value(inner, parent),
@@ -493,6 +514,7 @@ fn added<'src>(
         inner,
         links: false,
         pair: inner,
+        reach: TextSize::default(),
         sheds: false,
         stacks: stacks(expr, parent),
         value: stands_as_value(inner, parent),
@@ -560,6 +582,24 @@ mod tests {
             .filter(|candidate| candidate.adds())
             .map(|candidate| source.slice(candidate.inner).to_owned())
             .collect()
+    }
+
+    #[test]
+    fn enclosing_finds_the_candidate_a_walk_of_the_whole_list_finds() {
+        let source = parse(
+            "a = ((b) + (c or (d)))\ne = (f)\ng = [(h), ((i) + (j))]\nif (k) and ((l)):\n    pass\n",
+        );
+        let found = candidates(&source);
+        assert!(found.len() > 8);
+        for candidate in &found {
+            let walked = found
+                .iter()
+                .find(|outer| outer.inner.contains_range(candidate.pair));
+            assert_eq!(
+                enclosing(&found, candidate.pair).map(|outer| outer.pair),
+                walked.map(|outer| outer.pair),
+            );
+        }
     }
 
     #[rstest]
