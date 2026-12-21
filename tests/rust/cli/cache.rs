@@ -381,7 +381,9 @@ fn concurrent_formatters_share_one_ledger_through_rotation() {
     assert_eq!(bytes.len(), 4 * 32);
     assert_eq!(
         bytes
-            .chunks_exact(32)
+            .as_chunks::<32>()
+            .0
+            .iter()
             .collect::<std::collections::HashSet<_>>()
             .len(),
         4

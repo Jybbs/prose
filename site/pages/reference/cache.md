@@ -22,11 +22,11 @@ The cache lives per user, at a path that depends on the platform:
 
 Each entry is one file named by the 64-character lowercase hex form of its key, stored in `postcard` for small size and fast deserialization, inside a generation subdirectory named `prose-` followed by 16 lowercase hex digits derived from the *Prose* version and the private entry-format version. One `ls` a level down shows the layout, and the [**LRU Eviction**](/architecture/cache#lru-eviction) section of the `Cache` Type page covers when an older generation is deleted.
 
-`PROSE_CACHE_DIR` selects the directory that holds the generations. Choose a real directory you control. *Prose* rejects a symlink, your home directory and the filesystem root. A formatting or checking run warns and continues without caching if it cannot open the cache.
+`PROSE_CACHE_DIR` selects the directory that holds the generations. Choose a real directory you control. *Prose* rejects a symlink, your home directory, and the filesystem root. If it cannot open the cache, a formatting or checking run warns and continues without caching.
 
 ### Ownership and Migration
 
-*Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup requires both a recognized generation name and a valid marker. It leaves links, unknown files and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place.
+*Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup requires both a recognized generation name and a valid marker. It leaves links, unknown files, and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place.
 
 Older releases left unmarked directories or loose entries. A new release starts with a cold cache and builds its own generation as you work. To reclaim old space, stop older *Prose* processes and review the old files before removing only those you can identify as disposable. Leave uncertain files in place. Never add a marker by hand or run an older release's cleanup against a shared directory. If a generation name is already in use without a valid marker, choose a fresh directory with `PROSE_CACHE_DIR`.
 
@@ -56,7 +56,7 @@ prose format --no-cache src/
 
 ## `prose cache clean`
 
-`prose cache clean` removes keyed files, the `own-output` ledger and temporary files named `.prose-<16 lowercase hex digits>.tmp` in owned generations. It prints the number of files removed and the bytes freed.
+`prose cache clean` removes keyed files, the `own-output` ledger, and temporary files named `.prose-<16 lowercase hex digits>.tmp` in owned generations. It prints the number of files removed and the bytes freed.
 
 ```bash
 $ prose cache clean

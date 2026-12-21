@@ -556,7 +556,7 @@ mod tests {
                 "notes.tmp",
                 ".prose-0.tmp",
                 "own-output.bak",
-                &"A".repeat(64),
+                &"D".repeat(64),
                 &"a".repeat(63),
             ] {
                 let path = dir.join(name);
@@ -579,7 +579,9 @@ mod tests {
         assert_eq!(cache.compact().entries, 1);
         assert_eq!(cache.clean().expect("clean").entries, 2);
         assert!(!orphan.exists());
-        assert!(preserved.iter().all(|path| path.is_file()));
+        for path in preserved {
+            assert!(path.is_file(), "sweep removed {}", path.display());
+        }
         assert_eq!(cache.clean().expect("second sweep").entries, 0);
     }
 
