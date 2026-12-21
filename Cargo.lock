@@ -1259,6 +1259,7 @@ dependencies = [
  "toml",
  "unicode-width",
  "wait-timeout",
+ "winapi-util",
 ]
 
 [[package]]

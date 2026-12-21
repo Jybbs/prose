@@ -136,6 +136,10 @@ impl Directory {
         if !meta.is_file() || linked(&meta) {
             return Err(io::Error::other("expected a regular cache file"));
         }
+        #[cfg(windows)]
+        if winapi_util::file::information(&file)?.number_of_links() != 1 {
+            return Err(io::Error::other("expected a single link to the cache file"));
+        }
         Ok(file)
     }
 
@@ -210,4 +214,30 @@ pub(super) fn check_directory(path: &Path) -> io::Result<Metadata> {
         )));
     }
     Ok(meta)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn a_hard_link_cannot_be_read_appended_or_replaced() {
+        let tmp = tempfile::tempdir().expect("temporary directory");
+        let dir = Directory::open(tmp.path().to_owned()).expect("cache");
+        let original = tmp.path().join("unrelated");
+        let ledger = tmp.path().join("own-output");
+        fs_err::write(&original, "untouched").expect("original");
+        fs_err::hard_link(&original, &ledger).expect("linked ledger");
+
+        assert!(dir.file("own-output").is_err());
+        assert!(dir.append("own-output").is_err());
+        assert!(
+            dir.replace("own-output", |mut file| file.write_all(b"replacement"))
+                .is_err()
+        );
+        assert!(same_file::is_same_file(&original, ledger).expect("identity"));
+        assert_eq!(fs_err::read(original).expect("original"), b"untouched");
+    }
 }
