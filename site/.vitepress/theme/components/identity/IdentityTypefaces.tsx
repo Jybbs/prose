@@ -132,7 +132,7 @@ export const IdentityTypefaces = defineComponent({
                               <span class="font-mono text-kicker-sm tracking-kicker uppercase tabular-nums">
                                 {folio(each.id)}
                               </span>
-                              <IdentityPickName>{each.label}</IdentityPickName>
+                              <IdentityPickName>{{ default: () => each.label }}</IdentityPickName>
                             </button>
                           ))
                         ])}

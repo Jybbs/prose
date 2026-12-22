@@ -152,7 +152,7 @@ export const IdentityRoles = defineComponent({
                               class="identity-proof size-12"
                               style={{ background: role.value[scheme.value] }}
                             />
-                            <IdentityPickName>{role.label}</IdentityPickName>
+                            <IdentityPickName>{{ default: () => role.label }}</IdentityPickName>
                             <span class="font-mono text-xs text-text-1 tabular-nums">{`${role.contrast[scheme.value].ratio.toFixed(2)}:1`}</span>
                             <span class="font-display text-sm text-text-2 italic">
                               {passes(role, scheme.value) ? 'pass' : 'fail'}

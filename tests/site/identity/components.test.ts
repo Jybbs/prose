@@ -11,6 +11,7 @@ import { Slider } from '../../../site/.vitepress/kit'
 import { LEVELS, PASSAGE_TOKENS } from '../../../site/.vitepress/lib/identity/roles'
 import { familyEmblem, strokesOf } from '../../../site/.vitepress/lib/shared/emblems'
 import { FAMILY_ORDER, GLOSSARY_FAMILY_META } from '../../../site/.vitepress/lib/shared/registries'
+import { supportTest } from '../support'
 
 vi.mock('../../../site/.vitepress/lib/identity/identity.data', async importOriginal => {
   const actual = await importOriginal<typeof import('../../../site/.vitepress/lib/identity/identity.data')>()
@@ -185,4 +186,16 @@ describe('IdentityBadges', () => {
     expect(wrapper.text()).toContain('Stroke 0 of')
     expect(wrapper.text()).toContain('a concern')
   })
+})
+
+describe('the identity index specimens', () => {
+  supportTest.for([IdentityBadges, IdentityRoles, IdentityTypefaces])(
+    'mounts $name without a Vue warning',
+    async (specimen, { warn }) => {
+      const wrapper = mount(specimen, { attachTo: document.body })
+      await flushPromises()
+      expect(warn).not.toHaveBeenCalled()
+      wrapper.unmount()
+    }
+  )
 })
