@@ -2,13 +2,15 @@
 //! LRU eviction.
 
 use std::{
-    fs::{File, Metadata},
+    fs::{File, Metadata, TryLockError},
     io::{self, BufWriter, Read, Write},
     path::PathBuf,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    thread,
     time::{Duration, SystemTime},
 };
 
@@ -16,14 +18,19 @@ use rustc_hash::FxHashSet;
 
 use super::{
     CacheEntry, CacheEntryRef, CacheInfo, CacheKey, CleanReport,
-    directory::{Directory, check_directory},
+    directory::{Directory, check_directory, named},
     key::{GENERATION_LEN, generation},
 };
 
 const MARKER: &str = ".prose-cache";
 const SIGNATURE: &[u8] = b"prose-cache-v1\n";
+/// Why a wait for a lock ran out.
+const HELD: &str = "another process holds the lock";
 const LEDGER: &str = "own-output";
 const LEDGER_LIMIT: u64 = 1 << 20;
+
+/// The longest a run waits for a lock that another holder keeps.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// How long a generation directory must sit untouched before a sweep
 /// reclaims it.
@@ -42,6 +49,9 @@ const MTIME_GRANULARITY: Duration = Duration::from_hours(1);
 /// User-level on-disk cache.
 #[derive(Debug)]
 pub struct Cache {
+    /// Set once a wait for this generation's lock runs out, after which
+    /// the run goes on without the cache.
+    blocked: AtomicBool,
     /// Set by the first [`insert`](Self::insert) to land, read by the
     /// run's closing sweep.
     pub(super) inserted: AtomicBool,
@@ -104,6 +114,7 @@ impl Cache {
         };
         ownership(&root, false)?;
         Ok(Self {
+            blocked: AtomicBool::new(false),
             inserted: AtomicBool::new(false),
             max_entries: usize::MAX,
             max_size_bytes: u64::MAX,
@@ -154,8 +165,14 @@ impl Cache {
             if !clean && (current || !idle(&dir)?) {
                 continue;
             }
-            let Ok(_lock) = ownership(&dir, true) else {
-                continue;
+            let _lock = match ownership(&dir, true) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::TimedOut {
+                        report.locked.push(dir.path);
+                    }
+                    continue;
+                }
             };
             for child in dir.names()? {
                 if !recognized(&child) {
@@ -194,8 +211,23 @@ impl Cache {
         Ok(())
     }
 
+    /// Locks this build's generation. The first wait to run out is
+    /// reported, and each later call fails without waiting.
+    fn lock(&self, exclusive: bool) -> io::Result<File> {
+        if self.blocked.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        ownership(&self.root, exclusive).inspect_err(|error| {
+            if error.kind() == io::ErrorKind::TimedOut
+                && !self.blocked.swap(true, Ordering::Relaxed)
+            {
+                eprintln!("warning: cache disabled: {error}");
+            }
+        })
+    }
+
     fn try_insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) -> io::Result<()> {
-        let _lock = ownership(&self.root, false)?;
+        let _lock = self.lock(false)?;
         self.root.replace(key.0.to_hex().as_str(), |file| {
             let mut buf = BufWriter::new(file);
             postcard::to_io(value, &mut buf).map_err(io::Error::other)?;
@@ -209,7 +241,8 @@ impl Cache {
         total <= self.max_size_bytes && count <= self.max_entries
     }
 
-    /// Removes recognized entries and sidecars in owned generations.
+    /// Removes recognized entries and sidecars in owned generations,
+    /// naming in the report each generation another holder kept locked.
     ///
     /// # Errors
     ///
@@ -226,7 +259,10 @@ impl Cache {
             eprintln!("warning: cache eviction: {error}");
             CleanReport::default()
         });
-        let Ok(_lock) = ownership(&self.root, true) else {
+        for dir in &report.locked {
+            eprintln!("warning: cache eviction: {}: {HELD}", dir.display());
+        }
+        let Ok(_lock) = self.lock(true) else {
             return report;
         };
         let mut files: Vec<_> = entries_in(&self.root)
@@ -268,8 +304,14 @@ impl Cache {
             ..Default::default()
         };
         for (_, dir) in self.generations().into_iter().flatten() {
-            let Ok(_lock) = ownership(&dir, false) else {
-                continue;
+            let _lock = match ownership(&dir, false) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::TimedOut {
+                        eprintln!("warning: cache info: {error}");
+                    }
+                    continue;
+                }
             };
             for (_, m) in entries_in(&dir) {
                 info.entries += 1;
@@ -304,7 +346,7 @@ impl Cache {
     /// bumping the entry's mtime where the recorded one has aged past
     /// [`MTIME_GRANULARITY`].
     pub fn lookup(&self, key: &CacheKey) -> Option<CacheEntry> {
-        let _lock = ownership(&self.root, false).ok()?;
+        let _lock = self.lock(false).ok()?;
         let mut file = self.root.file(key.0.to_hex().as_str()).ok()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
@@ -342,7 +384,7 @@ impl Cache {
         self.own_output
             .get_or_init(|| {
                 let mut bytes = Vec::new();
-                if let Ok(_lock) = ownership(&self.root, false)
+                if let Ok(_lock) = self.lock(false)
                     && let Ok(mut file) = self.root.file(LEDGER)
                 {
                     let _ = file.read_to_end(&mut bytes);
@@ -365,7 +407,7 @@ impl Cache {
     fn append_marker(&self, key: &CacheKey) -> io::Result<()> {
         // Lock a fresh handle to the stable marker for each worker. The
         // ledger inode itself changes during rotation.
-        let _lock = ownership(&self.root, true)?;
+        let _lock = self.lock(true)?;
         let bytes = key.0.as_bytes();
         match self.root.append(LEDGER) {
             Ok(mut file) => {
@@ -378,6 +420,38 @@ impl Cache {
             Err(error) => return Err(error),
         }
         self.root.replace(LEDGER, |mut file| file.write_all(bytes))
+    }
+}
+
+/// Takes the lock on `file` and returns the handle holding it, failing
+/// with `TimedOut` where another holder outlasts [`LOCK_WAIT`].
+///
+/// A contended lock blocks on a thread of its own while the caller waits on
+/// the channel, and a lock granted past the deadline releases as its handle
+/// drops.
+fn acquire(file: File, exclusive: bool) -> io::Result<File> {
+    let tried = if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    match tried {
+        Ok(()) => Ok(file),
+        Err(TryLockError::Error(error)) => locked(Err(error)).map(|()| file),
+        Err(TryLockError::WouldBlock) => {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            thread::Builder::new().spawn(move || {
+                let taken = if exclusive {
+                    file.lock()
+                } else {
+                    file.lock_shared()
+                };
+                let _ = sender.send(locked(taken).map(|()| file));
+            })?;
+            receiver
+                .recv_timeout(LOCK_WAIT)
+                .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, HELD)))
+        }
     }
 }
 
@@ -400,16 +474,12 @@ fn locked(result: io::Result<()>) -> io::Result<()> {
 /// handle that holds the lock. An exclusive lock opens the marker for
 /// writing, without which NFS on Linux refuses the lock.
 fn ownership(dir: &Directory, exclusive: bool) -> io::Result<File> {
-    let mut file = if exclusive {
+    let file = if exclusive {
         dir.read_write(MARKER)?
     } else {
         dir.file(MARKER)?
     };
-    locked(if exclusive {
-        file.lock()
-    } else {
-        file.lock_shared()
-    })?;
+    let mut file = acquire(file, exclusive).map_err(|error| named(&dir.path, error))?;
     let mut signature = [0; SIGNATURE.len()];
     if file.metadata()?.len() != SIGNATURE.len() as u64
         || file.read_exact(&mut signature).is_err()
@@ -708,6 +778,50 @@ mod tests {
         };
         assert!(resize(true).is_ok());
         assert!(resize(false).is_err());
+    }
+
+    #[test]
+    fn a_filesystem_root_is_refused() {
+        let error = Cache::open_in(std::path::MAIN_SEPARATOR_STR.into()).expect_err("a root");
+        assert!(error.to_string().contains("unsafe cache root"), "{error}");
+    }
+
+    #[test]
+    fn a_marker_of_the_right_length_and_wrong_contents_is_refused() {
+        let (tmp, cache) = cached();
+        let marker = cache.root.path.join(MARKER);
+        let mut wrong = SIGNATURE.to_vec();
+        wrong[0] ^= 1;
+        fs_err::write(marker, wrong).expect("marker");
+        let error = Cache::open_in(tmp.path().join("cache")).expect_err("another marker");
+        assert!(
+            error.to_string().contains("unrecognized cache marker"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_lock_wait_that_runs_out_leaves_the_run_uncached() {
+        let (_tmp, cache) = cached();
+        let key = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &key, &entry("x = 1\n"));
+        let holder = ownership(&cache.root, true).expect("holds the lock");
+        assert!(cache.lookup(&key).is_none());
+        drop(holder);
+        assert!(cache.lookup(&key).is_none(), "the run reads again");
+        assert!(cache.path_for(&key).is_file());
+    }
+
+    #[test]
+    fn clean_reports_a_locked_generation_and_clears_the_rest() {
+        let (_tmp, cache) = cached();
+        insert(&cache, &key(b"x = 1\n", CONFIG_A, rules()), &entry("x = 1\n"));
+        let held = generation_beside(&cache, "earlier");
+        let dir = Directory::open(held.clone()).expect("opens");
+        let _holder = ownership(&dir, true).expect("holds the lock");
+        let report = cache.clean().expect("cleans");
+        assert_eq!(report.entries, 1);
+        assert_eq!(report.locked, [held]);
     }
 
     #[test]

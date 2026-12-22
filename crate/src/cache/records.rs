@@ -137,10 +137,12 @@ pub struct CacheInfo {
 }
 
 /// Outcome of a `Cache::clean` or `Cache::compact` call.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CleanReport {
     pub bytes: u64,
     pub entries: usize,
+    /// The generations another holder kept locked, whose entries stay.
+    pub locked: Vec<PathBuf>,
 }
 
 impl CleanReport {

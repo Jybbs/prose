@@ -292,6 +292,43 @@ mod tests {
     }
 
     #[test]
+    fn a_walk_schedules_no_more_than_its_window_ahead_of_the_writer() {
+        let dir = TempDir::new().expect("tempdir");
+        let window = rayon::current_num_threads() * 2;
+        let paths: Vec<_> = (0..window * 3)
+            .map(|n| {
+                let file = dir.path().join(format!("{n}.py"));
+                fs_err::write(&file, "").expect("seed");
+                file
+            })
+            .collect();
+        let started = AtomicUsize::new(0);
+        let mut ahead = None;
+        stream_paths(
+            &paths,
+            CHECK,
+            |_, _, _| {
+                started.fetch_add(1, Ordering::SeqCst);
+                Ok((FileOutcome::Failed(ExitStatus::Clean), Vec::new()))
+            },
+            |_| {
+                ahead.get_or_insert_with(|| {
+                    // The pool takes injected jobs in order, so every file
+                    // scheduled so far is taken once the join returns, and
+                    // finished once each worker has run the broadcast.
+                    rayon::join(|| (), || ());
+                    rayon::broadcast(|_| ());
+                    started.load(Ordering::SeqCst)
+                });
+                Ok(())
+            },
+        )
+        .expect("the walk streams");
+        assert_eq!(ahead, Some(window));
+        assert_eq!(started.load(Ordering::SeqCst), paths.len());
+    }
+
+    #[test]
     fn process_paths_handles_every_file_of_a_long_walk() {
         let dir = TempDir::new().expect("a temporary directory");
         let names: Vec<String> = (0..64).map(|n| format!("m{n:02}.py")).collect();

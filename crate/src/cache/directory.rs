@@ -31,7 +31,9 @@ impl Directory {
     pub(super) fn open(path: PathBuf) -> io::Result<Self> {
         check_directory(&path)?;
         #[cfg(unix)]
-        let handle = fs::open(&path, DIRECTORY, Mode::empty())?.into();
+        let handle = fs::open(&path, DIRECTORY, Mode::empty())
+            .map_err(|error| named(&path, error))?
+            .into();
         Ok(Self {
             #[cfg(unix)]
             handle,
@@ -43,7 +45,9 @@ impl Directory {
         let path = self.path.join(name);
         #[cfg(unix)]
         {
-            let handle = fs::openat(&self.handle, name, DIRECTORY, Mode::empty())?.into();
+            let handle = fs::openat(&self.handle, name, DIRECTORY, Mode::empty())
+                .map_err(|error| named(&path, error))?
+                .into();
             Ok(Self { handle, path })
         }
         #[cfg(not(unix))]
@@ -54,7 +58,8 @@ impl Directory {
 
     pub(super) fn create_dir(&self, name: &str) -> io::Result<()> {
         #[cfg(unix)]
-        return Ok(fs::mkdirat(&self.handle, name, Mode::RWXU)?);
+        return fs::mkdirat(&self.handle, name, Mode::RWXU)
+            .map_err(|error| named(&self.path.join(name), error));
         #[cfg(not(unix))]
         fs_err::create_dir(self.path.join(name))
     }
@@ -120,12 +125,15 @@ impl Directory {
                 Access::Read => OFlags::RDONLY,
                 Access::ReadWrite => OFlags::RDWR,
             };
-            File::from(fs::openat(
-                &self.handle,
-                name,
-                flags | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-                Mode::RUSR | Mode::WUSR,
-            )?)
+            File::from(
+                fs::openat(
+                    &self.handle,
+                    name,
+                    flags | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                    Mode::RUSR | Mode::WUSR,
+                )
+                .map_err(|error| named(&self.path.join(name), error))?,
+            )
         };
         #[cfg(not(unix))]
         let file = {
@@ -142,7 +150,8 @@ impl Directory {
                 .write(matches!(access, Access::Create | Access::ReadWrite))
                 .append(access == Access::Append)
                 .create_new(access == Access::Create)
-                .open(self.path.join(name))?
+                .open(self.path.join(name))
+                .map_err(|error| named(&self.path.join(name), error))?
         };
         let meta = file.metadata()?;
         if !meta.is_file() || linked(&meta) {
@@ -157,7 +166,8 @@ impl Directory {
 
     pub(super) fn remove(&self, name: &str) -> io::Result<()> {
         #[cfg(unix)]
-        return Ok(fs::unlinkat(&self.handle, name, AtFlags::empty())?);
+        return fs::unlinkat(&self.handle, name, AtFlags::empty())
+            .map_err(|error| named(&self.path.join(name), error));
         #[cfg(not(unix))]
         fs_err::remove_file(self.path.join(name))
     }
@@ -249,6 +259,12 @@ pub(super) fn check_directory(path: &Path) -> io::Result<Metadata> {
     Ok(meta)
 }
 
+/// Puts `path` ahead of the message of `error`, keeping its kind.
+pub(super) fn named(path: &Path, error: impl Into<io::Error>) -> io::Error {
+    let error = error.into();
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// A fresh sidecar name for a write that lands at `name`.
 fn temporary(name: &str) -> String {
     let nonce = RandomState::new().hash_one(name);
@@ -258,6 +274,21 @@ fn temporary(name: &str) -> String {
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_operation_names_the_path() {
+        let tmp = tempfile::tempdir().expect("temporary directory");
+        let dir = Directory::open(tmp.path().to_owned()).expect("cache");
+        dir.create_dir("taken").expect("creates");
+        for (name, error) in [
+            ("taken", dir.create_dir("taken").expect_err("exists")),
+            ("missing", dir.child("missing").expect_err("no child")),
+            ("absent", dir.file("absent").expect_err("no file")),
+        ] {
+            let path = tmp.path().join(name).display().to_string();
+            assert!(error.to_string().contains(&path), "{error}");
+        }
+    }
 
     #[test]
     fn a_hard_link_cannot_be_read_appended_or_replaced() {

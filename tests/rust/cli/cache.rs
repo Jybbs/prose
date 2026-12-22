@@ -1,6 +1,6 @@
 //! Tests of the result cache across runs and of the `cache` subcommand.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use rstest::rstest;
 use tempfile::tempdir;
@@ -8,8 +8,11 @@ use tempfile::tempdir;
 use crate::{
     ALIGNS, CHECK_JSON, COLLAPSING_DICT, LINT_ONLY, TWO_CODE_CELLS, UNALIGNED, assert_stderr_has,
     assert_stdout_has, fixture, prose, prose_isolated, prose_with_cache, run_fixture,
-    sibling_projects, stdout_utf8, summary_line, warmed_by, write_pyproject,
+    sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by, write_pyproject,
 };
+
+/// How long a run waiting on a held lock may take before the test kills it.
+const HUNG: Duration = Duration::from_secs(60);
 
 #[test]
 fn cache_evicts_back_under_its_cap_once_a_run_ends() {
@@ -360,6 +363,56 @@ fn generation(store: &Path) -> std::path::PathBuf {
         .path()
 }
 
+#[rstest]
+#[case::its_own_generation(None)]
+#[case::an_earlier_generation(Some("prose-0000000000000000"))]
+fn cache_clean_names_a_generation_it_cannot_lock(#[case] earlier: Option<&str>) {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let current = generation(cache.path());
+    let held = earlier.map_or(current.clone(), |name| {
+        let dir = cache.path().join(name);
+        fs_err::create_dir(&dir).expect("an earlier generation");
+        fs_err::copy(current.join(".prose-cache"), dir.join(".prose-cache")).expect("marker");
+        dir
+    });
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .args(["cache", "clean"])
+        .timeout(HUNG)
+        .assert()
+        .code(4);
+
+    assert_stderr_has(&assert, &held.display().to_string());
+    assert_eq!(stdout_utf8(&assert), "");
+}
+
+#[rstest]
+#[case::check("check", 1)]
+#[case::format("format", 0)]
+fn a_run_goes_on_uncached_where_another_process_holds_the_lock(
+    #[case] subcommand: &str,
+    #[case] code: i32,
+) {
+    let (dir, _) = fixture("a.py", UNALIGNED);
+    fs_err::write(dir.path().join("b.py"), UNALIGNED).expect("a second module");
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let held = generation(cache.path());
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .arg(subcommand)
+        .arg(dir.path())
+        .timeout(HUNG)
+        .assert()
+        .code(code);
+
+    let warning = format!("warning: cache disabled: {}", held.display());
+    assert_eq!(stderr_utf8(&assert).matches(&warning).count(), 1);
+}
+
 #[test]
 fn concurrent_formatters_share_one_ledger_through_rotation() {
     let (mut cmd, cache) = prose_isolated();
@@ -405,6 +458,18 @@ fn failed_write_back_does_not_mark_or_cache_unwritten_bytes() {
         .assert()
         .success();
     assert_stdout_has(&info, "entries: 0");
+}
+
+/// Holds the exclusive lock on the marker of the generation at `dir` until
+/// the returned handle drops.
+fn hold_lock(dir: &Path) -> fs_err::File {
+    let marker = fs_err::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join(".prose-cache"))
+        .expect("opens the marker");
+    marker.file().lock().expect("locks the marker");
+    marker
 }
 
 /// Sums the bytes of every file in `dir`, the measure the cache's size

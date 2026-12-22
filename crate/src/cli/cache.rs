@@ -18,8 +18,20 @@ pub(crate) fn clean<W: Write>(stdout: W) -> anyhow::Result<ExitStatus> {
         Ok(report) => report,
         Err(status) => return Ok(status),
     };
-    write_report(stdout, report)?;
-    Ok(ExitStatus::Clean)
+    if report.entries > 0 || report.locked.is_empty() {
+        write_report(stdout, &report)?;
+    }
+    for dir in &report.locked {
+        eprintln!(
+            "error: could not lock {}, so its entries remain",
+            dir.display()
+        );
+    }
+    Ok(if report.locked.is_empty() {
+        ExitStatus::Clean
+    } else {
+        ExitStatus::ConfigError
+    })
 }
 
 pub(crate) fn compact<W: Write>(stdout: W) -> anyhow::Result<ExitStatus> {
@@ -33,7 +45,7 @@ pub(crate) fn compact<W: Write>(stdout: W) -> anyhow::Result<ExitStatus> {
             .with_max_size_mib(config.cache.max_size_mib),
         Err(s) => return Ok(s),
     };
-    write_report(stdout, cache.compact())?;
+    write_report(stdout, &cache.compact())?;
     Ok(ExitStatus::Clean)
 }
 
@@ -85,7 +97,7 @@ fn relative_age(t: SystemTime, now: SystemTime) -> String {
     format!("{n}{unit} ago")
 }
 
-fn write_report<W: Write>(mut stdout: W, report: CleanReport) -> anyhow::Result<()> {
+fn write_report<W: Write>(mut stdout: W, report: &CleanReport) -> anyhow::Result<()> {
     writeln!(
         stdout,
         "removed {} entries ({} bytes)",

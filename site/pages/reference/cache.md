@@ -24,6 +24,8 @@ Each entry is one file named by the 64-character lowercase hex form of its key, 
 
 `PROSE_CACHE_DIR` selects the directory that holds the generations. Choose a real directory you control. *Prose* rejects a symlink, your home directory, and the filesystem root. If it cannot open the cache, a formatting or checking run warns and continues without caching.
 
+Give each account its own cache. On Linux and macOS, *Prose* creates a generation directory that only its owner can read or write (*mode `0700`*), so a second account running the same release against the same `PROSE_CACHE_DIR` gets the warning and runs without caching.
+
 ### Ownership and Migration
 
 *Prose* writes a `.prose-cache` marker when it creates a generation. Cleanup removes files from a generation only where it has both a recognized name and a valid marker. It leaves links, unknown files, and nested directories alone, including those inside a marked generation. Files directly in the shared directory stay in place. A run that stops while creating a generation can leave a `.prose-<16 lowercase hex digits>.tmp` directory there, and cleanup removes it once it has sat for an hour and holds nothing beside the marker.
@@ -63,7 +65,7 @@ $ prose cache clean
 removed 142 entries (8124416 bytes)
 ```
 
-It exits `0` on success and `4` on a permission or filesystem failure, with the error printed to stderr.
+It exits `0` on success and `4` on a permission or filesystem failure, or where another process keeps a generation locked for five seconds, with the error printed to stderr.
 
 ## `prose cache compact`
 
