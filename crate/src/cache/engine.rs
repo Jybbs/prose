@@ -397,9 +397,14 @@ fn locked(result: io::Result<()>) -> io::Result<()> {
 }
 
 /// Locks the marker of `dir` and checks its signature, returning the
-/// handle that holds the lock.
+/// handle that holds the lock. An exclusive lock opens the marker for
+/// writing, without which NFS on Linux refuses the lock.
 fn ownership(dir: &Directory, exclusive: bool) -> io::Result<File> {
-    let mut file = dir.file(MARKER)?;
+    let mut file = if exclusive {
+        dir.read_write(MARKER)?
+    } else {
+        dir.file(MARKER)?
+    };
     locked(if exclusive {
         file.lock()
     } else {
@@ -691,6 +696,18 @@ mod tests {
             assert!(locked(Err(error)).is_ok(), "{errno:?}");
         }
         assert!(locked(Err(io::ErrorKind::Interrupted.into())).is_err());
+    }
+
+    #[test]
+    fn only_an_exclusive_lock_holds_the_marker_open_for_writing() {
+        let (_tmp, cache) = cached();
+        let resize = |exclusive| {
+            ownership(&cache.root, exclusive)
+                .expect("locks the marker")
+                .set_len(SIGNATURE.len() as u64)
+        };
+        assert!(resize(true).is_ok());
+        assert!(resize(false).is_err());
     }
 
     #[test]

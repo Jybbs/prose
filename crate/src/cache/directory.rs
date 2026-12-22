@@ -11,6 +11,15 @@ use std::{
 #[cfg(unix)]
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 
+/// What a cache file is opened to do.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Access {
+    Append,
+    Create,
+    Read,
+    ReadWrite,
+}
+
 #[derive(Debug)]
 pub(super) struct Directory {
     #[cfg(unix)]
@@ -87,26 +96,29 @@ impl Directory {
     }
 
     pub(super) fn file(&self, name: &str) -> io::Result<File> {
-        self.open_file(name, false, false)
+        self.open_file(name, Access::Read)
+    }
+
+    pub(super) fn read_write(&self, name: &str) -> io::Result<File> {
+        self.open_file(name, Access::ReadWrite)
     }
 
     pub(super) fn create(&self, name: &str) -> io::Result<File> {
-        self.open_file(name, true, false)
+        self.open_file(name, Access::Create)
     }
 
     pub(super) fn append(&self, name: &str) -> io::Result<File> {
-        self.open_file(name, false, true)
+        self.open_file(name, Access::Append)
     }
 
-    fn open_file(&self, name: &str, create: bool, append: bool) -> io::Result<File> {
+    fn open_file(&self, name: &str, access: Access) -> io::Result<File> {
         #[cfg(unix)]
         let file = {
-            let flags = if create {
-                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY
-            } else if append {
-                OFlags::APPEND | OFlags::WRONLY
-            } else {
-                OFlags::RDONLY
+            let flags = match access {
+                Access::Append => OFlags::APPEND | OFlags::WRONLY,
+                Access::Create => OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY,
+                Access::Read => OFlags::RDONLY,
+                Access::ReadWrite => OFlags::RDWR,
             };
             File::from(fs::openat(
                 &self.handle,
@@ -126,10 +138,10 @@ impl Directory {
                 options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
             }
             options
-                .read(!create)
-                .write(create)
-                .append(append)
-                .create_new(create)
+                .read(access != Access::Create)
+                .write(matches!(access, Access::Create | Access::ReadWrite))
+                .append(access == Access::Append)
+                .create_new(access == Access::Create)
                 .open(self.path.join(name))?
         };
         let meta = file.metadata()?;
@@ -257,6 +269,7 @@ mod tests {
         fs_err::hard_link(&original, &ledger).expect("linked ledger");
 
         assert!(dir.file("own-output").is_err());
+        assert!(dir.read_write("own-output").is_err());
         assert!(dir.append("own-output").is_err());
         assert!(
             dir.replace("own-output", |mut file| file.write_all(b"replacement"))
