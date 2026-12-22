@@ -208,7 +208,10 @@ fn walk_error<E: std::fmt::Display>(err: E) -> FileOutcome {
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
+    use std::{
+        assert_matches,
+        time::{Duration, Instant},
+    };
 
     use tempfile::TempDir;
 
@@ -249,13 +252,20 @@ mod tests {
             .collect();
         let started = AtomicUsize::new(0);
         let later_slot = std::sync::OnceLock::new();
+        let unstopped = AtomicBool::new(false);
         let result = stream_paths(
             &paths,
             CHECK,
-            |path, _, _| {
+            |path, _, stopped| {
                 started.fetch_add(1, Ordering::Relaxed);
                 if path != paths[0] {
                     let _ = later_slot.set(());
+                    // A file still in flight when delivery fails sees the flag.
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while !stopped.load(Ordering::Acquire) && Instant::now() < deadline {
+                        std::thread::yield_now();
+                    }
+                    unstopped.fetch_or(!stopped.load(Ordering::Acquire), Ordering::Relaxed);
                 } else if rayon::current_num_threads() > 1 {
                     later_slot.wait();
                 }
@@ -278,6 +288,7 @@ mod tests {
             std::io::ErrorKind::BrokenPipe
         );
         assert!(started.load(Ordering::Relaxed) <= window);
+        assert!(!unstopped.load(Ordering::Relaxed));
     }
 
     #[test]
