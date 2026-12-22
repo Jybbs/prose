@@ -85,17 +85,22 @@ impl Cache {
         }
         let store = Directory::open(store)?;
         // A new namespace keeps legacy generations unclaimed. Never
-        // stamp a directory that somebody else created.
+        // stamp a directory that holds anything without the marker.
         let name = format!("prose-{}", generation());
         let root = match store.child(&name) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(root) if root.file(MARKER).is_ok() || !root.names()?.is_empty() => root,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {
+                // An interrupted sweep can leave the generation empty.
+                // `remove_dir` fails on a directory holding anything, and
+                // Windows renames no directory onto an existing one.
+                let _ = store.remove_dir(&name);
                 // The rename fails where a concurrent run published first.
                 let published = store.publish_dir(&name, MARKER, SIGNATURE);
                 store
                     .child(&name)
                     .map_err(|error| published.err().unwrap_or(error))?
             }
-            root => root?,
         };
         ownership(&root, false)?;
         Ok(Self {
@@ -376,13 +381,30 @@ impl Cache {
     }
 }
 
+/// Passes a lock call's result through, except where the filesystem
+/// supports no file locks, leaving the caller to run unlocked.
+fn locked(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(rustix::io::Errno::NOLCK.raw_os_error()) {
+            return Ok(());
+        }
+        match error.kind() {
+            io::ErrorKind::Unsupported => Ok(()),
+            _ => Err(error),
+        }
+    })
+}
+
+/// Locks the marker of `dir` and checks its signature, returning the
+/// handle that holds the lock.
 fn ownership(dir: &Directory, exclusive: bool) -> io::Result<File> {
     let mut file = dir.file(MARKER)?;
-    if exclusive {
-        file.lock()?;
+    locked(if exclusive {
+        file.lock()
     } else {
-        file.lock_shared()?;
-    }
+        file.lock_shared()
+    })?;
     let mut signature = [0; SIGNATURE.len()];
     if file.metadata()?.len() != SIGNATURE.len() as u64
         || file.read_exact(&mut signature).is_err()
@@ -645,6 +667,30 @@ mod tests {
         assert!(Cache::open_in(tmp.path().into()).is_err());
         assert!(!root.join(MARKER).exists());
         assert_eq!(fs_err::read(file).expect("file"), b"mine");
+    }
+
+    #[test]
+    fn an_empty_unmarked_generation_is_published_over() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join(format!("prose-{}", generation()));
+        fs_err::create_dir(&root).expect("dir");
+        Cache::open_in(tmp.path().into()).expect("opens the cache");
+        assert_eq!(fs_err::read(root.join(MARKER)).expect("marker"), SIGNATURE);
+    }
+
+    #[test]
+    fn a_filesystem_without_locks_is_no_lock_failure() {
+        assert!(locked(Err(io::ErrorKind::Unsupported.into())).is_ok());
+        #[cfg(unix)]
+        for errno in [
+            rustix::io::Errno::NOLCK,
+            rustix::io::Errno::NOSYS,
+            rustix::io::Errno::NOTSUP,
+        ] {
+            let error = io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(locked(Err(error)).is_ok(), "{errno:?}");
+        }
+        assert!(locked(Err(io::ErrorKind::Interrupted.into())).is_err());
     }
 
     #[test]

@@ -2,18 +2,29 @@
 //! renamed over the target with its mode kept.
 
 use std::{
+    fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
-use same_file::Handle;
 use tempfile::NamedTempFile;
 
-/// Keep the original open so a replacement cannot reuse its file ID.
-/// The bytes here are the raw input, including a notebook's JSON.
+/// Names the file a handle opened. Unix keeps the handle open, so no
+/// replacement can reuse the inode while it is compared.
+#[cfg(not(windows))]
+type Identity = same_file::Handle;
+
+/// Names the file a handle opened by its volume and file index. The
+/// handle closes here, because Windows denies a rename over a file that
+/// any handle holds open.
+#[cfg(windows)]
+type Identity = (u64, u64);
+
+/// The file as first read. The bytes are the raw input, including a
+/// notebook's JSON.
 pub(super) struct Original {
-    handle: Handle,
     bytes: Vec<u8>,
+    identity: Identity,
     target: PathBuf,
 }
 
@@ -24,8 +35,8 @@ impl Original {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(Self {
-            handle: Handle::from_file(file.into_file())?,
             bytes,
+            identity: identify(file.into_file())?,
             target,
         })
     }
@@ -39,31 +50,38 @@ impl Original {
         }
     }
 
+    /// Lands `contents` over the file as first read, refusing where the
+    /// file changed since, unless it already holds `contents`, as it
+    /// does once another path naming it has been written.
     pub(super) fn write_atomic(&self, path: &Path, contents: &str) -> io::Result<()> {
         let conflict = || {
-            io::Error::other(format!(
+            if fs_err::read(path).is_ok_and(|now| now == contents.as_bytes()) {
+                return Ok(());
+            }
+            Err(io::Error::other(format!(
                 "{} changed during formatting, refusing to overwrite it",
                 path.display()
-            ))
+            )))
         };
         let mut temp = NamedTempFile::new_in(self.target.parent().unwrap_or(&self.target))?;
         temp.write_all(contents.as_bytes())?;
-        let file = fs_err::OpenOptions::new()
+        // Opening for writing runs the permission check a direct write makes.
+        let mut current = match fs_err::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&self.target)
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => conflict(),
-                _ => error,
-            })?;
-        let mut current = Handle::from_file(file.into_file())?;
-        if current != self.handle {
-            return Err(conflict());
+        {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return conflict(),
+            opened => opened?,
+        };
+        let permissions = current.metadata()?.permissions();
+        let mut bytes = Vec::with_capacity(self.bytes.len());
+        (&mut current)
+            .take(self.bytes.len() as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if identify(current.into_file())? != self.identity {
+            return conflict();
         }
-        // Serialize competing formatters on the original inode. An editor
-        // can save either in place or by replacing the path altogether.
-        current.as_file().try_lock().map_err(|_| conflict())?;
-        let permissions = current.as_file().metadata()?.permissions();
         if permissions.readonly() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -71,20 +89,30 @@ impl Original {
             ));
         }
         temp.as_file().set_permissions(permissions)?;
-        let mut bytes = Vec::with_capacity(self.bytes.len());
-        current
-            .as_file_mut()
-            .take(self.bytes.len() as u64 + 1)
-            .read_to_end(&mut bytes)?;
         if bytes != self.bytes
             || fs_err::canonicalize(path).as_ref().ok() != Some(&self.target)
-            || Handle::from_path(&self.target).as_ref().ok() != Some(&self.handle)
+            || fs_err::File::open(&self.target)
+                .and_then(|file| identify(file.into_file()))
+                .ok()
+                .as_ref()
+                != Some(&self.identity)
         {
-            return Err(conflict());
+            return conflict();
         }
         temp.persist(&self.target).map_err(|e| e.error)?;
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+fn identify(file: File) -> io::Result<Identity> {
+    same_file::Handle::from_file(file)
+}
+
+#[cfg(windows)]
+fn identify(file: File) -> io::Result<Identity> {
+    let info = winapi_util::file::information(&file)?;
+    Ok((info.volume_serial_number(), info.file_index()))
 }
 
 #[cfg(test)]
@@ -181,6 +209,63 @@ mod tests {
             );
             assert_eq!(fs_err::read_dir(dir.path()).expect("dir").count(), 1);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_held_on_the_target_does_not_refuse_the_rewrite() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("t.py");
+        fs_err::write(&path, "before").expect("seed");
+        let original = Original::read(&path).expect("read");
+        let held = File::open(&path).expect("open");
+        held.lock().expect("lock");
+        original.write_atomic(&path, "after").expect("writes");
+        assert_eq!(fs_err::read(&path).expect("read"), b"after");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_linked_paths_formatted_at_once_are_both_written() {
+        let dir = TempDir::new().expect("tempdir");
+        let paths = ["one.py", "two.py"].map(|name| dir.path().join(name));
+        for _ in 0..256 {
+            for path in &paths {
+                let _ = fs_err::remove_file(path);
+            }
+            fs_err::write(&paths[0], "before").expect("seed");
+            fs_err::hard_link(&paths[0], &paths[1]).expect("link");
+            let start = std::sync::Barrier::new(paths.len());
+            std::thread::scope(|scope| {
+                let writes = paths.each_ref().map(|path| {
+                    let original = Original::read(path).expect("read");
+                    let start = &start;
+                    scope.spawn(move || {
+                        start.wait();
+                        original.write_atomic(path, "after")
+                    })
+                });
+                for write in writes {
+                    write.join().expect("thread").expect("writes");
+                }
+            });
+            for path in &paths {
+                assert_eq!(fs_err::read(path).expect("read"), b"after");
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_read_of_a_file_already_written_does_not_conflict() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("t.py");
+        fs_err::write(&path, "before").expect("seed");
+        let originals = [(); 2].map(|()| Original::read(&path).expect("read"));
+        for original in originals {
+            original.write_atomic(&path, "after").expect("writes");
+        }
+        assert_eq!(fs_err::read(&path).expect("read"), b"after");
+        assert_eq!(fs_err::read_dir(dir.path()).expect("dir").count(), 1);
     }
 
     #[cfg(unix)]

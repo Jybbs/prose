@@ -26,7 +26,6 @@ use std::{
 };
 
 use ruff_diagnostics::{Edit, SourceMap};
-use ruff_source_file::UniversalNewlines;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -317,9 +316,9 @@ impl ReflowSpanningParentheses {
     }
 }
 
-/// Resolve each first edit in one forward pass over the physical
-/// lines. The groups may arrive out of order, and this comparison
-/// alone need not initialize the source file's line index.
+/// Counts the line feeds ahead of each group's first edit in one
+/// forward pass over `text`, leaving an empty group without a row. A
+/// lone carriage return starts no row.
 fn group_rows(text: &str, groups: &[Vec<Edit>]) -> Vec<Option<usize>> {
     let mut starts: Vec<_> = groups
         .iter()
@@ -327,15 +326,11 @@ fn group_rows(text: &str, groups: &[Vec<Edit>]) -> Vec<Option<usize>> {
         .filter_map(|(i, group)| group.first().map(|edit| (edit.start(), i)))
         .collect();
     starts.sort_unstable();
-    let mut ends = text
-        .universal_newlines()
-        .filter(|line| line.line_ending().is_some())
-        .map(|line| line.full_end())
-        .peekable();
+    let mut feeds = text.match_indices('\n').peekable();
     let mut rows = vec![None; groups.len()];
     let mut row = 0;
     for (start, i) in starts {
-        while ends.next_if(|&end| end <= start).is_some() {
+        while feeds.next_if(|&(at, _)| at < start.to_usize()).is_some() {
             row += 1;
         }
         rows[i] = Some(row);
@@ -816,10 +811,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case("\n")]
-    #[case("\r\n")]
-    #[case("\r")]
-    fn padded_pairs_match_by_physical_row(#[case] newline: &str) {
+    #[case::line_feed("\n", [Some(2), Some(0), None, Some(1), Some(1)])]
+    #[case::carriage_return_line_feed("\r\n", [Some(2), Some(0), None, Some(1), Some(1)])]
+    #[case::lone_carriage_return("\r", [Some(0), Some(0), None, Some(0), Some(0)])]
+    fn padded_pairs_match_by_line_feed_count(
+        #[case] newline: &str,
+        #[case] rows: [Option<usize>; 5],
+    ) {
         let text = format!("α{newline}bc{newline}d{newline}");
         let at = |needle: &str| {
             let start = TextSize::try_from(text.find(needle).expect("needle")).expect("offset");
@@ -832,10 +830,7 @@ mod tests {
             vec![at("c")],
             vec![at("b")],
         ];
-        assert_eq!(
-            group_rows(&text, &groups),
-            [Some(2), Some(0), None, Some(1), Some(1)]
-        );
+        assert_eq!(group_rows(&text, &groups), rows);
     }
 
     /// Every spanning pair landed beside the others prints as it prints
