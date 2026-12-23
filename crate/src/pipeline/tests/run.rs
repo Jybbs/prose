@@ -201,6 +201,7 @@ fn run_emits_one_diagnostic_per_surviving_edit() {
     assert!(diagnostics[0].fix.is_some());
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "emitted a duplicate edit")]
 fn run_flags_a_byte_identical_duplicate_edit() {

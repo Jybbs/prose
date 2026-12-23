@@ -72,11 +72,12 @@ enum Casing {
     Lower,
 }
 
-/// True where `body` binds no name of its own at module scope, reading
-/// every shape `module_bound_names` names. A `try` or an `if` is
+/// True where `body` binds no public name of its own at module scope,
+/// reading every shape `module_bound_names` names. A `try` or an `if` is
 /// guarding an import rather than defining the module, so neither counts
-/// whatever its body binds, and a dunder, a name only an import binds,
-/// and a bare annotation binding nothing at run time all stay out.
+/// whatever its body binds, and a name leading with `_`, a name only an
+/// import binds, and a bare annotation binding nothing at run time all
+/// stay out.
 pub(super) fn defines_no_own_name(analysis: &BindingAnalysis, body: &[Stmt]) -> bool {
     !body.iter().any(|stmt| binds_its_own_name(analysis, stmt))
 }
@@ -110,7 +111,7 @@ fn binds_its_own_name(analysis: &BindingAnalysis, stmt: &Stmt) -> bool {
     }
     module_bound_names(stmt)
         .into_iter()
-        .any(|name| !is_dunder(name) && !only_imported(analysis, name))
+        .any(|name| !name.starts_with('_') && !only_imported(analysis, name))
 }
 
 /// True where `comment` holds every unused import in its file, meaning

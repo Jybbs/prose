@@ -7,10 +7,8 @@
 //! output, the buffer the docs site decorates onto its formatted view.
 
 use std::{
-    collections::HashMap,
     fmt::Write,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
 use assert_cmd::Command;
@@ -20,63 +18,12 @@ use prose::{
     source::Source,
 };
 use prose_harness::{
-    FIXTURES, HarnessOptions, build_pipeline, case_name, domain_name, fixture_inputs,
-    in_snapshot_dir, python_files, unified_diff,
+    HarnessOptions, build_pipeline, case_name, domain_name, fixture_inputs, in_snapshot_dir,
+    unified_diff,
 };
 use rstest::rstest;
 use ruff_python_ast::PySourceType;
 use ruff_source_file::{LineEnding, UniversalNewlines};
-
-/// Every fixture [`prose_is_stable_after_ruff`] sweeps as `ruff format`
-/// writes it, keyed by [`copy_name`]. One run formats a scratch copy of
-/// the whole set, so the cases share a single `ruff` start.
-static POST_RUFF: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    let scratch = tempfile::tempdir().expect("tempdir");
-    let names = python_files(Path::new(FIXTURES))
-        .filter(|path| {
-            path.ends_with("input.py")
-                && domain_name(path) != "identity"
-                && !fixture_inputs(path).1.skip_ruff_coexistence
-        })
-        .map(|path| {
-            let name = copy_name(domain_name(&path), case_name(&path));
-            fs_err::copy(&path, scratch.path().join(&name)).expect("copy fixture");
-            name
-        })
-        .collect_vec();
-
-    let output = Command::new("ruff")
-        .args(["format", "--isolated", "--no-cache"])
-        .arg(scratch.path())
-        .output()
-        .unwrap_or_else(|e| {
-            panic!("`ruff` runs from the toolset `.mise/config.toml` pins, as under `mise run rust:suite`: {e}")
-        });
-    assert!(
-        output.status.success(),
-        "ruff format failed:\n{}\n\
-         set `[harness] skip_ruff_coexistence = true` in the sidecar of the fixture each `<domain>.<case>.py` names to opt it out",
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let summary = String::from_utf8_lossy(&output.stdout);
-    let counted: usize = summary
-        .split(", ")
-        .filter_map(|part| part.split_whitespace().next()?.parse::<usize>().ok())
-        .sum();
-    assert_eq!(
-        counted,
-        names.len(),
-        "ruff format reported {counted} of the swept copies:\n{summary}",
-    );
-    names
-        .into_iter()
-        .map(|name| {
-            let text =
-                fs_err::read_to_string(scratch.path().join(&name)).expect("read formatted copy");
-            (name, text)
-        })
-        .collect()
-});
 
 #[rstest]
 fn fixtures(
@@ -228,11 +175,6 @@ fn cell_delimited(source: &Source) -> String {
     out
 }
 
-/// Names the scratch file [`POST_RUFF`] writes for the fixture `domain/case`.
-fn copy_name(domain: &str, case: &str) -> String {
-    format!("{domain}.{case}.py")
-}
-
 /// `text` with every line ending rewritten as CRLF.
 fn crlf(text: &str) -> String {
     text.replace("\r\n", "\n")
@@ -264,6 +206,35 @@ fn render(diagnostics: &[Diagnostic]) -> String {
         })
         .sorted()
         .join("\n")
+}
+
+/// The fixture at `path` as `ruff format` writes it, read over stdin so a
+/// case formats its own input alone.
+fn ruff_formatted(path: &Path, domain: &str, case: &str) -> String {
+    let output = Command::new("ruff")
+        .args(["format", "--isolated", "--no-cache", "-"])
+        .pipe_stdin(path)
+        .expect("fixture input reads")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!("`ruff` runs from the toolset `.mise/config.toml` pins, as under `mise run rust:suite`: {e}")
+        });
+    assert!(
+        output.status.success(),
+        "ruff format failed on fixture `{domain}/{case}`:\n{}\n\
+         set `[harness] skip_ruff_coexistence = true` in its sidecar to opt it out",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    String::from_utf8(output.stdout).expect("ruff writes UTF-8")
+}
+
+#[test]
+#[should_panic(expected = "ruff format failed on fixture `thematic/unparsable`")]
+fn ruff_formatted_names_the_fixture_ruff_rejects() {
+    let input = tempfile::NamedTempFile::new().expect("tempfile");
+    fs_err::write(input.path(), "def (:\n").expect("write input");
+
+    ruff_formatted(input.path(), "thematic", "unparsable");
 }
 
 /// Every fixture re-read with CRLF endings, proving each rule writes the
@@ -310,7 +281,7 @@ fn prose_is_stable_after_ruff(#[files("../tests/rust/fixtures/**/input.py")] pat
     if harness.skip_ruff_coexistence {
         return;
     }
-    let post_ruff = &POST_RUFF[&copy_name(domain, case)];
+    let post_ruff = ruff_formatted(&path, domain, case);
     let (one, _, _) = pipeline
         .run(
             post_ruff

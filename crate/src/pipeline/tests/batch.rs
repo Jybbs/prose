@@ -131,6 +131,7 @@ fn run_drops_a_rule_whose_edits_vanish_once_the_batch_closes() {
     assert_eq!(diagnostics.len(), 1);
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "invariant: a batch whose splice is rejected")]
 fn run_flags_a_replay_that_passes_where_its_batch_was_rejected() {

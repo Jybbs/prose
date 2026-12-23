@@ -4,8 +4,8 @@
 //! walk deciding both facets so a repeat and the binding its drop
 //! leaves unreferenced go together. A package `__init__.py` or its stub
 //! reports an unreferenced binding rather than dropping it, as does a
-//! module that writes no `__all__` and binds no name of its own, and
-//! `plan` holds a line behind any marker `reexports` reads, a star
+//! module that writes no `__all__` and binds no public name of its
+//! own, and `plan` holds a line behind any marker `reexports` reads, a star
 //! import, a name a later import rebinds, a leading own-line comment the
 //! sort leaves above it, holding only the row it leads once
 //! `reflow-imports` splits the line, or a dotted import loading a
@@ -264,6 +264,9 @@ mod tests {
     #[rstest]
     #[case::bare_annotation("import shutil\nimport sys\n\nversion: str\n")]
     #[case::guarded_import("import shutil\nimport sys\n\nif TYPE_CHECKING:\n    import ssl\n")]
+    #[case::private_helper(
+        "import shutil\nimport sys\n\n_cached = None\n\n\ndef _lookup():\n    return _cached\n"
+    )]
     fn a_module_binding_nothing_at_run_time_stays_a_shim(#[case] src: &str) {
         let source = parse(src);
 

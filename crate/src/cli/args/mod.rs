@@ -320,6 +320,7 @@ mod tests {
         assert_eq!(Cli::try_parse_from(args).expect("parses").color, color);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     fn command_is_well_formed() {
         Cli::command().debug_assert();
