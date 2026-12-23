@@ -21,6 +21,7 @@ on:
       - crate/Cargo.toml
       - crate/pyproject.toml
       - harness/Cargo.toml
+      - vendor/**
     types: [opened, synchronize, reopened, ready_for_review]
 
   push:
