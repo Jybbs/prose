@@ -369,13 +369,10 @@ fn generation(store: &Path) -> std::path::PathBuf {
 fn cache_clean_names_a_generation_it_cannot_lock(#[case] earlier: Option<&str>) {
     let (mut cmd, cache) = prose_isolated();
     cmd.args(["cache", "info"]).assert().success();
-    let current = generation(cache.path());
-    let held = earlier.map_or(current.clone(), |name| {
-        let dir = cache.path().join(name);
-        fs_err::create_dir(&dir).expect("an earlier generation");
-        fs_err::copy(current.join(".prose-cache"), dir.join(".prose-cache")).expect("marker");
-        dir
-    });
+    let held = earlier.map_or_else(
+        || generation(cache.path()),
+        |name| earlier_generation(cache.path(), name),
+    );
     let _lock = hold_lock(&held);
 
     let assert = prose_with_cache(cache.path())
@@ -386,6 +383,37 @@ fn cache_clean_names_a_generation_it_cannot_lock(#[case] earlier: Option<&str>) 
 
     assert_stderr_has(&assert, &held.display().to_string());
     assert_eq!(stdout_utf8(&assert), "");
+}
+
+/// Backdating a directory opens it as a file, which Windows refuses.
+#[cfg(unix)]
+#[rstest]
+#[case::compact("compact", "cache eviction")]
+#[case::info("info", "cache info")]
+fn cache_subcommand_warns_of_a_generation_it_cannot_lock(
+    #[case] subcommand: &str,
+    #[case] label: &str,
+) {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let held = earlier_generation(cache.path(), "prose-0000000000000000");
+    fs_err::File::open(&held)
+        .expect("opens the generation")
+        .set_modified(std::time::SystemTime::now() - Duration::from_hours(24))
+        .expect("backdates the generation");
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .args(["cache", subcommand])
+        .timeout(HUNG)
+        .assert()
+        .success();
+
+    let warning = format!(
+        "warning: {label}: {}: another process holds the lock",
+        held.display()
+    );
+    assert_stderr_has(&assert, &warning);
 }
 
 #[rstest]
@@ -458,6 +486,16 @@ fn failed_write_back_does_not_mark_or_cache_unwritten_bytes() {
         .assert()
         .success();
     assert_stdout_has(&info, "entries: 0");
+}
+
+/// Creates a marked generation named `name` in `store`, beside the one the
+/// binary already made there.
+fn earlier_generation(store: &Path, name: &str) -> std::path::PathBuf {
+    let marker = generation(store).join(".prose-cache");
+    let dir = store.join(name);
+    fs_err::create_dir(&dir).expect("an earlier generation");
+    fs_err::copy(marker, dir.join(".prose-cache")).expect("marker");
+    dir
 }
 
 /// Holds the exclusive lock on the marker of the generation at `dir` until

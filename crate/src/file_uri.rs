@@ -82,7 +82,7 @@ fn decode(uri: &Uri, windows: bool) -> Option<PathBuf> {
         if !windows
             || !host
                 .chars()
-                .all(|c| c.is_alphanumeric() || ".-_".contains(c))
+                .all(|c| c.is_alphanumeric() || ".-_$".contains(c))
             || matches!(&*host, "." | "..")
             || rest.is_empty()
             || rest.starts_with('/')
@@ -130,6 +130,7 @@ mod tests {
     #[case(r"C:\Users\x #%.py", "file:///C:/Users/x%20%23%25.py")]
     #[case(r"\\server\share\café.py", "file://server/share/caf%C3%A9.py")]
     #[case(r"\\localhost\share\mod.py", "file://localhost/share/mod.py")]
+    #[case(r"\\wsl$\Ubuntu\mod.py", "file://wsl$/Ubuntu/mod.py")]
     #[case(r"\\café\share\x y.py", "file://caf%C3%A9/share/x%20y.py")]
     fn windows_paths_round_trip(#[case] path: &str, #[case] expected: &str) {
         let encoded = windows_uri(path);

@@ -112,7 +112,7 @@ impl Cache {
                     .map_err(|error| published.err().unwrap_or(error))?
             }
         };
-        ownership(&root, false)?;
+        ownership(&root, false, LOCK_WAIT)?;
         Ok(Self {
             blocked: AtomicBool::new(false),
             inserted: AtomicBool::new(false),
@@ -165,7 +165,9 @@ impl Cache {
             if !clean && (current || !idle(&dir)?) {
                 continue;
             }
-            let _lock = match ownership(&dir, true) {
+            // An eviction pass leaves a held generation for a later run.
+            let wait = if clean { LOCK_WAIT } else { Duration::ZERO };
+            let _lock = match ownership(&dir, true, wait) {
                 Ok(lock) => lock,
                 Err(error) => {
                     if error.kind() == io::ErrorKind::TimedOut {
@@ -217,7 +219,7 @@ impl Cache {
         if self.blocked.load(Ordering::Relaxed) {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        ownership(&self.root, exclusive).inspect_err(|error| {
+        ownership(&self.root, exclusive, LOCK_WAIT).inspect_err(|error| {
             if error.kind() == io::ErrorKind::TimedOut
                 && !self.blocked.swap(true, Ordering::Relaxed)
             {
@@ -304,7 +306,7 @@ impl Cache {
             ..Default::default()
         };
         for (_, dir) in self.generations().into_iter().flatten() {
-            let _lock = match ownership(&dir, false) {
+            let _lock = match ownership(&dir, false, LOCK_WAIT) {
                 Ok(lock) => lock,
                 Err(error) => {
                     if error.kind() == io::ErrorKind::TimedOut {
@@ -424,12 +426,12 @@ impl Cache {
 }
 
 /// Takes the lock on `file` and returns the handle holding it, failing
-/// with `TimedOut` where another holder outlasts [`LOCK_WAIT`].
+/// with `TimedOut` where another holder outlasts `wait`.
 ///
 /// A contended lock blocks on a thread of its own while the caller waits on
 /// the channel, and a lock granted past the deadline releases as its handle
-/// drops.
-fn acquire(file: File, exclusive: bool) -> io::Result<File> {
+/// drops. A zero `wait` tries the lock once and starts no thread.
+fn acquire(file: File, exclusive: bool, wait: Duration) -> io::Result<File> {
     let tried = if exclusive {
         file.try_lock()
     } else {
@@ -439,6 +441,10 @@ fn acquire(file: File, exclusive: bool) -> io::Result<File> {
         Ok(()) => Ok(file),
         Err(TryLockError::Error(error)) => locked(Err(error)).map(|()| file),
         Err(TryLockError::WouldBlock) => {
+            let held = || io::Error::new(io::ErrorKind::TimedOut, HELD);
+            if wait.is_zero() {
+                return Err(held());
+            }
             let (sender, receiver) = mpsc::sync_channel(1);
             thread::Builder::new().spawn(move || {
                 let taken = if exclusive {
@@ -448,9 +454,7 @@ fn acquire(file: File, exclusive: bool) -> io::Result<File> {
                 };
                 let _ = sender.send(locked(taken).map(|()| file));
             })?;
-            receiver
-                .recv_timeout(LOCK_WAIT)
-                .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, HELD)))
+            receiver.recv_timeout(wait).unwrap_or_else(|_| Err(held()))
         }
     }
 }
@@ -473,13 +477,13 @@ fn locked(result: io::Result<()>) -> io::Result<()> {
 /// Locks the marker of `dir` and checks its signature, returning the
 /// handle that holds the lock. An exclusive lock opens the marker for
 /// writing, without which NFS on Linux refuses the lock.
-fn ownership(dir: &Directory, exclusive: bool) -> io::Result<File> {
+fn ownership(dir: &Directory, exclusive: bool, wait: Duration) -> io::Result<File> {
     let file = if exclusive {
         dir.read_write(MARKER)?
     } else {
         dir.file(MARKER)?
     };
-    let mut file = acquire(file, exclusive).map_err(|error| named(&dir.path, error))?;
+    let mut file = acquire(file, exclusive, wait).map_err(|error| named(&dir.path, error))?;
     let mut signature = [0; SIGNATURE.len()];
     if file.metadata()?.len() != SIGNATURE.len() as u64
         || file.read_exact(&mut signature).is_err()
@@ -568,7 +572,7 @@ fn stale(file: &File, now: SystemTime) -> bool {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use std::path::Path;
+    use std::{path::Path, time::Instant};
     use tempfile::TempDir;
 
     use super::*;
@@ -772,7 +776,7 @@ mod tests {
     fn only_an_exclusive_lock_holds_the_marker_open_for_writing() {
         let (_tmp, cache) = cached();
         let resize = |exclusive| {
-            ownership(&cache.root, exclusive)
+            ownership(&cache.root, exclusive, LOCK_WAIT)
                 .expect("locks the marker")
                 .set_len(SIGNATURE.len() as u64)
         };
@@ -805,20 +809,37 @@ mod tests {
         let (_tmp, cache) = cached();
         let key = key(b"x = 1\n", CONFIG_A, rules());
         insert(&cache, &key, &entry("x = 1\n"));
-        let holder = ownership(&cache.root, true).expect("holds the lock");
+        let holder = ownership(&cache.root, true, LOCK_WAIT).expect("holds the lock");
         assert!(cache.lookup(&key).is_none());
         drop(holder);
         assert!(cache.lookup(&key).is_none(), "the run reads again");
         assert!(cache.path_for(&key).is_file());
+        ownership(&cache.root, true, LOCK_WAIT).expect("the late lock releases");
+    }
+
+    #[test]
+    fn an_eviction_pass_leaves_a_held_generation_without_waiting() {
+        let (_tmp, cache) = cached();
+        let held = generation_beside(&cache, "earlier");
+        age(&held);
+        let dir = Directory::open(held.clone()).expect("opens");
+        let _holder = ownership(&dir, true, LOCK_WAIT).expect("holds the lock");
+        let started = Instant::now();
+        assert_eq!(cache.compact().locked, [held]);
+        assert!(started.elapsed() < LOCK_WAIT);
     }
 
     #[test]
     fn clean_reports_a_locked_generation_and_clears_the_rest() {
         let (_tmp, cache) = cached();
-        insert(&cache, &key(b"x = 1\n", CONFIG_A, rules()), &entry("x = 1\n"));
+        insert(
+            &cache,
+            &key(b"x = 1\n", CONFIG_A, rules()),
+            &entry("x = 1\n"),
+        );
         let held = generation_beside(&cache, "earlier");
         let dir = Directory::open(held.clone()).expect("opens");
-        let _holder = ownership(&dir, true).expect("holds the lock");
+        let _holder = ownership(&dir, true, LOCK_WAIT).expect("holds the lock");
         let report = cache.clean().expect("cleans");
         assert_eq!(report.entries, 1);
         assert_eq!(report.locked, [held]);

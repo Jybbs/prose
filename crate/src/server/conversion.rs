@@ -102,7 +102,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::{file_uri::from_path, server::uri, testing::parse};
+    use crate::{server::uri, testing::parse};
 
     #[test]
     fn full_document_range_covers_a_multiline_buffer() {
@@ -224,7 +224,8 @@ mod tests {
     #[case("/tmp/café/mod.py")]
     #[case("/tmp/a#b?c[d]/mod.py")]
     fn to_path_round_trips_from_path(#[case] path: &str) {
-        assert_eq!(to_path(&uri(&from_path(path))), Some(PathBuf::from(path)));
+        let document = crate::file_uri::from_path(path);
+        assert_eq!(to_path(&uri(&document)), Some(PathBuf::from(path)));
     }
 
     #[cfg(unix)]
