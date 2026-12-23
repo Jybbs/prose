@@ -546,9 +546,9 @@ pub struct PruneInertImportsConfig {
     /// Drops an import binding a name nothing references, unless the
     /// binding is marked for re-export or read by a `del` or a quoted
     /// type expression. A package `__init__.py`, and a module that
-    /// writes no `__all__` and binds no name of its own, each report an
-    /// unreferenced binding rather than dropping it. `false` keeps
-    /// every unreferenced import and reports none.
+    /// writes no `__all__` and binds no public name of its own, each
+    /// report an unreferenced binding rather than dropping it. `false`
+    /// keeps every unreferenced import and reports none.
     pub drop_unreferenced: bool,
     pub enabled: bool,
 }

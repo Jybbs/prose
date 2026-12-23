@@ -15,7 +15,7 @@ input_file: crate/tests/fixtures/prune_inert_imports/module_binding_no_name_of_i
       "column": 8,
       "row": 1
     },
-    "message": "`shutil` is imported and never referenced. This module writes no `__all__` and binds no name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is"
+    "message": "`shutil` is imported and never referenced. This module writes no `__all__` and binds no public name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is"
   },
   {
     "code": "prune-inert-imports",
@@ -28,6 +28,6 @@ input_file: crate/tests/fixtures/prune_inert_imports/module_binding_no_name_of_i
       "column": 8,
       "row": 2
     },
-    "message": "`sys` is imported and never referenced. This module writes no `__all__` and binds no name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is"
+    "message": "`sys` is imported and never referenced. This module writes no `__all__` and binds no public name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is"
   }
 ]

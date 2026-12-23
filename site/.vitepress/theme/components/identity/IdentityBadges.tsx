@@ -141,7 +141,9 @@ export const IdentityBadges = defineComponent({
                                   data-family={family}
                                 >
                                   <NibBadge emblem={familyEmblem(family)} size={18} />
-                                  <IdentityPickName>{GLOSSARY_FAMILY_META[family].label}</IdentityPickName>
+                                  <IdentityPickName>
+                                    {{ default: () => GLOSSARY_FAMILY_META[family].label }}
+                                  </IdentityPickName>
                                   <span aria-hidden="true" class="text-0-84rem">
                                     {GLOSSARY_FAMILY_META[family].badge}
                                   </span>
