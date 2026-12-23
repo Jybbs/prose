@@ -135,7 +135,7 @@ toml                = { workspace = true }
 unicode-width       = "0.2.3"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.5", features = ["fs"], optional = true }
+rustix = { version = "1.1.6", features = ["fs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = { version = "0.1.11", optional = true }

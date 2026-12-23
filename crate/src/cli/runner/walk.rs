@@ -66,13 +66,20 @@ where
     landed.into_iter().filter_map(|(_, out)| out).collect()
 }
 
+/// The files [`stream_paths`] schedules ahead of its writer, a bound on
+/// the pending blocks that leaves the pool work while a slow file holds
+/// the head of the queue.
+fn window() -> usize {
+    rayon::current_num_threads() * 32
+}
+
 /// Runs `handle` over the walk on the rayon pool, starting each file as
-/// the walk yields it, and hands each file's rendered block to `write`
-/// in walker order, releasing a block as soon as every entry ahead of it
-/// has landed. Rendering happens in the worker that produced the
-/// outcome. A single-entry walk runs directly on the calling thread so
-/// rule-level parallelism stays active. Returns the outcomes in walker
-/// order, the same order [`process_paths`] returns.
+/// the walk yields it within [`window`], and hands each file's rendered
+/// block to `write` in walker order, releasing a block as soon as every
+/// entry ahead of it has landed. Rendering happens in the worker that
+/// produced the outcome. A single-entry walk runs directly on the calling
+/// thread so rule-level parallelism stays active. Returns the outcomes in
+/// walker order, the same order [`process_paths`] returns.
 pub(super) fn stream_paths<F, W>(
     paths: &[PathBuf],
     pass: Pass,
@@ -110,7 +117,7 @@ where
     let handle = &handle;
     let stopped = &stopped;
     rayon::in_place_scope_fifo(|scope| -> anyhow::Result<()> {
-        let window = rayon::current_num_threads() * 2;
+        let window = window();
         let mut pending = VecDeque::with_capacity(window);
         loop {
             while pending.len() < window && !stopped.load(Ordering::Acquire) {
@@ -242,7 +249,7 @@ mod tests {
     #[test]
     fn a_slow_first_slot_bounds_work_and_a_broken_pipe_stops_the_walk() {
         let dir = TempDir::new().expect("tempdir");
-        let window = rayon::current_num_threads() * 2;
+        let window = window();
         let paths: Vec<_> = (0..window * 3)
             .map(|n| {
                 let file = dir.path().join(format!("{n}.py"));
@@ -294,7 +301,7 @@ mod tests {
     #[test]
     fn a_walk_schedules_no_more_than_its_window_ahead_of_the_writer() {
         let dir = TempDir::new().expect("tempdir");
-        let window = rayon::current_num_threads() * 2;
+        let window = window();
         let paths: Vec<_> = (0..window * 3)
             .map(|n| {
                 let file = dir.path().join(format!("{n}.py"));
