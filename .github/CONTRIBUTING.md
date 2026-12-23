@@ -383,7 +383,7 @@ The table lists each row beside the task that runs the same check locally:
 | `🦋 Delta` | `🪻 Corpus` | `mise run rust:delta` | The job reports how the branch changes the standard library's formatting against `main`, and never fails |
 | `🪟 Imports` | `🪻 Corpus` | `mise run rust:imports` | Every standard-library module that imports before formatting still imports after it, each break attributed to the rules whose fixes reach it |
 | `🪜 Subsets · Alignment`, one row per family | `🪻 Corpus` | `mise run rust:subsets` | The family's rules settle in one pass alone and in every ordered pair, and each one declaring `PRESERVES_TREE` keeps the tree its input parses to |
-| `🎻` one row per platform, `🚢 sdist`, `🕯️ Validate` | `🪻 Release` | `mise run rust:wheel` | A wheel builds for every platform, the sdist builds, and one wheel installs offline and runs. The local task builds the extension for the current platform alone |
+| `🎻` one row per platform, `🚢 sdist`, `🕯️ Validate` | `🪻 Release` | `mise run rust:wheel` | A wheel builds for every platform, the sdist builds and installs, and one wheel installs offline and runs. The local task builds the extension for the current platform alone |
 
 `mise run repo:audit` holds this table to the workflow files, failing on any of these:
 

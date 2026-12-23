@@ -87,7 +87,7 @@ native = [
 workspace = true
 
 [dependencies]
-annotate-snippets   = { version = "=0.12.18", optional = true }
+annotate-snippets   = { version = "=0.12.18", optional = true, path = "../vendor/annotate-snippets" }
 anstream            = { version = "1.0.0", optional = true }
 anstyle             = { version = "1.0.14", optional = true }
 anstyle-query       = { version = "1.1.5", optional = true }

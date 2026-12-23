@@ -98,13 +98,18 @@ jobs:
     steps:
       - *checkout
 
-      - *provision-uv
+      - name : Provision Cargo
+        uses : $/.github/actions/provision-cargo
+        with : { shared-key: '', tools: uv rust mr-boxington }
 
       - *rewrite-readme
 
       - name : Build sdist
         uses : $/.github/actions/build-wheel
         with : { command: sdist }
+
+      - name : Install sdist
+        run  : uv tool install dist/*.tar.gz
 
   validate:
     name            : 🕯️ Validate
