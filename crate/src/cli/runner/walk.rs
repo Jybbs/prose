@@ -299,6 +299,15 @@ mod tests {
     }
 
     #[test]
+    fn the_window_holds_at_least_32_files_per_thread() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("a pool");
+        assert!(pool.install(window) >= 64);
+    }
+
+    #[test]
     fn a_walk_schedules_no_more_than_its_window_ahead_of_the_writer() {
         let dir = TempDir::new().expect("tempdir");
         let window = window();

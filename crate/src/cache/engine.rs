@@ -205,8 +205,13 @@ impl Cache {
             if !idle(&dir)? {
                 continue;
             }
-            if dir.file(MARKER).is_ok() && dir.names()? == [MARKER] {
-                dir.remove(MARKER)?;
+            // A concurrent cleanup can remove the marker first.
+            if dir.file(MARKER).is_ok()
+                && dir.names()? == [MARKER]
+                && let Err(error) = dir.remove(MARKER)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                return Err(error);
             }
             let _ = self.store.remove_dir(&name);
         }
@@ -572,7 +577,7 @@ fn stale(file: &File, now: SystemTime) -> bool {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use std::{path::Path, time::Instant};
+    use std::{path::Path, sync::Barrier, time::Instant};
     use tempfile::TempDir;
 
     use super::*;
@@ -737,6 +742,31 @@ mod tests {
     }
 
     #[test]
+    fn two_cleanups_at_once_both_sweep_idle_staging_directories() {
+        let (_tmp, cache) = cached();
+        let staged: Vec<_> = (0..1000)
+            .map(|n| {
+                let dir = cache.store.path.join(format!(".prose-{n:016x}.tmp"));
+                fs_err::create_dir(&dir).expect("staging");
+                fs_err::write(dir.join(MARKER), SIGNATURE).expect("marker");
+                age(&dir);
+                dir
+            })
+            .collect();
+        let start = Barrier::new(2);
+        let clean = || {
+            start.wait();
+            cache.clean()
+        };
+        std::thread::scope(|scope| {
+            let other = scope.spawn(clean);
+            clean().expect("cleans");
+            other.join().expect("joins").expect("cleans beside");
+        });
+        assert!(staged.iter().all(|dir| !dir.exists()));
+    }
+
+    #[test]
     fn a_preexisting_directory_cannot_be_adopted() {
         let tmp = TempDir::new().expect("tempdir");
         let root = tmp.path().join(format!("prose-{}", generation()));
@@ -840,9 +870,11 @@ mod tests {
         let held = generation_beside(&cache, "earlier");
         let dir = Directory::open(held.clone()).expect("opens");
         let _holder = ownership(&dir, true, LOCK_WAIT).expect("holds the lock");
+        let started = Instant::now();
         let report = cache.clean().expect("cleans");
         assert_eq!(report.entries, 1);
         assert_eq!(report.locked, [held]);
+        assert!(started.elapsed() >= LOCK_WAIT);
     }
 
     #[test]
