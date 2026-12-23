@@ -144,7 +144,7 @@ impl<'a> Plan<'a> {
             .iter()
             .map(|report| {
                 let reason = match report.held {
-                    Held::NoSurface => "This module writes no `__all__` and binds no name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is",
+                    Held::NoSurface => "This module writes no `__all__` and binds no public name of its own, so nothing in it distinguishes a name a sibling imports from a binding the module stopped using. List the name in `__all__` or remove the import by hand to settle which it is",
                     Held::PackageInit => "Dropping it from a package's `__init__` changes what the package re-exports, so remove the line by hand once nothing outside this file reads it",
                 };
                 Diagnostic::lint(
@@ -179,7 +179,7 @@ enum Candidacy {
 /// drop.
 #[derive(Clone, Copy)]
 enum Held {
-    /// A module writing no `__all__` and binding no name of its own,
+    /// A module writing no `__all__` and binding no public name of its own,
     /// which is the shape a compatibility shim takes.
     NoSurface,
     /// A package's `__init__.py` or its stub, whose bindings are the

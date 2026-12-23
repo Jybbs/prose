@@ -20,7 +20,7 @@ A removed statement takes the blank lines on one side along with its own line, w
 
 Whether a name is re-exported is a fact about *other* files, and *Prose* formats one file at a time, so it never sees the sibling doing `from shim import name`. Two shapes in the file itself say that removing an import could break such a sibling, and in both the rule reports the binding rather than removing it.
 
-The first is a module that writes no `__all__` and binds no name of its own, counting a `def`, a `class`, a type alias, and every assignment shape from a plain name through an unpack, a `for` target, and a `with` binding. A `try` or an `if` is guarding an import rather than defining the module, so neither counts whatever its body binds, and a dunder such as `__version__` stays out alongside a bare annotation such as `version: str`, which binds nothing when the module runs. A file whose entire content is imports and the branches guarding them is not using those names, it is carrying them, which is what a compatibility shim is.
+The first is a module that writes no `__all__` and binds no public name of its own, counting a `def`, a `class`, a type alias, and every assignment shape from a plain name through an unpack, a `for` target, and a `with` binding. A `try` or an `if` is guarding an import rather than defining the module, so neither counts whatever its body binds, and a dunder such as `__version__` or a private name such as `_cache` stays out alongside a bare annotation such as `version: str`, which binds nothing when the module runs. A file whose entire content is imports and the branches guarding them is not using those names, it is carrying them, which is what a compatibility shim is.
 
 <Fixture rule="prune_inert_imports" case="module_binding_no_name_of_its_own_reports_instead" />
 
@@ -34,7 +34,7 @@ Everywhere else the removal stands. A module that writes `__all__` has stated it
 
 <Fixture rule="prune_inert_imports" case="empty_dunder_all_drops_an_unread_name" />
 
-A module that binds names of its own drops one too, whatever its `__all__`. That leaves one case no signal inside the file reaches, a shim carrying a single helper function beside its re-exports, which reads as an ordinary module and loses them. Writing one of the markers below is what settles it.
+A module that binds public names of its own drops one too, whatever its `__all__`. That leaves one case no signal inside the file reaches, a shim carrying a single public helper function beside its re-exports, which reads as an ordinary module and loses them. Writing one of the markers below is what settles it.
 
 An import carrying a re-export marker holds its line under both facets, so a repeated self-alias survives `drop-duplicates`:
 
