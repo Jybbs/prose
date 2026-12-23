@@ -111,10 +111,11 @@ impl Shedder<'_, '_, '_> {
                 .any(|group| range.contains_range(blocks_span(group)))
         {
             let pair = forward_start(candidate.pair.start(), landed.map);
-            return landed
-                .candidates
-                .iter()
-                .find(|other| Some(other.pair.start()) == pair)
+            return pair
+                .and_then(|start| {
+                    let opening = TextRange::at(start, TextSize::of('('));
+                    starting_within(landed.candidates, opening, |other| other.pair.start()).next()
+                })
                 .is_some_and(|other| {
                     landed
                         .shedder

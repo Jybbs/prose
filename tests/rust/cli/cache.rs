@@ -1,6 +1,6 @@
 //! Tests of the result cache across runs and of the `cache` subcommand.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use rstest::rstest;
 use tempfile::tempdir;
@@ -8,15 +8,23 @@ use tempfile::tempdir;
 use crate::{
     ALIGNS, CHECK_JSON, COLLAPSING_DICT, LINT_ONLY, TWO_CODE_CELLS, UNALIGNED, assert_stderr_has,
     assert_stdout_has, fixture, prose, prose_isolated, prose_with_cache, run_fixture,
-    sibling_projects, stdout_utf8, summary_line, warmed_by, write_pyproject,
+    sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by, write_pyproject,
 };
+
+/// How long a run waiting on a held lock may take before the test kills it.
+const HUNG: Duration = Duration::from_secs(60);
 
 #[test]
 fn cache_evicts_back_under_its_cap_once_a_run_ends() {
     let (dir, path) = fixture("a.py", UNALIGNED);
     write_pyproject(dir.path(), "[tool.prose.cache]\nmax-size-mib = 1\n");
     let (mut cmd, cache_dir) = prose_isolated();
-    pad_with_entries(cache_dir.path());
+    prose_with_cache(cache_dir.path())
+        .args(["cache", "info"])
+        .assert()
+        .success();
+    let generation = generation(cache_dir.path());
+    pad_with_entries(&generation);
 
     cmd.current_dir(dir.path())
         .arg("check")
@@ -24,7 +32,7 @@ fn cache_evicts_back_under_its_cap_once_a_run_ends() {
         .assert()
         .code(1);
 
-    assert!(cache_bytes(cache_dir.path()) <= 1024 * 1024);
+    assert!(cache_bytes(&generation) <= 1024 * 1024);
 }
 
 #[rstest]
@@ -228,12 +236,7 @@ fn cache_write_back_storing_nothing_leaves_an_over_cap_directory_alone() {
         .arg(&path)
         .assert()
         .code(1);
-    let generation = fs_err::read_dir(cache_dir.path())
-        .expect("read_dir")
-        .flatten()
-        .find(|entry| entry.path().is_dir())
-        .expect("a generation directory")
-        .path();
+    let generation = generation(cache_dir.path());
     pad_with_entries(&generation);
     let padded = cache_bytes(&generation);
     fs_err::write(&path, ALIGNS).expect("restores the unformatted bytes");
@@ -349,6 +352,162 @@ fn assert_warm_run_matches_cold(paths: &[&Path]) -> String {
 
     assert_eq!(cold.get_output().stdout, warm.get_output().stdout);
     stdout_utf8(&warm).to_owned()
+}
+
+fn generation(store: &Path) -> std::path::PathBuf {
+    fs_err::read_dir(store)
+        .expect("read_dir")
+        .flatten()
+        .find(|entry| entry.path().is_dir())
+        .expect("a generation directory")
+        .path()
+}
+
+#[rstest]
+#[case::its_own_generation(None)]
+#[case::an_earlier_generation(Some("prose-0000000000000000"))]
+fn cache_clean_names_a_generation_it_cannot_lock(#[case] earlier: Option<&str>) {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let held = earlier.map_or_else(
+        || generation(cache.path()),
+        |name| earlier_generation(cache.path(), name),
+    );
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .args(["cache", "clean"])
+        .timeout(HUNG)
+        .assert()
+        .code(4);
+
+    assert_stderr_has(&assert, &held.display().to_string());
+    assert_eq!(stdout_utf8(&assert), "");
+}
+
+/// Backdating a directory opens it as a file, which Windows refuses.
+#[cfg(unix)]
+#[rstest]
+#[case::compact("compact", "cache eviction")]
+#[case::info("info", "cache info")]
+fn cache_subcommand_warns_of_a_generation_it_cannot_lock(
+    #[case] subcommand: &str,
+    #[case] label: &str,
+) {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let held = earlier_generation(cache.path(), "prose-0000000000000000");
+    fs_err::File::open(&held)
+        .expect("opens the generation")
+        .set_modified(std::time::SystemTime::now() - Duration::from_hours(24))
+        .expect("backdates the generation");
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .args(["cache", subcommand])
+        .timeout(HUNG)
+        .assert()
+        .success();
+
+    let warning = format!(
+        "warning: {label}: {}: another process holds the lock",
+        held.display()
+    );
+    assert_stderr_has(&assert, &warning);
+}
+
+#[rstest]
+#[case::check("check", 1)]
+#[case::format("format", 0)]
+fn a_run_goes_on_uncached_where_another_process_holds_the_lock(
+    #[case] subcommand: &str,
+    #[case] code: i32,
+) {
+    let (dir, _) = fixture("a.py", UNALIGNED);
+    fs_err::write(dir.path().join("b.py"), UNALIGNED).expect("a second module");
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let held = generation(cache.path());
+    let _lock = hold_lock(&held);
+
+    let assert = prose_with_cache(cache.path())
+        .arg(subcommand)
+        .arg(dir.path())
+        .timeout(HUNG)
+        .assert()
+        .code(code);
+
+    let warning = format!("warning: cache disabled: {}", held.display());
+    assert_eq!(stderr_utf8(&assert).matches(&warning).count(), 1);
+}
+
+#[test]
+fn concurrent_formatters_share_one_ledger_through_rotation() {
+    let (mut cmd, cache) = prose_isolated();
+    cmd.args(["cache", "info"]).assert().success();
+    let ledger = generation(cache.path()).join("own-output");
+    fs_err::write(&ledger, vec![0; 1 << 20]).expect("oversized ledger");
+    let dir = tempdir().expect("dir");
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let path = dir.path().join(format!("module{worker}.py"));
+            fs_err::write(&path, UNALIGNED).expect("write input");
+            let mut cmd = prose_with_cache(cache.path());
+            scope.spawn(move || {
+                cmd.args(["format"]).arg(path).assert().success();
+            });
+        }
+    });
+    let bytes = fs_err::read(&ledger).expect("read ledger");
+    assert_eq!(bytes.len(), 4 * 32);
+    assert_eq!(
+        bytes
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_write_back_does_not_mark_or_cache_unwritten_bytes() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let (_dir, path) = fixture("readonly.py", UNALIGNED);
+    fs_err::set_permissions(&path, Permissions::from_mode(0o444)).expect("read-only");
+    let (mut cmd, cache) = prose_isolated();
+    cmd.arg("format").arg(&path).assert().code(4);
+    assert_eq!(fs_err::read_to_string(&path).expect("original"), UNALIGNED);
+    assert!(!generation(cache.path()).join("own-output").exists());
+    let info = prose_with_cache(cache.path())
+        .args(["cache", "info"])
+        .assert()
+        .success();
+    assert_stdout_has(&info, "entries: 0");
+}
+
+/// Creates a marked generation named `name` in `store`, beside the one the
+/// binary already made there.
+fn earlier_generation(store: &Path, name: &str) -> std::path::PathBuf {
+    let marker = generation(store).join(".prose-cache");
+    let dir = store.join(name);
+    fs_err::create_dir(&dir).expect("an earlier generation");
+    fs_err::copy(marker, dir.join(".prose-cache")).expect("marker");
+    dir
+}
+
+/// Holds the exclusive lock on the marker of the generation at `dir` until
+/// the returned handle drops.
+fn hold_lock(dir: &Path) -> fs_err::File {
+    let marker = fs_err::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join(".prose-cache"))
+        .expect("opens the marker");
+    marker.file().lock().expect("locks the marker");
+    marker
 }
 
 /// Sums the bytes of every file in `dir`, the measure the cache's size

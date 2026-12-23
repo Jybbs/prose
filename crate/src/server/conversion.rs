@@ -2,7 +2,7 @@
 //! positions and diagnostic shape, and the protocol's document URIs
 //! onto filesystem paths.
 
-use std::path::PathBuf;
+pub(super) use crate::file_uri::to_path;
 
 use lsp_types::{
     Diagnostic as LspDiagnostic, DiagnosticSeverity, NumberOrString, Position, Range, Uri,
@@ -13,7 +13,6 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::{
     diagnostics::{Diagnostic, Severity},
-    file_uri::SCHEME,
     source::{Refusal, Source, Target},
 };
 
@@ -70,24 +69,6 @@ pub(super) fn source_type_of(uri: &Uri) -> PySourceType {
         .unwrap_or_default()
 }
 
-/// Turns a `file://` URI into a filesystem path, or `None` for a URI that
-/// names no local file.
-pub(super) fn to_path(uri: &Uri) -> Option<PathBuf> {
-    uri.scheme().filter(|scheme| scheme.as_str() == SCHEME)?;
-    let decoded = uri.path().as_estr().decode().into_string().ok()?;
-    // A Windows drive arrives as `/C:/dir`, so drop its leading slash.
-    let path = match decoded.strip_prefix('/') {
-        Some(rest) if has_drive_prefix(rest) => rest,
-        _ => decoded.as_ref(),
-    };
-    Some(PathBuf::from(path))
-}
-
-/// Returns `true` when `s` opens with a `C:`-style Windows drive letter.
-fn has_drive_prefix(s: &str) -> bool {
-    matches!(s.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
-}
-
 /// Maps a byte offset to a protocol position in the negotiated encoding.
 fn position_of(source: &Source, offset: TextSize, encoding: PositionEncoding) -> Position {
     let location = source.source_location(offset, encoding);
@@ -118,9 +99,10 @@ fn severity_of(severity: Severity) -> DiagnosticSeverity {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use std::path::PathBuf;
 
     use super::*;
-    use crate::{file_uri::from_path, server::uri, testing::parse};
+    use crate::{server::uri, testing::parse};
 
     #[test]
     fn full_document_range_covers_a_multiline_buffer() {
@@ -235,14 +217,28 @@ mod tests {
         assert!(to_path(&uri("file:///%FF.py")).is_none());
     }
 
+    #[cfg(unix)]
     #[rstest]
+    #[case("/C:/project/100%.py")]
     #[case("/tmp/My Project/mod.py")]
     #[case("/tmp/café/mod.py")]
     #[case("/tmp/a#b?c[d]/mod.py")]
     fn to_path_round_trips_from_path(#[case] path: &str) {
-        assert_eq!(to_path(&uri(&from_path(path))), Some(PathBuf::from(path)));
+        let document = crate::file_uri::from_path(path);
+        assert_eq!(to_path(&uri(&document)), Some(PathBuf::from(path)));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn only_local_authorities_name_posix_paths() {
+        assert_eq!(
+            to_path(&uri("file://LOCALHOST/C:/test")),
+            Some(PathBuf::from("/C:/test"))
+        );
+        assert!(to_path(&uri("file://remote/share/test")).is_none());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn to_path_strips_a_windows_drive_slash() {
         assert_eq!(

@@ -40,6 +40,7 @@ use crate::{
         range::{blocks_span, overlaps},
         reseat::push_reseat_edits,
         reserve,
+        slots::{item_covering, slot_holding},
     },
     rules::{
         Rule, RuleId, align_equals::AlignEquals, prefer_fstring::PreferFstring,
@@ -263,20 +264,13 @@ impl ReflowSpanningParentheses {
         let Some(landed) = source.edited(padded) else {
             return pairs;
         };
-        let row = |source: &Source, group: &[Edit]| {
-            group.first().map(|edit| {
-                source.text()[..edit.start().to_usize()]
-                    .matches('\n')
-                    .count()
-            })
-        };
-        let kept: FxHashSet<Option<usize>> = prepared_groups(&self.pairs, &landed)
-            .iter()
-            .map(|group| row(&landed, group))
-            .collect();
+        let padded = prepared_groups(&self.pairs, &landed);
+        let kept: FxHashSet<_> = group_rows(landed.text(), &padded).into_iter().collect();
+        let rows = group_rows(source.text(), &pairs);
         pairs
             .into_iter()
-            .filter(|group| kept.contains(&row(source, group)))
+            .zip(rows)
+            .filter_map(|(group, row)| kept.contains(&row).then_some(group))
             .collect()
     }
 
@@ -322,6 +316,28 @@ impl ReflowSpanningParentheses {
     }
 }
 
+/// Counts the line feeds ahead of each group's first edit in one
+/// forward pass over `text`, leaving an empty group without a row. A
+/// lone carriage return starts no row.
+fn group_rows(text: &str, groups: &[Vec<Edit>]) -> Vec<Option<usize>> {
+    let mut starts: Vec<_> = groups
+        .iter()
+        .enumerate()
+        .filter_map(|(i, group)| group.first().map(|edit| (edit.start(), i)))
+        .collect();
+    starts.sort_unstable();
+    let mut feeds = text.match_indices('\n').peekable();
+    let mut rows = vec![None; groups.len()];
+    let mut row = 0;
+    for (start, i) in starts {
+        while feeds.next_if(|&(at, _)| at < start.to_usize()).is_some() {
+            row += 1;
+        }
+        rows[i] = Some(row);
+    }
+    rows
+}
+
 impl Rule for ReflowSpanningParentheses {
     fn reports_as_written(&self) -> bool {
         false
@@ -342,15 +358,16 @@ impl Rule for ReflowSpanningParentheses {
                 .map(|group| self.printed(source, group))
                 .collect(),
         };
-        let spans: Vec<TextRange> = groups.iter().flatten().map(Edit::range).collect();
+        let spans = merged_ranges(groups.iter().flatten().map(Edit::range).collect());
         if let Some(chains) = &self.chains {
             groups.extend(prepared_groups(chains, source).into_iter().filter(|group| {
                 let breaks = |edit: &Edit| edit.content().is_some_and(|text| text.contains('\n'));
                 group.iter().any(breaks)
                     && group.iter().all(|edit| {
+                        let at = spans.partition_point(|span| span.end() < edit.start());
                         spans
-                            .iter()
-                            .all(|span| span.intersect(edit.range()).is_none())
+                            .get(at)
+                            .is_none_or(|span| span.intersect(edit.range()).is_none())
                     })
             }));
         }
@@ -560,9 +577,8 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
     let merged = merged_ranges(lines.to_vec());
     let mut groups = vec![Vec::new(); merged.len()];
     for edit in edits {
-        if let Some(at) = merged
-            .iter()
-            .position(|line| line.contains_range(edit.range()))
+        if let Some(at) = slot_holding(&merged, edit.start())
+            && merged[at].contains_range(edit.range())
         {
             groups[at].push(edit);
         }
@@ -574,9 +590,10 @@ fn lines_grouped(lines: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
 /// `edits` filed into one group per merged range of `opened` that holds
 /// them and one group per edit outside every range, ascending.
 fn opened_grouped(opened: &[TextRange], edits: Vec<Edit>) -> Vec<Vec<Edit>> {
+    let pairs = outermost(opened.to_vec());
     let (bound, free): (Vec<Edit>, Vec<Edit>) = edits
         .into_iter()
-        .partition(|edit| opened.iter().any(|pair| pair.contains_range(edit.range())));
+        .partition(|edit| item_covering(&pairs, edit.range()).is_some());
     let mut groups = lines_grouped(opened, bound);
     groups.extend(singleton_groups(free));
     groups.sort_by_key(|group| group[0].start());
@@ -791,6 +808,29 @@ mod tests {
                 second.apply(&parse(src))
             }
         );
+    }
+
+    #[rstest]
+    #[case::line_feed("\n", [Some(2), Some(0), None, Some(1), Some(1)])]
+    #[case::carriage_return_line_feed("\r\n", [Some(2), Some(0), None, Some(1), Some(1)])]
+    #[case::lone_carriage_return("\r", [Some(0), Some(0), None, Some(0), Some(0)])]
+    fn padded_pairs_match_by_line_feed_count(
+        #[case] newline: &str,
+        #[case] rows: [Option<usize>; 5],
+    ) {
+        let text = format!("α{newline}bc{newline}d{newline}");
+        let at = |needle: &str| {
+            let start = TextSize::try_from(text.find(needle).expect("needle")).expect("offset");
+            Edit::insertion(" ".to_owned(), start)
+        };
+        let groups = vec![
+            vec![at("d")],
+            vec![at("α"), at("c")],
+            vec![],
+            vec![at("c")],
+            vec![at("b")],
+        ];
+        assert_eq!(group_rows(&text, &groups), rows);
     }
 
     /// Every spanning pair landed beside the others prints as it prints

@@ -10,6 +10,7 @@
 //! temporary sibling and `rename`, and LRU eviction by mtime sweeps once
 //! per run.
 
+mod directory;
 mod engine;
 mod key;
 mod records;

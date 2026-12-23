@@ -1,16 +1,24 @@
 //! Per-file processing: read, resolve config, cache-lookup, run the
 //! pipeline, and classify the outcome.
 
-use std::{cell::RefCell, path::Path, string::FromUtf8Error};
+use std::{
+    cell::RefCell,
+    path::Path,
+    string::FromUtf8Error,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use ruff_notebook::NotebookIndex;
 use ruff_python_ast::PySourceType;
 use ruff_source_file::{SourceFile, SourceFileBuilder};
 
-use super::{FileOutcome, Pass, RunSetup, has_format_change, notebook, resolve::Resolved};
+use super::{
+    FileOutcome, Pass, RunSetup, has_format_change, notebook, resolve::Resolved, write::Original,
+};
 use crate::{
     cache::{
-        Anchor, CacheEntry, CacheEntryRef, NotebookCells, NotebookCellsRef, RenderedText, Rewrite,
+        Anchor, CacheEntry, CacheEntryRef, CacheKey, NotebookCells, NotebookCellsRef, RenderedText,
+        Rewrite,
     },
     cli::emit::{RefusedEntry, Text},
     cli::exit_status::ExitStatus,
@@ -123,7 +131,15 @@ pub(super) fn process_path(
     setup: &RunSetup,
     pass: Pass,
 ) -> FileOutcome {
-    process_rendered(path, source_type, setup, pass, None).outcome
+    process_rendered(
+        path,
+        source_type,
+        setup,
+        pass,
+        None,
+        &AtomicBool::new(false),
+    )
+    .outcome
 }
 
 /// Processes `path`, rendering its text block through `text` and storing
@@ -135,8 +151,12 @@ pub(super) fn process_rendered(
     setup: &RunSetup,
     pass: Pass,
     text: Option<&Text>,
+    stopped: &AtomicBool,
 ) -> Processed {
-    let bytes = match fs_err::read(path) {
+    if stopped.load(Ordering::Acquire) {
+        return FileOutcome::Failed(ExitStatus::Clean).into();
+    }
+    let (bytes, original) = match Original::input(path, pass.write_back()) {
         Ok(b) => b,
         Err(e) => return failed(ExitStatus::ConfigError, e).into(),
     };
@@ -151,6 +171,33 @@ pub(super) fn process_rendered(
                 .key_for(&path.to_string_lossy(), &bytes, source_type),
         )
     });
+    // Cache hits and fresh outcomes cross the same commit boundary.
+    // The returned key names only bytes that actually reached disk.
+    let commit = |outcome: &FileOutcome| -> std::io::Result<Option<CacheKey>> {
+        let (
+            Some(original),
+            FileOutcome::Done {
+                rewrite: Rewrite::Changed(kind),
+                ..
+            },
+        ) = (&original, outcome)
+        else {
+            return Ok(None);
+        };
+        original.write_atomic(path, kind.written())?;
+        Ok(keyed
+            .as_ref()
+            .filter(|_| !source_type.is_ipynb())
+            .map(|(cache, _)| {
+                let own = resolved.key_prefix.key_for(
+                    &path.to_string_lossy(),
+                    kind.written().as_bytes(),
+                    source_type,
+                );
+                cache.record_own_output(&own);
+                own
+            }))
+    };
     let hit = keyed.as_ref().and_then(|(c, k)| c.lookup(k));
     let mut stored = None;
     let bytes = match hit {
@@ -158,6 +205,9 @@ pub(super) fn process_rendered(
             stored = entry.text.take();
             match rehydrate(path, bytes, entry, pass) {
                 Ok(outcome) => {
+                    if let Err(error) = commit(&outcome) {
+                        return failed(ExitStatus::ConfigError, error).into();
+                    }
                     let block = text
                         .zip(stored.as_ref())
                         .filter(|(text, stored)| text.color() == stored.color)
@@ -189,6 +239,9 @@ pub(super) fn process_rendered(
     if cache.is_active() {
         SETTLED.take();
     }
+    if stopped.load(Ordering::Acquire) {
+        return FileOutcome::Failed(ExitStatus::Clean).into();
+    }
     let outcome = process_source(
         source_text,
         path.display().to_string(),
@@ -197,6 +250,13 @@ pub(super) fn process_rendered(
         pass,
         cache,
     );
+    let written = match commit(&outcome) {
+        Ok(key) => key,
+        Err(error) => return failed(ExitStatus::ConfigError, error).into(),
+    };
+    if stopped.load(Ordering::Acquire) {
+        return outcome.into();
+    }
     let block = text.and_then(|text| text.render_run(&outcome.run()?).ok());
     if let (
         Some((c, k)),
@@ -210,12 +270,17 @@ pub(super) fn process_rendered(
         },
     ) = (&keyed, &outcome)
     {
+        let insert = |key: &CacheKey, entry: &CacheEntryRef<'_>| {
+            if !stopped.load(Ordering::Acquire) {
+                c.insert(key, entry);
+            }
+        };
         if worth_storing(rewrite, pass) {
             let kept = match (&block, text) {
                 (Some(block), Some(text)) => Some(RenderedText::new(block, text.color())),
                 _ => stored,
             };
-            c.insert(
+            insert(
                 k,
                 &CacheEntryRef {
                     diagnostics,
@@ -229,11 +294,8 @@ pub(super) fn process_rendered(
                 },
             );
         }
-        // A write-back module run marks the bytes it is about to land, so
-        // the next run holding them re-keys to this entry and, where its
-        // last trip still edits, names the rules editing the marked bytes.
-        // A run that settled stores an unchanged entry for those bytes as
-        // well, holding the diagnostics a run over them reports.
+        // A settled run stores the diagnostics of its final trip
+        // for the next check or format of the landed bytes.
         let settled = SETTLED.take();
         let entry = settled.as_ref().map(|diagnostics| CacheEntryRef {
             diagnostics,
@@ -242,20 +304,14 @@ pub(super) fn process_rendered(
             text: None,
             unstable: None,
         });
-        let landed = match rewrite {
-            Rewrite::Changed(kind) if pass.write_back() && !source_type.is_ipynb() => {
-                let own = resolved.key_prefix.key_for(
-                    &path.to_string_lossy(),
-                    kind.written().as_bytes(),
-                    source_type,
-                );
-                c.record_own_output(&own);
+        let landed = match (rewrite, written) {
+            (Rewrite::Changed(kind), Some(own)) => {
                 if let Some(entry) = &entry {
-                    c.insert(&own, entry);
+                    insert(&own, entry);
                 }
                 Some(kind.written())
             }
-            Rewrite::Unchanged => Some(file.source_text()),
+            (Rewrite::Unchanged, _) => Some(file.source_text()),
             _ => None,
         };
         // A last trip landing no edit reports against the bytes it read, so
@@ -266,7 +322,7 @@ pub(super) fn process_rendered(
             (landed, &entry, &resolved.as_written_prefix)
             && !has_format_change(entry.diagnostics)
         {
-            c.insert(
+            insert(
                 &prefix.key_for(&path.to_string_lossy(), landed.as_bytes(), source_type),
                 entry,
             );
@@ -584,13 +640,6 @@ mod tests {
             process_path(&path, PySourceType::Python, &setup, pass)
         };
         let first = run(first);
-        if let FileOutcome::Done {
-            rewrite: Rewrite::Changed(kind),
-            ..
-        } = &first
-        {
-            fs_err::write(&path, kind.written()).expect("lands the rewrite");
-        }
         [first, run(then)]
     }
 
@@ -678,7 +727,14 @@ mod tests {
             resolver,
             verbose: false,
         };
-        process_rendered(path, PySourceType::Python, &setup, pass, text)
+        process_rendered(
+            path,
+            PySourceType::Python,
+            &setup,
+            pass,
+            text,
+            &AtomicBool::new(false),
+        )
     }
 
     const CHECK: Pass = Pass::Diagnose { validate: false };
@@ -692,6 +748,33 @@ mod tests {
     }
 
     const MISALIGNED: &str = "x = 1\nyy = 2\n";
+
+    #[test]
+    fn a_cancelled_worker_does_not_format_or_insert() {
+        let (tmp, path) = seeded(MISALIGNED);
+        let setup = RunSetup {
+            cache: Some(Cache::in_store(tmp.path().join("cache"))),
+            ..RunSetup::new(
+                &super::super::RuleFilter::default(),
+                true,
+                CHECK.anchor(),
+                false,
+            )
+            .expect("setup")
+        };
+        let stopped = AtomicBool::new(true);
+        let processed = process_rendered(
+            &path,
+            PySourceType::Python,
+            &setup,
+            CHECK,
+            Some(&Text::new(false)),
+            &stopped,
+        );
+        assert!(processed.block.is_none());
+        assert_matches!(processed.outcome, FileOutcome::Failed(ExitStatus::Clean));
+        assert!(!setup.cache.expect("cache").inserted());
+    }
 
     #[test]
     fn a_stored_block_serves_a_hit_under_the_same_color() {

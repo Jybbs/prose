@@ -47,6 +47,9 @@ annotate-snippets = { path = "vendor/annotate-snippets" }
 [profile.dev]
 debug = "line-tables-only"
 
+[profile.dev.build-override]
+debug = false
+
 [profile.dev.package]
 insta              = { opt-level = 2 }
 prose              = { codegen-units = 16 }

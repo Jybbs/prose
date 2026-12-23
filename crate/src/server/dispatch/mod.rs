@@ -67,11 +67,11 @@ pub(super) fn serve(connection: Connection) -> anyhow::Result<()> {
     connection
         .initialize_finish(id, result)
         .context("finishing language-server handshake")?;
-    let watching = register_config_watchers(&connection, &params.capabilities)?;
+    let registration = register_config_watchers(&connection, &params.capabilities)?;
     main_loop(
         &connection,
         encoding,
-        ConfigCache::new(watching),
+        ConfigCache::new(registration),
         Notices::new(capabilities::shows_documents(&params.capabilities)),
     );
     Ok(())
@@ -123,6 +123,7 @@ fn main_loop(
                 }
             },
             Message::Response(response) => {
+                configs.answered(&response);
                 if let Err(err) = notices.answered(connection, &response) {
                     eprintln!("prose server: dropped response: {err:#}");
                 }
@@ -138,7 +139,7 @@ fn main_loop(
 fn register_config_watchers(
     connection: &Connection,
     capabilities: &ClientCapabilities,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<RequestId>> {
     let supported = capabilities
         .workspace
         .as_ref()
@@ -146,7 +147,7 @@ fn register_config_watchers(
         .and_then(|watched| watched.dynamic_registration)
         == Some(true);
     if !supported {
-        return Ok(false);
+        return Ok(None);
     }
     let options = DidChangeWatchedFilesRegistrationOptions {
         watchers: config_rel_paths()
@@ -166,13 +167,9 @@ fn register_config_watchers(
             ),
         }],
     };
-    send_request(
-        connection,
-        RequestId::from("prose/register-config-watch".to_owned()),
-        RegisterCapability::METHOD,
-        params,
-    )?;
-    Ok(true)
+    let id = RequestId::from("prose/register-config-watch".to_owned());
+    send_request(connection, id.clone(), RegisterCapability::METHOD, params)?;
+    Ok(Some(id))
 }
 
 #[cfg(test)]
@@ -489,6 +486,40 @@ mod tests {
                 assert!(edits[0].new_text.contains(needle));
             }
         }
+        teardown(&client, handle);
+    }
+
+    #[test]
+    fn invalid_config_publishes_an_error_and_withholds_edits_until_repaired() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("module.py");
+        let uri = crate::file_uri::from_path(&path.display().to_string());
+        crate::testing::write_prose_toml(dir.path(), "code-line-length = = 20");
+        let (client, handle, _) = boot();
+        client.sender.send(note(DidOpenTextDocument::METHOD, serde_json::json!({
+            "textDocument": {"uri": uri, "text": "a = 1\nlong_name = 2\n", "languageId": "python", "version": 1}
+        }))).expect("open");
+        let diagnostics = published(&client).diagnostics;
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].severity,
+            Some(lsp_types::DiagnosticSeverity::ERROR)
+        );
+        assert!(diagnostics[0].message.contains("code-line-length"));
+        let format = || {
+            client.sender.send(req(2, Formatting::METHOD, serde_json::json!({
+                "textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}
+            }))).expect("format");
+            response(&client).response_result
+        };
+        assert!(
+            format()
+                .expect_err("no edits")
+                .message
+                .contains("code-line-length")
+        );
+        fs_err::remove_file(dir.path().join("prose.toml")).expect("remove broken config");
+        assert!(format().expect("defaults").is_array());
         teardown(&client, handle);
     }
 

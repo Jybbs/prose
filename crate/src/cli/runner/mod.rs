@@ -49,7 +49,6 @@ use resolve::{ConfigResolver, Resolved};
 use stdin::{format_stdin, process_stdin, read_stdin};
 use stdout::{emit_to_stdout, render_text_block};
 use walk::{process_paths, stream_paths};
-use write::apply_rewrite;
 
 /// The diagnostic name a stdin run carries, rendered back as the `-`
 /// positional wherever a report names an invocation.
@@ -178,40 +177,43 @@ impl RunSetup {
         pass: Pass,
         text: Option<&Text>,
         render: R,
-        write: W,
+        mut write: W,
     ) -> anyhow::Result<Vec<FileOutcome>>
     where
         R: Fn(&FileOutcome) -> anyhow::Result<Vec<u8>> + Send + Sync,
-        W: FnMut(&[u8]) -> anyhow::Result<()>,
+        W: Write,
     {
         let outcomes = stream_paths(
             paths,
             pass,
-            |path, source_type| {
+            |path, source_type, stopped| {
                 let Processed { block, outcome } =
-                    process_rendered(path, source_type, self, pass, text);
+                    process_rendered(path, source_type, self, pass, text, stopped);
+                anyhow::ensure!(
+                    !stopped.load(std::sync::atomic::Ordering::Acquire),
+                    "stream closed"
+                );
                 let block = match block {
                     Some(block) => block,
                     None => render(&outcome)?,
                 };
                 Ok((outcome, block))
             },
-            write,
-        )?;
+            |block| write.write_all(block).context("writing stdout"),
+        )
+        .and_then(|outcomes| {
+            write.flush().context("flushing stdout")?;
+            Ok(outcomes)
+        });
         self.compact_after(pass);
-        Ok(outcomes)
+        outcomes
     }
 
     /// Walks `paths` under `pass`, committing each rewrite to disk where
     /// the pass writes back, then enforcing the cache's caps.
     fn walked(&self, paths: &[PathBuf], pass: Pass) -> Vec<FileOutcome> {
         let outcomes = process_paths(paths, pass, |path, source_type| {
-            let outcome = process_path(path, source_type, self, pass);
-            if pass.write_back() {
-                apply_rewrite(path, outcome)
-            } else {
-                outcome
-            }
+            process_path(path, source_type, self, pass)
         });
         self.compact_after(pass);
         outcomes
@@ -254,9 +256,8 @@ pub(crate) fn check_with_io<R: Read, O: RawStream + AsLockedWrite, E: Write>(
             pass,
             Some(&text),
             |outcome| render_text_block(&text, outcome),
-            |block| stdout.write_all(block).context("writing stdout"),
+            &mut stdout,
         )?;
-        stdout.flush().context("flushing stdout")?;
         (outcomes, false)
     } else {
         (setup.walked(&args.paths, pass), true)
@@ -369,9 +370,8 @@ fn format_paths_diff<O: Write, E: Write>(
         Pass::Preview,
         None,
         |outcome| outcome.diff_block(heading),
-        |block| writer.write_all(block).context("writing stdout"),
+        &mut writer,
     )?;
-    writer.flush().context("flushing stdout")?;
     let summary = emitter_summary(&outcomes);
     Ok(close_run(
         &outcomes,
@@ -485,6 +485,40 @@ mod tests {
             rewrite: Rewrite::Skipped,
             unstable: None,
         }
+    }
+
+    #[rstest]
+    #[case::write(true, "writing stdout")]
+    #[case::flush(false, "flushing stdout")]
+    fn stream_compacts_after_failure_and_returns_the_first_error(
+        #[case] fail_write: bool,
+        #[case] context: &str,
+    ) {
+        struct Broken(bool);
+        impl Write for Broken {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0 {
+                    Err(io::ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(bytes.len())
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::Other.into())
+            }
+        }
+        let (tmp, file) = fixture(UNALIGNED);
+        let pass = Pass::Diagnose { validate: false };
+        let mut setup =
+            RunSetup::new(&RuleFilter::default(), true, pass.anchor(), false).expect("setup");
+        setup.cache = Some(Cache::in_store(tmp.path().join("cache")).with_max_size_mib(0));
+        let error = setup
+            .streamed(&[file], pass, None, |_| Ok(vec![1]), Broken(fail_write))
+            .expect_err("fails");
+        assert_eq!(error.to_string(), context);
+        let cache = setup.cache.expect("cache");
+        assert!(cache.inserted());
+        assert_eq!(cache.info().entries, 0);
     }
 
     fn check_args(paths: Vec<PathBuf>, stdin: bool) -> CheckArgs {

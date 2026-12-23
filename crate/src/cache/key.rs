@@ -10,7 +10,7 @@ use crate::rules::RuleId;
 pub(super) const CACHE_FORMAT_VERSION: &str = "11";
 
 /// How many hex characters of the generation digest name the directory.
-const GENERATION_LEN: usize = 16;
+pub(super) const GENERATION_LEN: usize = 16;
 
 /// Which buffer an entry's diagnostics resolve against. A `check` and a
 /// structured `format` record `diagnose`'s list against the source as

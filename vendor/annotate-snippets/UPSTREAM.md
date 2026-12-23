@@ -9,4 +9,4 @@ Changes from upstream, all leaving every rendered byte unchanged:
 - `StyledBuffer::render` resolves a style once per run of characters sharing one
 - Unit tests in `graphics.rs`, `source_map.rs`, and `styled_buffer.rs` check each fast path against the per-char walk
 
-Drop this folder and the `[patch.crates-io]` entry once an upstream release carries the same paths.
+Drop this folder, the `[patch.crates-io]` entry, and the `path` on the dependency in `crate/Cargo.toml` once an upstream release carries the same paths.

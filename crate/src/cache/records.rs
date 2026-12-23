@@ -137,19 +137,15 @@ pub struct CacheInfo {
 }
 
 /// Outcome of a `Cache::clean` or `Cache::compact` call.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CleanReport {
     pub bytes: u64,
     pub entries: usize,
+    /// The generations another holder kept locked, whose entries stay.
+    pub locked: Vec<PathBuf>,
 }
 
 impl CleanReport {
-    /// Folds another pass's removals into this report.
-    pub(super) fn absorb(&mut self, other: Self) {
-        self.bytes += other.bytes;
-        self.entries += other.entries;
-    }
-
     /// Records one removed file of `bytes`.
     pub(super) fn record(&mut self, bytes: u64) {
         self.bytes += bytes;

@@ -15,7 +15,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use super::{
     Shedder,
-    plan::{Candidate, shed_columns},
+    plan::{Candidate, enclosing, shed_columns},
 };
 use crate::{
     primitives::{
@@ -240,13 +240,11 @@ impl Shedder<'_, '_, '_> {
     fn landing(&self, offset: TextSize) -> TextSize {
         successors(Some(offset), |&at| {
             let row = self.source.text().line_start(at);
-            self.edits
+            let from = self.edits.partition_point(|edit| edit.end() < row);
+            self.edits[from..]
                 .iter()
-                .find(|edit| {
-                    edit.start() < row
-                        && row <= edit.end()
-                        && !edit.content().is_some_and(|text| text.contains('\n'))
-                })
+                .take_while(|edit| edit.start() < row)
+                .find(|edit| !edit.content().is_some_and(|text| text.contains('\n')))
                 .map(Ranged::start)
         })
         .last()
@@ -268,10 +266,7 @@ impl Shedder<'_, '_, '_> {
             .find(|later| self.breaks(later, candidates))
         {
             tail = TextRange::new(tail.start(), later.pair.start() + TextSize::of('('));
-        } else if let Some(outer) = candidates
-            .iter()
-            .find(|outer| outer.inner.contains_range(pair))
-        {
+        } else if let Some(outer) = enclosing(candidates, pair) {
             let joins = self.one_row().joins(self.source, outer.expr);
             if let Some(range) = joins.ranges().find(|range| range.contains(tail.end())) {
                 tail = tail.cover(self.source.row_tail(range.end()));
@@ -445,10 +440,8 @@ impl Shedder<'_, '_, '_> {
         if let Some(bare) = candidate.bare.as_deref()
             && !self.source.contains_line_break(candidate.pair)
             && !self.has_edits_before(candidate.pair.start())
-            && !candidates
-                .iter()
-                .take_while(|outer| outer.pair.start() < candidate.pair.start())
-                .any(|outer| outer.inner.contains_range(candidate.pair))
+            && enclosing(candidates, candidate.pair)
+                .is_none_or(|outer| outer.pair.start() >= candidate.pair.start())
         {
             let row_start = self.source.text().line_start(candidate.pair.start());
             let tail = self.source.row_tail(candidate.pair.end());

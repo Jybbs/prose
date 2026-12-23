@@ -2,21 +2,35 @@
 //! LRU eviction.
 
 use std::{
-    fs::Metadata,
+    fs::{File, Metadata, TryLockError},
     io::{self, BufWriter, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    thread,
     time::{Duration, SystemTime},
 };
 
-use fs_err::DirEntry;
 use rustc_hash::FxHashSet;
-use tempfile::NamedTempFile;
 
-use super::{CacheEntry, CacheEntryRef, CacheInfo, CacheKey, CleanReport, key::generation};
+use super::{
+    CacheEntry, CacheEntryRef, CacheInfo, CacheKey, CleanReport,
+    directory::{Directory, check_directory, named},
+    key::{GENERATION_LEN, generation},
+};
+
+const MARKER: &str = ".prose-cache";
+const SIGNATURE: &[u8] = b"prose-cache-v1\n";
+/// Why a wait for a lock ran out.
+const HELD: &str = "another process holds the lock";
+const LEDGER: &str = "own-output";
+const LEDGER_LIMIT: u64 = 1 << 20;
+
+/// The longest a run waits for a lock that another holder keeps.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// How long a generation directory must sit untouched before a sweep
 /// reclaims it.
@@ -35,6 +49,9 @@ const MTIME_GRANULARITY: Duration = Duration::from_hours(1);
 /// User-level on-disk cache.
 #[derive(Debug)]
 pub struct Cache {
+    /// Set once a wait for this generation's lock runs out, after which
+    /// the run goes on without the cache.
+    blocked: AtomicBool,
     /// Set by the first [`insert`](Self::insert) to land, read by the
     /// run's closing sweep.
     pub(super) inserted: AtomicBool,
@@ -47,18 +64,64 @@ pub struct Cache {
     /// and never corrupts a run.
     pub(super) own_output: OnceLock<FxHashSet<[u8; 32]>>,
     /// This build's generation directory, where every entry lands.
-    pub(super) root: PathBuf,
+    root: Directory,
     /// The directory holding every generation, swept for dead ones.
-    pub(super) store: PathBuf,
+    store: Directory,
 }
 
 impl Cache {
     /// An uncapped cache rooted under `store`, one generation deep.
     #[cfg(test)]
     pub(crate) fn in_store(store: PathBuf) -> Self {
-        let root = store.join("generation");
-        fs_err::create_dir_all(&root).expect("creates the cache root");
-        Self::rooted(store, root)
+        Self::open_in(store).expect("creates the cache root")
+    }
+
+    fn open_in(store: PathBuf) -> io::Result<Self> {
+        if store.as_os_str().is_empty() {
+            return Err(io::Error::other("empty cache path"));
+        }
+        let store: PathBuf = std::path::absolute(store)?.components().collect();
+        fs_err::create_dir_all(&store)?;
+        check_directory(&store)?;
+        let path = fs_err::canonicalize(&store)?;
+        if path.parent().is_none()
+            || dirs::home_dir()
+                .is_some_and(|home| same_file::is_same_file(home, &path).unwrap_or(false))
+        {
+            return Err(io::Error::other(format!(
+                "unsafe cache root: {}",
+                path.display()
+            )));
+        }
+        let store = Directory::open(store)?;
+        // A new namespace keeps legacy generations unclaimed. Never
+        // stamp a directory that holds anything without the marker.
+        let name = format!("prose-{}", generation());
+        let root = match store.child(&name) {
+            Ok(root) if root.file(MARKER).is_ok() || !root.names()?.is_empty() => root,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {
+                // An interrupted sweep can leave the generation empty.
+                // `remove_dir` fails on a directory holding anything, and
+                // Windows renames no directory onto an existing one.
+                let _ = store.remove_dir(&name);
+                // The rename fails where a concurrent run published first.
+                let published = store.publish_dir(&name, MARKER, SIGNATURE);
+                store
+                    .child(&name)
+                    .map_err(|error| published.err().unwrap_or(error))?
+            }
+        };
+        ownership(&root, false, LOCK_WAIT)?;
+        Ok(Self {
+            blocked: AtomicBool::new(false),
+            inserted: AtomicBool::new(false),
+            max_entries: usize::MAX,
+            max_size_bytes: u64::MAX,
+            own_output: OnceLock::new(),
+            root,
+            store,
+        })
     }
 
     /// Sets the LRU eviction cap on the directory's entry count.
@@ -84,79 +147,99 @@ impl Cache {
         total <= low_water(self.max_size_bytes) && count <= low_water(entries).max(1)
     }
 
-    fn entries(&self) -> impl Iterator<Item = (DirEntry, Metadata)> + use<> {
-        entries_in(&self.root)
+    fn generations(&self) -> io::Result<impl Iterator<Item = (String, Directory)>> {
+        Ok(self.store.names()?.into_iter().filter_map(|name| {
+            if !hex(name.strip_prefix("prose-")?, GENERATION_LEN) {
+                return None;
+            }
+            let dir = self.store.child(&name).ok()?;
+            Some((name, dir))
+        }))
     }
 
-    fn own_output_path(&self) -> PathBuf {
-        self.root.join("own-output")
-    }
-
-    /// Removes every generation directory but this build's, plus any
-    /// entry file left directly in the store by a build that predates
-    /// the generation layout. A directory touched within
-    /// [`GENERATION_GRACE`] is left alone.
-    fn prune_dead_generations(&self) -> CleanReport {
+    fn sweep(&self, clean: bool) -> io::Result<CleanReport> {
         let mut report = CleanReport::default();
-        let now = SystemTime::now();
-        for entry in dir_entries(&self.store) {
-            let path = entry.path();
-            if path == self.root {
+        self.sweep_staged()?;
+        for (name, dir) in self.generations()? {
+            let current = dir.path == self.root.path;
+            if !clean && (current || !idle(&dir)?) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
+            // An eviction pass leaves a held generation for a later run.
+            let wait = if clean { LOCK_WAIT } else { Duration::ZERO };
+            let _lock = match ownership(&dir, true, wait) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::TimedOut {
+                        report.locked.push(dir.path);
+                    }
+                    continue;
+                }
+            };
+            for child in dir.names()? {
+                if !recognized(&child) {
+                    continue;
+                }
+                if let Ok(file) = dir.file(&child) {
+                    let bytes = on_disk(&file.metadata()?);
+                    dir.remove(&child)?;
+                    report.record(bytes);
+                }
+            }
+            if !current && dir.names()? == [MARKER] {
+                dir.remove(MARKER)?;
+                let _ = self.store.remove_dir(&name);
+            }
+        }
+        Ok(report)
+    }
+
+    /// Removes each idle staging directory an interrupted first run
+    /// left in the store, keeping one that holds anything beside the
+    /// marker.
+    fn sweep_staged(&self) -> io::Result<()> {
+        for name in self.store.names()?.into_iter().filter(|name| sidecar(name)) {
+            let Ok(dir) = self.store.child(&name) else {
                 continue;
             };
-            if !metadata.is_dir() {
-                if is_entry_file(&path) && fs_err::remove_file(&path).is_ok() {
-                    report.record(on_disk(&metadata));
-                }
+            if !idle(&dir)? {
                 continue;
             }
-            if metadata
-                .modified()
-                .ok()
-                .and_then(|m| now.duration_since(m).ok())
-                .is_none_or(|age| age < GENERATION_GRACE)
+            // A concurrent cleanup can remove the marker first.
+            if dir.file(MARKER).is_ok()
+                && dir.names()? == [MARKER]
+                && let Err(error) = dir.remove(MARKER)
+                && error.kind() != io::ErrorKind::NotFound
             {
-                continue;
+                return Err(error);
             }
-            sweep_dir(&mut report, &path);
+            let _ = self.store.remove_dir(&name);
         }
-        report
+        Ok(())
     }
 
-    /// An uncapped cache rooted at `root` under `store`.
-    fn rooted(store: PathBuf, root: PathBuf) -> Self {
-        Self {
-            inserted: AtomicBool::new(false),
-            max_entries: usize::MAX,
-            max_size_bytes: u64::MAX,
-            own_output: OnceLock::new(),
-            root,
-            store,
+    /// Locks this build's generation. The first wait to run out is
+    /// reported, and each later call fails without waiting.
+    fn lock(&self, exclusive: bool) -> io::Result<File> {
+        if self.blocked.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::TimedOut.into());
         }
-    }
-
-    /// Every entry the store holds, across this build's generation and
-    /// any older one a sweep has not yet reclaimed.
-    fn stored(&self) -> impl Iterator<Item = (DirEntry, Metadata)> + use<> {
-        let generations: Vec<PathBuf> = dir_entries(&self.store)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| e.path())
-            .collect();
-        entries_in(&self.store).chain(generations.into_iter().flat_map(|d| entries_in(&d)))
+        ownership(&self.root, exclusive, LOCK_WAIT).inspect_err(|error| {
+            if error.kind() == io::ErrorKind::TimedOut
+                && !self.blocked.swap(true, Ordering::Relaxed)
+            {
+                eprintln!("warning: cache disabled: {error}");
+            }
+        })
     }
 
     fn try_insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) -> io::Result<()> {
-        let mut tmp = NamedTempFile::with_suffix_in(".tmp", &self.root)?;
-        {
-            let mut buf = BufWriter::new(tmp.as_file_mut());
+        let _lock = self.lock(false)?;
+        self.root.replace(key.0.to_hex().as_str(), |file| {
+            let mut buf = BufWriter::new(file);
             postcard::to_io(value, &mut buf).map_err(io::Error::other)?;
-            buf.flush()?;
-        }
-        tmp.persist(self.path_for(key)).map_err(|e| e.error)?;
-        Ok(())
+            buf.flush()
+        })
     }
 
     /// True where a directory of `count` entries occupying `total` bytes
@@ -165,36 +248,31 @@ impl Cache {
         total <= self.max_size_bytes && count <= self.max_entries
     }
 
-    /// Removes every file in the cache directory and returns the
-    /// count and freed bytes, including any orphan sidecars or stray
-    /// files alongside the keyed entries.
+    /// Removes recognized entries and sidecars in owned generations,
+    /// naming in the report each generation another holder kept locked.
     ///
     /// # Errors
     ///
-    /// Returns the underlying IO error if the cache directory cannot
-    /// be read.
+    /// Returns the underlying IO error if the sweep fails.
     pub fn clean(&self) -> io::Result<CleanReport> {
-        let mut report = CleanReport::default();
-        for entry in fs_err::read_dir(&self.store)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                sweep_dir(&mut report, &path);
-                continue;
-            }
-            remove_into(&mut report, &entry);
-        }
-        fs_err::create_dir_all(&self.root)?;
-        Ok(report)
+        self.sweep(true)
     }
 
     /// Runs the LRU eviction pass to honor the configured size and
     /// entry-count caps, and returns what it removed. Each entry counts
     /// the blocks the filesystem allocated to it.
     pub fn compact(&self) -> CleanReport {
-        let mut report = self.prune_dead_generations();
-        let mut files: Vec<(SystemTime, u64, DirEntry)> = self
-            .entries()
+        let mut report = self.sweep(false).unwrap_or_else(|error| {
+            eprintln!("warning: cache eviction: {error}");
+            CleanReport::default()
+        });
+        for dir in &report.locked {
+            eprintln!("warning: cache eviction: {}: {HELD}", dir.display());
+        }
+        let Ok(_lock) = self.lock(true) else {
+            return report;
+        };
+        let mut files: Vec<_> = entries_in(&self.root)
             .map(|(e, m)| {
                 (
                     m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
@@ -213,7 +291,7 @@ impl Cache {
             if self.below_low_water(total, count) {
                 break;
             }
-            match fs_err::remove_file(entry.path()) {
+            match self.root.remove(&entry) {
                 Ok(()) => {
                     total = total.saturating_sub(bytes);
                     count -= 1;
@@ -228,21 +306,30 @@ impl Cache {
     /// Reports the cache directory's path, entry count, and byte total,
     /// plus the oldest and newest entry mtimes when any entry exists.
     pub fn info(&self) -> CacheInfo {
-        self.stored().fold(
-            CacheInfo {
-                path: self.store.clone(),
-                ..Default::default()
-            },
-            |mut acc, (_, m)| {
-                acc.entries += 1;
-                acc.bytes += on_disk(&m);
-                if let Ok(t) = m.modified() {
-                    acc.oldest_mtime = Some(acc.oldest_mtime.map_or(t, |o| o.min(t)));
-                    acc.newest_mtime = acc.newest_mtime.max(Some(t));
+        let mut info = CacheInfo {
+            path: self.store.path.clone(),
+            ..Default::default()
+        };
+        for (_, dir) in self.generations().into_iter().flatten() {
+            let _lock = match ownership(&dir, false, LOCK_WAIT) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::TimedOut {
+                        eprintln!("warning: cache info: {error}");
+                    }
+                    continue;
                 }
-                acc
-            },
-        )
+            };
+            for (_, m) in entries_in(&dir) {
+                info.entries += 1;
+                info.bytes += on_disk(&m);
+                if let Ok(t) = m.modified() {
+                    info.oldest_mtime = Some(info.oldest_mtime.map_or(t, |o| o.min(t)));
+                    info.newest_mtime = info.newest_mtime.max(Some(t));
+                }
+            }
+        }
+        info
     }
 
     /// Atomically writes `value` for `key` via a temporary sidecar and
@@ -266,7 +353,8 @@ impl Cache {
     /// bumping the entry's mtime where the recorded one has aged past
     /// [`MTIME_GRANULARITY`].
     pub fn lookup(&self, key: &CacheKey) -> Option<CacheEntry> {
-        let mut file = fs_err::File::open(self.path_for(key)).ok()?;
+        let _lock = self.lock(false).ok()?;
+        let mut file = self.root.file(key.0.to_hex().as_str()).ok()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
         let entry: CacheEntry = postcard::from_bytes(&bytes).ok()?;
@@ -294,9 +382,7 @@ impl Cache {
                 "no platform cache directory is available",
             )
         })?;
-        let root = store.join(generation());
-        fs_err::create_dir_all(&root)?;
-        Ok(Self::rooted(store, root))
+        Self::open_in(store)
     }
 
     /// True where `key` names bytes a write-back run of this generation
@@ -304,35 +390,116 @@ impl Cache {
     pub fn owns_output(&self, key: &CacheKey) -> bool {
         self.own_output
             .get_or_init(|| {
-                let Ok(bytes) = fs_err::read(self.own_output_path()) else {
-                    return FxHashSet::default();
-                };
+                let mut bytes = Vec::new();
+                if let Ok(_lock) = self.lock(false)
+                    && let Ok(mut file) = self.root.file(LEDGER)
+                {
+                    let _ = file.read_to_end(&mut bytes);
+                }
                 bytes.as_chunks::<32>().0.iter().copied().collect()
             })
             .contains(key.0.as_bytes())
     }
 
-    pub(super) fn path_for(&self, key: &CacheKey) -> PathBuf {
-        self.root.join(key.0.to_hex().as_str())
+    #[cfg(test)]
+    fn path_for(&self, key: &CacheKey) -> PathBuf {
+        self.root.path.join(key.0.to_hex().as_str())
     }
 
-    /// Marks `key`'s bytes as this run's own output, appended to the
-    /// generation's ledger. An oversized ledger is truncated first,
-    /// dropping its old markers.
+    /// A failed ledger write only loses an advisory marker.
     pub fn record_own_output(&self, key: &CacheKey) {
-        let path = self.own_output_path();
-        let oversized = fs_err::metadata(&path).is_ok_and(|meta| meta.len() > 1 << 20);
-        let mut open = fs_err::OpenOptions::new();
-        open.create(true);
-        if oversized {
-            open.write(true).truncate(true);
-        } else {
-            open.append(true);
+        let _ = self.append_marker(key);
+    }
+
+    fn append_marker(&self, key: &CacheKey) -> io::Result<()> {
+        // Lock a fresh handle to the stable marker for each worker. The
+        // ledger inode itself changes during rotation.
+        let _lock = self.lock(true)?;
+        let bytes = key.0.as_bytes();
+        match self.root.append(LEDGER) {
+            Ok(mut file) => {
+                let len = file.metadata()?.len();
+                if len < LEDGER_LIMIT && len.is_multiple_of(32) {
+                    return file.write_all(bytes);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-        if let Ok(mut file) = open.open(&path) {
-            let _ = file.write_all(key.0.as_bytes());
+        self.root.replace(LEDGER, |mut file| file.write_all(bytes))
+    }
+}
+
+/// Takes the lock on `file` and returns the handle holding it, failing
+/// with `TimedOut` where another holder outlasts `wait`.
+///
+/// A contended lock blocks on a thread of its own while the caller waits on
+/// the channel, and a lock granted past the deadline releases as its handle
+/// drops. A zero `wait` tries the lock once and starts no thread.
+fn acquire(file: File, exclusive: bool, wait: Duration) -> io::Result<File> {
+    let tried = if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    match tried {
+        Ok(()) => Ok(file),
+        Err(TryLockError::Error(error)) => locked(Err(error)).map(|()| file),
+        Err(TryLockError::WouldBlock) => {
+            let held = || io::Error::new(io::ErrorKind::TimedOut, HELD);
+            if wait.is_zero() {
+                return Err(held());
+            }
+            let (sender, receiver) = mpsc::sync_channel(1);
+            thread::Builder::new().spawn(move || {
+                let taken = if exclusive {
+                    file.lock()
+                } else {
+                    file.lock_shared()
+                };
+                let _ = sender.send(locked(taken).map(|()| file));
+            })?;
+            receiver.recv_timeout(wait).unwrap_or_else(|_| Err(held()))
         }
     }
+}
+
+/// Passes a lock call's result through, except where the filesystem
+/// supports no file locks, leaving the caller to run unlocked.
+fn locked(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(rustix::io::Errno::NOLCK.raw_os_error()) {
+            return Ok(());
+        }
+        match error.kind() {
+            io::ErrorKind::Unsupported => Ok(()),
+            _ => Err(error),
+        }
+    })
+}
+
+/// Locks the marker of `dir` and checks its signature, returning the
+/// handle that holds the lock. An exclusive lock opens the marker for
+/// writing, without which NFS on Linux refuses the lock.
+fn ownership(dir: &Directory, exclusive: bool, wait: Duration) -> io::Result<File> {
+    let file = if exclusive {
+        dir.read_write(MARKER)?
+    } else {
+        dir.file(MARKER)?
+    };
+    let mut file = acquire(file, exclusive, wait).map_err(|error| named(&dir.path, error))?;
+    let mut signature = [0; SIGNATURE.len()];
+    if file.metadata()?.len() != SIGNATURE.len() as u64
+        || file.read_exact(&mut signature).is_err()
+        || signature != SIGNATURE
+    {
+        return Err(io::Error::other(format!(
+            "unrecognized cache marker in {}",
+            dir.path.display()
+        )));
+    }
+    Ok(file)
 }
 
 fn cache_root() -> Option<PathBuf> {
@@ -341,30 +508,41 @@ fn cache_root() -> Option<PathBuf> {
         .or_else(|| dirs::cache_dir().map(|d| d.join("prose")))
 }
 
-/// Sweeps the entries under `dir` into `report` and removes the
-/// directory itself where the sweep left it empty.
-fn sweep_dir(report: &mut CleanReport, dir: &Path) {
-    report.absorb(sweep(dir));
-    let _ = fs_err::remove_dir(dir);
+fn entries_in(dir: &Directory) -> impl Iterator<Item = (String, Metadata)> {
+    dir.names().into_iter().flatten().filter_map(|name| {
+        if !hex(&name, 64) {
+            return None;
+        }
+        let metadata = dir.file(&name).ok()?.metadata().ok()?;
+        Some((name, metadata))
+    })
 }
 
-/// The entries directly under `dir`, none where it cannot be read.
-fn dir_entries(dir: &Path) -> impl Iterator<Item = DirEntry> + use<> {
-    fs_err::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
+fn hex(name: &str, len: usize) -> bool {
+    name.len() == len
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The entry files directly under `dir`, paired with their metadata.
-fn entries_in(dir: &Path) -> impl Iterator<Item = (DirEntry, Metadata)> + use<> {
-    dir_entries(dir)
-        .filter(|e| is_entry_file(&e.path()))
-        .filter_map(|e| e.metadata().ok().filter(Metadata::is_file).map(|m| (e, m)))
+/// True where `dir` has sat unmodified past [`GENERATION_GRACE`].
+fn idle(dir: &Directory) -> io::Result<bool> {
+    Ok(dir
+        .metadata()?
+        .modified()?
+        .elapsed()
+        .is_ok_and(|age| age >= GENERATION_GRACE))
 }
 
-fn is_entry_file(path: &Path) -> bool {
-    path.extension().is_none() && path.file_name().is_none_or(|name| name != "own-output")
+fn recognized(name: &str) -> bool {
+    name == LEDGER || hex(name, 64) || sidecar(name)
+}
+
+/// True where `name` is one a temporary file or directory takes.
+fn sidecar(name: &str) -> bool {
+    name.strip_prefix(".prose-")
+        .and_then(|s| s.strip_suffix(".tmp"))
+        .is_some_and(|s| hex(s, 16))
 }
 
 /// The level `cap` is driven down to once an eviction pass starts.
@@ -388,7 +566,7 @@ fn on_disk(metadata: &Metadata) -> u64 {
 
 /// True where `file`'s recorded mtime is older than
 /// [`MTIME_GRANULARITY`], or where the metadata read fails.
-fn stale(file: &fs_err::File, now: SystemTime) -> bool {
+fn stale(file: &File, now: SystemTime) -> bool {
     file.metadata()
         .ok()
         .and_then(|m| m.modified().ok())
@@ -396,26 +574,10 @@ fn stale(file: &fs_err::File, now: SystemTime) -> bool {
         .is_none_or(|age| age >= MTIME_GRANULARITY)
 }
 
-/// Removes every file directly under `dir`, reporting what went.
-fn sweep(dir: &Path) -> CleanReport {
-    let mut report = CleanReport::default();
-    for entry in dir_entries(dir) {
-        remove_into(&mut report, &entry);
-    }
-    report
-}
-
-/// Removes `entry`'s file, recording what it freed.
-fn remove_into(report: &mut CleanReport, entry: &DirEntry) {
-    let bytes = entry.metadata().as_ref().map_or(0, on_disk);
-    if fs_err::remove_file(entry.path()).is_ok() {
-        report.record(bytes);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use std::{path::Path, sync::Barrier, time::Instant};
     use tempfile::TempDir;
 
     use super::*;
@@ -474,9 +636,13 @@ mod tests {
     /// Writes a generation directory beside the cache's own, holding one
     /// entry-shaped file.
     fn generation_beside(cache: &Cache, name: &str) -> std::path::PathBuf {
-        let dir = cache.store.join(name);
+        let dir = cache.store.path.join(format!(
+            "prose-{}",
+            &blake3::hash(name.as_bytes()).to_hex()[..GENERATION_LEN]
+        ));
         fs_err::create_dir_all(&dir).expect("creates");
-        fs_err::write(dir.join("cafebabe"), b"an earlier build's entry").expect("writes");
+        fs_err::write(dir.join(MARKER), SIGNATURE).expect("marker");
+        fs_err::write(dir.join("a".repeat(64)), b"an earlier build's entry").expect("writes");
         dir
     }
 
@@ -496,6 +662,331 @@ mod tests {
                 unstable: entry.unstable.as_deref(),
             },
         );
+    }
+
+    #[test]
+    fn only_owned_generations_and_known_files_are_swept() {
+        let (_tmp, cache) = cached();
+        let other = generation_beside(&cache, "earlier");
+        let legacy = generation_beside(&cache, "legacy");
+        fs_err::remove_file(legacy.join(MARKER)).expect("unmark");
+        let foreign = generation_beside(&cache, "foreign");
+        fs_err::write(foreign.join(MARKER), "somebody else").expect("different signature");
+        let flat = cache.store.path.join("b".repeat(64));
+        fs_err::write(&flat, "unrelated").expect("flat file");
+
+        let mut preserved = vec![
+            flat,
+            legacy.join("a".repeat(64)),
+            foreign.join("a".repeat(64)),
+        ];
+        for dir in [&cache.root.path, &other, &cache.store.path] {
+            for name in [
+                "notes",
+                "notes.tmp",
+                ".prose-0.tmp",
+                "own-output.bak",
+                &"D".repeat(64),
+                &"a".repeat(63),
+            ] {
+                let path = dir.join(name);
+                fs_err::write(&path, "unrelated").expect("unrelated");
+                preserved.push(path);
+            }
+            let directory = dir.join("c".repeat(64));
+            fs_err::create_dir(&directory).expect("nested");
+            let nested = directory.join("unrelated.py");
+            fs_err::write(&nested, "unrelated").expect("nested file");
+            preserved.push(nested);
+        }
+        for dir in [&other, &legacy, &foreign] {
+            age(dir);
+        }
+        let orphan = cache.root.path.join(".prose-0123456789abcdef.tmp");
+        fs_err::write(&orphan, b"partial").expect("orphan");
+        cache.record_own_output(&key(b"data", CONFIG_A, rules()));
+        assert_eq!(cache.info().entries, 1);
+        assert_eq!(cache.compact().entries, 1);
+        assert_eq!(cache.clean().expect("clean").entries, 2);
+        assert!(!orphan.exists());
+        for path in preserved {
+            assert!(path.is_file(), "sweep removed {}", path.display());
+        }
+        assert_eq!(cache.clean().expect("second sweep").entries, 0);
+    }
+
+    #[test]
+    fn an_abandoned_staging_directory_is_swept_once_idle() {
+        let (_tmp, cache) = cached();
+        let staged = |nonce: char, files: &[&str]| {
+            let name = format!(".prose-{}.tmp", String::from(nonce).repeat(16));
+            let dir = cache.store.path.join(name);
+            fs_err::create_dir(&dir).expect("staging");
+            for file in files {
+                fs_err::write(dir.join(file), SIGNATURE).expect("writes");
+            }
+            dir
+        };
+        let bare = staged('1', &[]);
+        let marked = staged('2', &[MARKER]);
+        let occupied = staged('3', &[MARKER, "notes"]);
+        let live = staged('4', &[MARKER]);
+        for dir in [&bare, &marked, &occupied] {
+            age(dir);
+        }
+        cache.clean().expect("clean");
+        assert!(!bare.exists());
+        assert!(!marked.exists());
+        assert!(occupied.join(MARKER).is_file() && occupied.join("notes").is_file());
+        assert!(live.join(MARKER).is_file());
+    }
+
+    #[test]
+    fn two_cleanups_at_once_both_sweep_idle_staging_directories() {
+        let (_tmp, cache) = cached();
+        let staged: Vec<_> = (0..1000)
+            .map(|n| {
+                let dir = cache.store.path.join(format!(".prose-{n:016x}.tmp"));
+                fs_err::create_dir(&dir).expect("staging");
+                fs_err::write(dir.join(MARKER), SIGNATURE).expect("marker");
+                age(&dir);
+                dir
+            })
+            .collect();
+        let start = Barrier::new(2);
+        let clean = || {
+            start.wait();
+            cache.clean()
+        };
+        std::thread::scope(|scope| {
+            let other = scope.spawn(clean);
+            clean().expect("cleans");
+            other.join().expect("joins").expect("cleans beside");
+        });
+        assert!(staged.iter().all(|dir| !dir.exists()));
+    }
+
+    #[test]
+    fn a_preexisting_directory_cannot_be_adopted() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join(format!("prose-{}", generation()));
+        fs_err::create_dir(&root).expect("dir");
+        let file = root.join("a".repeat(64));
+        fs_err::write(&file, "mine").expect("file");
+        assert!(Cache::open_in(tmp.path().into()).is_err());
+        assert!(!root.join(MARKER).exists());
+        assert_eq!(fs_err::read(file).expect("file"), b"mine");
+    }
+
+    #[test]
+    fn an_empty_unmarked_generation_is_published_over() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join(format!("prose-{}", generation()));
+        fs_err::create_dir(&root).expect("dir");
+        Cache::open_in(tmp.path().into()).expect("opens the cache");
+        assert_eq!(fs_err::read(root.join(MARKER)).expect("marker"), SIGNATURE);
+    }
+
+    #[test]
+    fn a_filesystem_without_locks_is_no_lock_failure() {
+        assert!(locked(Err(io::ErrorKind::Unsupported.into())).is_ok());
+        #[cfg(unix)]
+        for errno in [
+            rustix::io::Errno::NOLCK,
+            rustix::io::Errno::NOSYS,
+            rustix::io::Errno::NOTSUP,
+        ] {
+            let error = io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(locked(Err(error)).is_ok(), "{errno:?}");
+        }
+        assert!(locked(Err(io::ErrorKind::Interrupted.into())).is_err());
+    }
+
+    #[test]
+    fn only_an_exclusive_lock_holds_the_marker_open_for_writing() {
+        let (_tmp, cache) = cached();
+        let resize = |exclusive| {
+            ownership(&cache.root, exclusive, LOCK_WAIT)
+                .expect("locks the marker")
+                .set_len(SIGNATURE.len() as u64)
+        };
+        assert!(resize(true).is_ok());
+        assert!(resize(false).is_err());
+    }
+
+    #[test]
+    fn a_filesystem_root_is_refused() {
+        let error = Cache::open_in(std::path::MAIN_SEPARATOR_STR.into()).expect_err("a root");
+        assert!(error.to_string().contains("unsafe cache root"), "{error}");
+    }
+
+    #[test]
+    fn a_marker_of_the_right_length_and_wrong_contents_is_refused() {
+        let (tmp, cache) = cached();
+        let marker = cache.root.path.join(MARKER);
+        let mut wrong = SIGNATURE.to_vec();
+        wrong[0] ^= 1;
+        fs_err::write(marker, wrong).expect("marker");
+        let error = Cache::open_in(tmp.path().join("cache")).expect_err("another marker");
+        assert!(
+            error.to_string().contains("unrecognized cache marker"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_lock_wait_that_runs_out_leaves_the_run_uncached() {
+        let (_tmp, cache) = cached();
+        let key = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &key, &entry("x = 1\n"));
+        let holder = ownership(&cache.root, true, LOCK_WAIT).expect("holds the lock");
+        assert!(cache.lookup(&key).is_none());
+        drop(holder);
+        assert!(cache.lookup(&key).is_none(), "the run reads again");
+        assert!(cache.path_for(&key).is_file());
+        ownership(&cache.root, true, LOCK_WAIT).expect("the late lock releases");
+    }
+
+    #[test]
+    fn an_eviction_pass_leaves_a_held_generation_without_waiting() {
+        let (_tmp, cache) = cached();
+        let held = generation_beside(&cache, "earlier");
+        age(&held);
+        let dir = Directory::open(held.clone()).expect("opens");
+        let _holder = ownership(&dir, true, LOCK_WAIT).expect("holds the lock");
+        let started = Instant::now();
+        assert_eq!(cache.compact().locked, [held]);
+        assert!(started.elapsed() < LOCK_WAIT);
+    }
+
+    #[test]
+    fn clean_reports_a_locked_generation_and_clears_the_rest() {
+        let (_tmp, cache) = cached();
+        insert(
+            &cache,
+            &key(b"x = 1\n", CONFIG_A, rules()),
+            &entry("x = 1\n"),
+        );
+        let held = generation_beside(&cache, "earlier");
+        let dir = Directory::open(held.clone()).expect("opens");
+        let _holder = ownership(&dir, true, LOCK_WAIT).expect("holds the lock");
+        let started = Instant::now();
+        let report = cache.clean().expect("cleans");
+        assert_eq!(report.entries, 1);
+        assert_eq!(report.locked, [held]);
+        assert!(started.elapsed() >= LOCK_WAIT);
+    }
+
+    #[test]
+    fn concurrent_first_opens_all_find_the_marker() {
+        let tmp = TempDir::new().expect("tempdir");
+        for round in 0..64 {
+            let store = tmp.path().join(round.to_string());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let opens: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            Cache::open_in(store.clone()).map(drop)
+                        })
+                    })
+                    .collect();
+                for open in opens {
+                    open.join().expect("thread").expect("opens the cache");
+                }
+            });
+            let names = Directory::open(store)
+                .expect("store")
+                .names()
+                .expect("names");
+            assert_eq!(names, [format!("prose-{}", generation())]);
+        }
+    }
+
+    #[test]
+    fn an_invalidated_marker_disables_an_open_generation() {
+        let (_tmp, cache) = cached();
+        let key = key(b"source", CONFIG_A, rules());
+        insert(&cache, &key, &entry("output"));
+        fs_err::write(cache.root.path.join(MARKER), b"prose-cache-v1\nextra").expect("invalidate");
+        assert!(cache.lookup(&key).is_none());
+        assert_eq!(cache.info().entries, 0);
+        assert_eq!(cache.clean().expect("clean").entries, 0);
+        assert_eq!(cache.with_max_size_mib(0).compact().entries, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_and_child_links_are_never_followed() {
+        use std::os::unix::fs::symlink;
+        let (tmp, cache) = cached();
+        let link = tmp.path().join("link");
+        symlink(&cache.store.path, &link).expect("root link");
+        assert!(Cache::open_in(link.join("")).is_err());
+        assert!(Cache::open_in(link).is_err());
+        assert!(Cache::open_in(PathBuf::from("/")).is_err());
+        assert!(Cache::open_in(dirs::home_dir().expect("home")).is_err());
+        let external = tmp.path().join("external");
+        fs_err::create_dir(&external).expect("external");
+        fs_err::write(external.join(MARKER), SIGNATURE).expect("marker");
+        let data = external.join("f".repeat(64));
+        fs_err::write(&data, "untouched").expect("seed");
+        symlink(&external, cache.store.path.join("prose-1234567890abcdef")).expect("dir link");
+        let marked = generation_beside(&cache, "marked");
+        fs_err::remove_file(marked.join(MARKER)).expect("unmark");
+        symlink(external.join(MARKER), marked.join(MARKER)).expect("marker link");
+        age(&external);
+        age(&marked);
+        let key = key(b"source", CONFIG_A, rules());
+        let links = [
+            cache.path_for(&key),
+            cache.root.path.join(LEDGER),
+            cache.root.path.join(".prose-0123456789abcdef.tmp"),
+        ];
+        for link in &links {
+            symlink(&data, link).expect("symlink");
+        }
+        insert(&cache, &key, &entry("output"));
+        cache.record_own_output(&key);
+        assert!(!cache.inserted());
+        assert!(cache.lookup(&key).is_none());
+        assert!(!cache.owns_output(&key));
+        assert_eq!(cache.info().entries, 0);
+        assert_eq!(cache.compact().entries, 0);
+        assert_eq!(cache.clean().expect("clean").entries, 0);
+        assert!(links.iter().all(|link| link.is_symlink()));
+        assert_eq!(fs_err::read(&data).expect("target"), b"untouched");
+    }
+
+    #[test]
+    fn ledger_rotation_keeps_all_concurrent_workers_on_the_new_file() {
+        use rayon::prelude::*;
+        let (_tmp, cache) = cached();
+        let ledger = cache.root.path.join(LEDGER);
+        fs_err::write(&ledger, vec![0; LEDGER_LIMIT as usize]).expect("fill ledger");
+        let old = File::open(&ledger).expect("old ledger");
+        let keys: Vec<_> = (0..128_u32)
+            .map(|i| key(&i.to_le_bytes(), CONFIG_A, rules()))
+            .collect();
+        keys.par_iter().for_each(|k| cache.record_own_output(k));
+        assert_eq!(old.metadata().expect("metadata").len(), LEDGER_LIMIT);
+        assert_eq!(fs_err::metadata(&ledger).expect("new file").len(), 128 * 32);
+        assert!(keys.iter().all(|k| cache.owns_output(k)));
+    }
+
+    #[test]
+    fn failed_publication_leaves_the_previous_file_and_no_temporary() {
+        let (_tmp, cache) = cached();
+        let file = cache.root.path.join(LEDGER);
+        fs_err::write(&file, "previous").expect("previous");
+        let result = cache.root.replace(LEDGER, |mut tmp| {
+            tmp.write_all(b"partial")?;
+            Err(io::Error::other("interrupted"))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs_err::read(&file).expect("previous"), b"previous");
+        assert_eq!(cache.root.names().expect("names").len(), 2);
     }
 
     #[test]
@@ -606,15 +1097,15 @@ mod tests {
     }
 
     #[test]
-    fn compact_removes_an_entry_left_directly_in_the_store() {
+    fn compact_leaves_an_entry_directly_in_the_store() {
         let (_tmp, cache) = cached();
-        let flat = cache.store.join("deadbeef");
+        let flat = cache.store.path.join("a".repeat(64));
         fs_err::write(&flat, b"a pre-generation entry").expect("writes");
 
         let report = cache.compact();
 
-        assert_eq!(report.entries, 1);
-        assert!(!flat.exists());
+        assert_eq!(report.entries, 0);
+        assert!(flat.exists());
     }
 
     #[test]
@@ -682,7 +1173,7 @@ mod tests {
     #[test]
     fn info_skips_tmp_sidecars() {
         let (_tmp, cache) = cached();
-        fs_err::write(cache.root.join("orphan.123.tmp"), b"in flight").expect("writes");
+        fs_err::write(cache.root.path.join("orphan.123.tmp"), b"in flight").expect("writes");
         let info = cache.info();
         assert_eq!(info.entries, 0);
         assert_eq!(info.bytes, 0);
@@ -706,7 +1197,7 @@ mod tests {
         let (_tmp, cache) = cached();
         let key = key(b"x = 1\n", CONFIG_A, rules());
         insert(&cache, &key, &entry("y = 1\n"));
-        let tmp_count = fs_err::read_dir(&cache.root)
+        let tmp_count = fs_err::read_dir(&cache.root.path)
             .expect("read_dir")
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|ext| ext == "tmp"))

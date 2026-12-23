@@ -69,19 +69,27 @@ function partition<T>(items: readonly T[], lanes: number): T[][] {
 function runLane(jobs: readonly RasterJob[]): Promise<readonly RenderedCard[]> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(WORKER_URL, { workerData: { jobs } })
-    worker.once('message', cards => {
-      void worker.terminate()
-      resolve(cards as RenderedCard[])
-    })
-    worker.once('error', error => {
-      void worker.terminate()
-      reject(error)
+    let settled = false
+    function finish(settle: () => void, exited = false) {
+      if (settled) return
+      settled = true
+      settle()
+      if (!exited) void worker.terminate()
+    }
+    worker.once('message', cards => finish(() => resolve(cards as RenderedCard[])))
+    worker.once('error', error => finish(() => reject(error)))
+    worker.once('exit', code => {
+      finish(() => reject(new Error(`Card worker exited with code ${code} without a result`)), true)
     })
   })
 }
 
 function rasterize(job: RasterJob): RenderedCard {
   // satori embeds every glyph as a vector path, so resvg needs no font lookup
-  const png = new Resvg(job.svg, { font: { loadSystemFonts: false } }).render().asPng()
-  return { key: job.key, outputPath: job.outputPath, png }
+  try {
+    const png = new Resvg(job.svg, { font: { loadSystemFonts: false } }).render().asPng()
+    return { key: job.key, outputPath: job.outputPath, png }
+  } catch (cause) {
+    throw new Error(`Could not render social card for ${job.outputPath}`, { cause })
+  }
 }
