@@ -2,18 +2,12 @@ amends "package://github.com/jdx/hk/releases/download/v1.58.1/hk@1.58.1#/Config.
 import "package://github.com/jdx/hk/releases/download/v1.58.1/hk@1.58.1#/Builtins.pkl"
 
 local recordings = List("site/public/readme/sandbox-light.gif", "site/public/readme/sandbox-dark.gif")
-local nameplate = "site/public/nameplate.svg"
 
 local checks = new Mapping<String, Step> {
     ["check-merge-conflict"] = Builtins.check_merge_conflict
     ["check-added-large-files"] = (Builtins.check_added_large_files) {
         allow_binary = true
-        exclude = recordings + List(nameplate)
-    }
-    ["check-nameplate-size"] = (Builtins.check_added_large_files) {
-        allow_binary = true
-        glob = nameplate
-        check = "hk util check-added-large-files --maxkb 700 {{ files }}"
+        exclude = recordings
     }
     ["check-recording-size"] = (Builtins.check_added_large_files) {
         allow_binary = true
