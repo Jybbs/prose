@@ -1954,6 +1954,7 @@ describe('PROJECT.confirms', () => {
     expect(read.calls).toStrictEqual([expect.stringContaining(`--branch 0.2.0 --commit ${HEAD} --event push`)])
   })
 
+  const dispatched = expect.stringContaining('--workflow deploy.yml --branch main --event workflow_dispatch')
   const unstarted = { for: 'the Deploy workflow to start', state: 'waiting' }
 
   it.each<[string, object[], object[], object]>([
@@ -1981,9 +1982,7 @@ describe('PROJECT.confirms', () => {
   ])('of the deploy %s', async (_, releases, deploys, verdict) => {
     const read = await confirmed('deploy-workflow', { 'deploy.yml': deploys, 'release.yml': releases })
     expect(read.verdict).toStrictEqual(verdict)
-    expect(read.calls.slice(1)).toStrictEqual(
-      releases.length ? [expect.stringContaining('--workflow deploy.yml --branch main --event workflow_dispatch')] : []
-    )
+    expect(read.calls.slice(1)).toStrictEqual(releases.map(() => dispatched))
   })
 
   it.each<[string, Answer, object]>([
