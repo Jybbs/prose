@@ -1981,6 +1981,9 @@ describe('PROJECT.confirms', () => {
   ])('of the deploy %s', async (_, releases, deploys, verdict) => {
     const read = await confirmed('deploy-workflow', { 'deploy.yml': deploys, 'release.yml': releases })
     expect(read.verdict).toStrictEqual(verdict)
+    expect(read.calls.slice(1)).toStrictEqual(
+      releases.length ? [expect.stringContaining('--workflow deploy.yml --branch main --event workflow_dispatch')] : []
+    )
   })
 
   it.each<[string, Answer, object]>([
