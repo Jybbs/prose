@@ -221,3 +221,25 @@ def test_affected_runs_what_a_file_naming_a_changed_path_reaches(
     )
 
     assert finished.stdout == f"{PYTEST} {modules}\n"
+
+
+@mark.parametrize(
+    ("changed", "modules"),
+    [
+        param(".github/scripts/release.ts", "", id = "release script"),
+        param("tests/scripts/release.test.ts", "", id = "suite"),
+        param("tests/scripts/common/github.ts", "", id = "suite helper")
+    ]
+)
+def test_affected_runs_vitest_and_hands_pytest_no_typescript(
+    affected : Callable[..., CompletedProcess],
+    changed  : str,
+    modules  : str
+):
+    """
+    Pins that a changed TypeScript file of the release scripts or their
+    suite runs `repo:vitest` alone.
+    """
+    finished = affected(changed, "edited", group="repo")
+
+    assert finished.stdout == f"mise run repo:vitest\n{modules}"
