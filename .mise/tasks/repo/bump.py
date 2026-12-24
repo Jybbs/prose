@@ -10,12 +10,12 @@ Moves `crate/Cargo.toml` and the `prose` entry of `Cargo.lock` to a later
 version, taking the part to raise or the version itself as its one argument.
 
 `patch` raises the last part, `minor` the middle one, and `major` the first,
-each zeroing the parts after it, so `0.11.0` moves to `0.11.1`, `0.12.0`,
-or `1.0.0`. An exact version is three numbers with no leading zeros, above
-the present one. Both files are rewritten through `tomlkit`, which keeps
-every other byte as it stood. Any other argument, a present version other
-than three dot-separated numbers, or a lockfile whose `prose` entry differs
-from the manifest, stops the task before either file is written.
+each zeroing the parts after it, so `0.11.0` moves to `0.11.1`, `0.12.0`, or
+`1.0.0`. An exact version is three numbers with no leading zeros, above the
+present one. Both files are rewritten through `tomlkit`, which keeps every
+other byte as it stood. Any other argument, a present version other than
+three dot-separated numbers, or a lockfile whose `prose` entry differs from
+the manifest, stops the task before either file is written.
 """
 
 from argparse import ArgumentParser
@@ -35,8 +35,9 @@ def bumped(step: str, version: str) -> str:
     raised by one with every part after it zeroed, or an exact version.
 
     Raises:
-        SystemExit: `version` is not three numbers, or `step` is neither a
-            part nor a version above it written without leading zeros.
+        SystemExit: `version` is not three numbers, or `step` is neither
+                    a part nor a version above it written without leading
+                    zeros.
     """
     if not (parts := fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)):
         raise SystemExit(f"{MANIFEST} carries {version}, not three numbers")

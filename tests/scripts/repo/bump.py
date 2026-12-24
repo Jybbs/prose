@@ -77,8 +77,8 @@ def test_main_moves_the_manifest_and_the_lock_entry(
     version     : str
 ):
     """
-    Pins that each part raises its own place and zeroes those after it, and
-    that an exact version is written as given, in the manifest's
+    Pins that each part raises its own place and zeroes those after it,
+    and that an exact version is written as given, in the manifest's
     `[package].version` and the lockfile's `prose` entry alone, keeping the
     manifest's aligned `=` and every other line.
     """
@@ -152,17 +152,8 @@ def test_main_writes_nothing_on_a_refused_input(
 @mark.parametrize(
     "argument",
     [
-        "0.11.0",
-        "0.10.9",
-        "0.11.01",
-        "00.12.0",
-        "v0.12.0",
-        "0.12",
-        "0.12.0.1",
-        "0.12.0-rc.1",
-        "0.12.0\n",
-        "next",
-        ""
+        "0.11.0", "0.10.9", "0.11.01", "00.12.0", "v0.12.0", "0.12",
+        "0.12.0.1", "0.12.0-rc.1", "0.12.0\n", "next", ""
     ]
 )
 def test_main_writes_nothing_on_a_refused_argument(
@@ -204,16 +195,16 @@ def test_main_moves_one_line_of_each_tracked_file_to_an_exact_version(
         path: (ROOT / path).read_text(encoding="utf-8")
         for path in ("Cargo.lock", "crate/Cargo.toml")
     }
-    old = from_toml(tracked["crate/Cargo.toml"])["package"]["version"]
+    old                 = from_toml(tracked["crate/Cargo.toml"])["package"]["version"]
     major, minor, patch = old.split(".")
-    new  = f"{major}.{minor}.{int(patch) + 1}"
-    tree = workdir(tracked)
+    new                 = f"{major}.{minor}.{int(patch) + 1}"
+    tree                = workdir(tracked)
     monkeypatch.setattr("sys.argv", ["bump", new])
 
     bump.main()
 
     for path, before in tracked.items():
-        after = (tree / path).read_text(encoding="utf-8")
+        after           = (tree / path).read_text(encoding="utf-8")
         [(left, right)] = [
             (left, right)
             for left, right in zip(before.splitlines(), after.splitlines(), strict=True)

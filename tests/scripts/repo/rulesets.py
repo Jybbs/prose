@@ -3,11 +3,11 @@ Pins the calls `repo:rulesets` sends to GitHub, the settings file it reads
 them from, and what it rejects before sending any.
 """
 
-from collections.abc   import Callable, Iterator
-from dataclasses       import FrozenInstanceError, fields, make_dataclass
-from functools         import reduce
-from json              import dumps, loads
-from pathlib           import Path
+from collections.abc import Callable, Iterator
+from dataclasses     import FrozenInstanceError, fields, make_dataclass
+from functools       import reduce
+from json            import dumps, loads
+from pathlib         import Path
 from pytest            import (
     CaptureFixture, MonkeyPatch, fixture, mark, param, raises
 )
@@ -293,8 +293,9 @@ def test_main_declared_prints_the_calls_and_rulesets_without_gh(
     tree     : Path
 ):
     """
-    Asserts that `--declared` prints every call and ruleset the tracked files
-    declare and starts no command, `fp` raising on one nothing registered.
+    Asserts that `--declared` prints every call and ruleset the tracked
+    files declare and starts no command, `fp` raising on one nothing
+    registered.
     """
     rulesets.main(["--declared"])
 
