@@ -72,7 +72,9 @@ const TASK = '.mise/tasks/repo/rulesets.py'
  */
 const holds = (live: unknown, declared: unknown): boolean =>
   declared !== null && typeof declared === 'object' && !Array.isArray(declared)
-    ? Object.entries(declared).every(([key, value]) => holds((live as Record<string, unknown> | undefined)?.[key], value))
+    ? Object.entries(declared).every(([key, value]) =>
+        holds((live as Record<string, unknown> | undefined)?.[key], value)
+      )
     : Bun.deepEquals(live, declared)
 
 /**
@@ -115,14 +117,14 @@ const rulesetProblems = async (gh: Gh, declared: Named[]) => {
   const listed = await jsonOf<{ id: number }[]>(gh, ['api', `${REPOSITORY}/rulesets?includes_parents=false`])
   const live = await Promise.all(listed.map(({ id }) => jsonOf<Named>(gh, ['api', `${REPOSITORY}/rulesets/${id}`])))
   return [
-    ...declared.flatMap((ruleset) => {
+    ...declared.flatMap(ruleset => {
       const found = live.find(({ name }) => name === ruleset.name)
       if (!found) return [`the ruleset ${ruleset.name} is not on GitHub`]
       const same = Object.entries(ruleset).every(([key, value]) => Bun.deepEquals(found[key as keyof Named], value))
       return same ? [] : [`the ruleset ${ruleset.name} on GitHub differs from ${RULESETS}`]
     }),
     ...live
-      .filter(({ name }) => !declared.some((ruleset) => ruleset.name === name))
+      .filter(({ name }) => !declared.some(ruleset => ruleset.name === name))
       .map(({ name }) => `the ruleset ${name} on GitHub is missing from ${RULESETS}`)
   ]
 }
@@ -137,12 +139,14 @@ const labelProblems = async (gh: Gh, root: string) => {
   const live = await jsonOf<(Label & Named)[]>(gh, args)
   return [
     ...Object.entries(registry.labels).flatMap(([name, { color, description }]) => {
-      const found = live.find((label) => label.name === name)
+      const found = live.find(label => label.name === name)
       if (!found) return [`the label ${name} is not on GitHub`]
       const same = found.color === color && found.description === description
       return same ? [] : [`the label ${name} on GitHub differs from ${LABELS}`]
     }),
-    ...live.filter(({ name }) => !(name in registry.labels)).map(({ name }) => `the label ${name} on GitHub is missing from ${LABELS}`)
+    ...live
+      .filter(({ name }) => !(name in registry.labels))
+      .map(({ name }) => `the label ${name} on GitHub is missing from ${LABELS}`)
   ]
 }
 
@@ -153,7 +157,11 @@ const labelProblems = async (gh: Gh, root: string) => {
 const driftOf = async (gh: Gh, root: string) => {
   const reading = answerOf(await $`${join(root, TASK)} --declared`.cwd(root).nothrow().quiet())
   const { calls, rulesets } = JSON.parse(outputOf(reading, [TASK, '--declared'])) as Declared
-  const found = await Promise.all([...calls.map((call) => callProblems(gh, call)), rulesetProblems(gh, rulesets), labelProblems(gh, root)])
+  const found = await Promise.all([
+    ...calls.map(call => callProblems(gh, call)),
+    rulesetProblems(gh, rulesets),
+    labelProblems(gh, root)
+  ])
   return found.flat()
 }
 
@@ -211,11 +219,11 @@ const deployVerdict = async (shipped: release.Shipped): Promise<release.Verdict>
   const started = await releaseRunOf(shipped)
   const dispatched = started
     ? (await runsOf(shipped.gh, 'deploy.yml', '--branch', 'main', '--event', 'workflow_dispatch')).filter(
-        (run) => run.createdAt >= started.createdAt
+        run => run.createdAt >= started.createdAt
       )
     : []
-  if (dispatched.some((run) => run.conclusion === 'success')) return { state: 'done' }
-  const going = dispatched.find((run) => run.status !== 'completed')
+  if (dispatched.some(run => run.conclusion === 'success')) return { state: 'done' }
+  const going = dispatched.find(run => run.status !== 'completed')
   if (going) return waitingOn('Deploy', going)
   const [latest] = dispatched
   if (!latest) return { for: 'the Deploy workflow to start', state: 'waiting' }
@@ -249,7 +257,7 @@ const installVerdict = async ({ run, version }: release.Shipped): Promise<releas
       : { state: 'failed', why: `the installed ${PACKAGE} prints ${printed} rather than prose ${version}` }
   }
   // `uv` wraps its report at the terminal's width, so the lines are joined first.
-  const report = stderr.replace(/[\s│╰─▶]+/g, ' ')
+  const report = stderr.replaceAll(/[\s│╰─▶]+/g, ' ')
   if (report.includes(`there is no version of ${pinned}`)) return { for: `PyPI to show ${pinned}`, state: 'waiting' }
   return { state: 'failed', why: `installing ${pinned} failed with ${stderr.trim()}` }
 }
@@ -263,15 +271,15 @@ export const PROJECT: release.Project = {
   repository: REPOSITORY,
   tagPrefix: '',
   versionForm: /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
-  versionIn: (manifest) => (Bun.TOML.parse(manifest) as { package: { version: string } }).package.version,
+  versionIn: manifest => (Bun.TOML.parse(manifest) as { package: { version: string } }).package.version,
 
   bump: {
     auto: true,
-    command: (next) => ['mise', 'run', 'bump', next],
+    command: next => ['mise', 'run', 'bump', next],
     label: '🗜️ build',
     template: '.github/PULL_REQUEST_TEMPLATE.md',
 
-    body: (next) =>
+    body: next =>
       [
         'The version `main` names has published, so the `🪻 Draft` workflow fails on every push. ' +
           `Moving the version to \`${next}\` lets it open the next draft.`,
@@ -282,9 +290,9 @@ export const PROJECT: release.Project = {
         '2. Change nothing else'
       ].join('\n'),
 
-    commit: (next) => `chore(build): bump version to ${next}`,
+    commit: next => `chore(build): bump version to ${next}`,
 
-    sections: (next) => ({
+    sections: next => ({
       'Quick Summary': `Numbers the next release \`${next}\`, so no change lands under a version already published.`,
       'Key Changes': `- Moves \`crate/Cargo.toml\` and the \`prose\` entry of \`Cargo.lock\` to \`${next}\``
     })
@@ -298,22 +306,22 @@ export const PROJECT: release.Project = {
     { pass: `The ${PACKAGE} wheel installs from PyPI and runs.`, step: 'install', verdict: installVerdict }
   ],
 
-  lineOf: (version) => {
+  lineOf: version => {
     const [major, minor, patch] = partsOf(version)
     return patch === 0 ? `${major}.${minor}` : undefined
   },
 
-  nextLineOf: (version) => {
+  nextLineOf: version => {
     const [major, minor] = partsOf(version)
     return `${major}.${minor + 1}`
   },
 
   // A published release that a later one followed is finished, so only the newest is read.
-  releases: async (gh) => {
+  releases: async gh => {
     const args = ['api', '--paginate', '--slurp', `${REPOSITORY}/releases`]
     const listed = (await jsonOf<release.ListedRelease[][]>(gh, args)).flat()
-    const newest = listed.find((each) => !each.draft)
-    return listed.filter((each) => each.draft || each === newest)
+    const newest = listed.find(each => !each.draft)
+    return listed.filter(each => each.draft || each === newest)
   }
 }
 

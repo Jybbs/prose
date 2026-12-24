@@ -70,6 +70,16 @@
         "**/tests/site/shared/paths.test.ts"
       ],
       "rules" : { "unicorn/no-useless-undefined": ["error", { "checkArguments": false }] }
+    },
+    {
+      "files" : ["**/.github/scripts/release.ts"],
+      "rules" : {
+        "no-shadow"                         : "off",
+        "require-await"                     : "off",
+        "unicorn/explicit-length-check"     : "off",
+        "unicorn/no-useless-undefined"      : "off",
+        "unicorn/prefer-string-replace-all" : "off"
+      }
     }
   ]
 }
