@@ -749,8 +749,9 @@ class Release {
 
   /**
    * Finds the release this run is about, which is a published one whose
-   * milestone is still open, or else the one published at the commit `--publish`
-   * names, or else the version the manifest names on the release branch.
+   * milestone is still open, or else one published at the commit `--publish`
+   * names where the release branch has moved from it, or else the version the
+   * manifest names on the release branch.
    */
   private async find(): Promise<Found> {
     const [releases, head, milestones] = await Promise.all([
@@ -759,6 +760,7 @@ class Release {
       this.milestones()
     ])
     const named = await this.versionAt(head)
+    const { publish } = this.options
     const { tagPrefix } = this.project
     const versionOf = (tag: string) => tag.slice(tagPrefix.length)
     const shipped = releases.filter(release => !release.draft && release.tag_name.startsWith(tagPrefix))
@@ -768,7 +770,7 @@ class Release {
         const line = this.project.lineOf(versionOf(tag_name))
         return milestones.some(({ state, title }) => state === 'open' && title === line)
       }) ??
-      shipped.find(release => release.target_commitish === this.options.publish) ??
+      (publish && publish !== head ? await this.shippedAt(publish, shipped) : undefined) ??
       current
     if (!published) return { head, named, version: named }
     const { tag_name, target_commitish: target } = published
@@ -1519,6 +1521,19 @@ class Release {
     const args = ['api', '--method', method, `${this.project.repository}/${path}`, '--input', '-']
     const answer = await this.called(args, JSON.stringify(body))
     return JSON.parse(outputOf(answer, ['gh', ...args])) as T
+  }
+
+  /**
+   * The one of `shipped` published at `commit`, which its tag names where it was
+   * published at a branch.
+   */
+  private async shippedAt(commit: string, shipped: ListedRelease[]) {
+    for (const release of shipped) {
+      const version = release.tag_name.slice(this.project.tagPrefix.length)
+      if (!this.project.versionForm.test(version)) continue
+      const target = release.target_commitish
+      if ((SHA.test(target) ? target : await this.commitOf(version)) === commit) return release
+    }
   }
 
   private skipConfirms() {

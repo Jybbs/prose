@@ -640,6 +640,26 @@ it.each<[string, string, string]>([
   ])
 })
 
+it.each(['0.1.0', '0.2.0-rc.1', 'dataset-7'])(
+  'publishes beside the release %s at the commit being released',
+  async tag => {
+    const world = worldOf()
+    world.releases.push({ ...draftOf(tag), draft: false, target_commitish: HEAD })
+    world.tags[tag] = { sha: HEAD, type: 'commit' }
+    const { code } = await released(world)
+    expect([code, world.writes]).toStrictEqual([0, [PUBLISHED, CLOSED]])
+  }
+)
+
+it('passes over a tag naming no version at an approved commit main has moved past', async () => {
+  const world = worldOf()
+  world.releases.push({ ...draftOf('dataset-7'), draft: false, target_commitish: HEAD })
+  world.tags['dataset-7'] = { sha: HEAD, type: 'commit' }
+  const args = await approvalOf(world)
+  world.head = MOVED
+  expect([(await run(world, args)).code, world.writes]).toStrictEqual([12, []])
+})
+
 it('asks before closing the milestone of a release published by hand', async () => {
   const world = worldOf()
   publishByHand(world)
@@ -1115,13 +1135,16 @@ it('links the run a step waits for, while watching it and on the line it stops o
   ])
 })
 
-it('finishes the steps of a release the release branch has moved past', async () => {
+it.each<[string, (world: World) => ReturnType<typeof run>]>([
+  ['the task', released],
+  ['hand', world => (publishByHand(world), run(world))]
+])('finishes the steps of a release by %s the release branch has moved past', async (_, publish) => {
   const world = worldOf()
   world.releases = [draftOf('0.2.1')]
   world.version = '0.2.1'
   const verdicts: Record<string, release.Verdict> = { attested: awaited }
   world.project = { confirms: confirmsOf(verdicts) }
-  const waiting = await released(world)
+  const waiting = await publish(world)
   world.releases.push(draftOf('0.2.2'))
   Object.assign(world, { head: MOVED, version: '0.2.2' })
   const named = /mise release (.+)\.$/.exec(waiting.last.say)![1]!.replace('<version>', '0.2.2').split(' ')
@@ -1130,6 +1153,32 @@ it('finishes the steps of a release the release branch has moved past', async ()
   verdicts.attested = done
   const { code, last } = await run(world, named)
   expect([code, last.say]).toStrictEqual([0, '0.2.1 is released. To release 0.2.2, run mise release.'])
+})
+
+it.each<[string, string, World['tags'], number, string]>([
+  [
+    'its tag',
+    'main',
+    { '0.2.1': { sha: HEAD, type: 'commit' } },
+    0,
+    '0.2.1 is released. To finish 0.2.2, which is released too, run mise release.'
+  ],
+  [
+    'its target while its tag is unread',
+    HEAD,
+    {},
+    75,
+    `The tag 0.2.1 can't be read yet, so run again. 0.2.1 is released: finish with mise release --publish ${HEAD}.`
+  ]
+])('finds a release behind a later one by %s', async (_, target, tags, exit, say) => {
+  const world = worldOf()
+  const later = { ...draftOf('0.2.2'), draft: false }
+  world.releases = [later, { ...draftOf('0.2.1'), draft: false, target_commitish: target }]
+  world.tags = { '0.2.2': { sha: MOVED, type: 'commit' }, ...tags }
+  world.project = { releases: () => Promise.resolve(world.releases) }
+  Object.assign(world, { head: MOVED, version: '0.2.2' })
+  const { code, last } = await run(world, ['--publish', HEAD])
+  expect([code, last.say, world.writes]).toStrictEqual([exit, say, []])
 })
 
 it('names the command finishing an earlier release that holds an open item', async () => {
@@ -1785,6 +1834,23 @@ describe('PROJECT', () => {
     )
   })
 
+  it('requires the manifest and the lockfile moved and nothing else', () => {
+    expect(PROJECT.bump.body('0.2.1').split('\n').slice(1)).toStrictEqual([
+      '',
+      '### Requirements',
+      '',
+      '1. Move `[package].version` in `crate/Cargo.toml`, then the `prose` entry of `Cargo.lock`, to `0.2.1`',
+      '2. Change nothing else'
+    ])
+  })
+
+  it('fills the sections of the pull request template', () => {
+    expect(PROJECT.bump.sections('0.2.1')).toStrictEqual({
+      'Key Changes': '- Moves `crate/Cargo.toml` and the `prose` entry of `Cargo.lock` to `0.2.1`',
+      'Quick Summary': 'Numbers the next release `0.2.1`, so no change lands under a version already published.'
+    })
+  })
+
   it('reads the version the tracked manifest names', async () => {
     const manifest = await Bun.file(join(ROOT, PROJECT.manifest)).text()
     expect(PROJECT.versionIn(manifest)).toMatch(PROJECT.versionForm)
@@ -1870,7 +1936,11 @@ const WAITING = { runId: 7, state: 'waiting', url: 'https://github.com/runs/7' }
 
 describe('PROJECT.confirms', () => {
   it('confirms the workflows before the install', () => {
-    expect(PROJECT.confirms.map(each => each.step)).toStrictEqual(['release-workflow', 'deploy-workflow', 'install'])
+    expect(PROJECT.confirms.map(({ pass, step }) => [step, pass])).toStrictEqual([
+      ['release-workflow', 'The Release workflow published the wheels.'],
+      ['deploy-workflow', 'The Deploy workflow rebuilt the docs site.'],
+      ['install', 'The prose-formatter wheel installs from PyPI and runs.']
+    ])
   })
 
   it.each<[string, object[], object]>([
@@ -1933,7 +2003,10 @@ describe('PROJECT.confirms', () => {
   ])('reads an install that %s', async (_, ran, verdict) => {
     const read = await confirmed('install', {}, ran)
     expect(read.verdict).toStrictEqual(verdict)
-    expect(read.calls).toStrictEqual([expect.stringContaining('--from prose-formatter==0.2.0 prose --version')])
+    expect(read.calls).toStrictEqual([
+      'uv tool run --no-config --no-cache --isolated --default-index https://pypi.org/simple ' +
+        '--from prose-formatter==0.2.0 prose --version'
+    ])
   })
 })
 
@@ -1996,6 +2069,12 @@ const answering = (live: Live, endpoint: string, changed: object) => {
 }
 
 describe('PROJECT.checks', () => {
+  it('says what a clean settings check shows', () => {
+    expect(PROJECT.checks.map(({ pass, step }) => [step, pass])).toStrictEqual([
+      ['settings', 'GitHub matches the tracked settings and labels.']
+    ])
+  })
+
   it('finds no drift where GitHub matches, and only reads', async () => {
     const { calls, problems } = await driftOf(await matching())
     expect(problems).toStrictEqual([])
