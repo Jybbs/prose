@@ -93,5 +93,11 @@ lto           = false
 strip         = "debuginfo"
 
 [profile.wheel]
-inherits = "release"
-lto      = false
+codegen-units = 256
+inherits      = "release"
+lto           = "off"
+opt-level     = 1
+
+[profile.wheel.package]
+ruff_python_ast    = { codegen-units = 256 }
+ruff_python_parser = { codegen-units = 256 }

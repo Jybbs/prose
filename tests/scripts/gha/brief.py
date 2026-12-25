@@ -197,7 +197,7 @@ def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
     steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
     args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
     assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
-    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] is False
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] == "off"
 
 
 def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
