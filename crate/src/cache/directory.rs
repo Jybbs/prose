@@ -79,23 +79,33 @@ impl Directory {
     }
 
     pub(super) fn names(&self) -> io::Result<Vec<String>> {
+        Ok(self.stamped()?.into_iter().map(|(name, _)| name).collect())
+    }
+
+    /// Lists each child's name beside the [`stamp`] the listing itself
+    /// carries, opening no child.
+    pub(super) fn stamped(&self) -> io::Result<Vec<(String, u64)>> {
         #[cfg(unix)]
         {
-            let mut names = Vec::new();
+            let mut children = Vec::new();
             for entry in fs::Dir::read_from(&self.handle)? {
                 let entry = entry?;
                 let name = entry.file_name().to_bytes();
                 if name != b"." && name != b".." {
-                    names.push(String::from_utf8_lossy(name).into_owned());
+                    children.push((String::from_utf8_lossy(name).into_owned(), entry.ino()));
                 }
             }
-            Ok(names)
+            Ok(children)
         }
         #[cfg(not(unix))]
         {
             check_directory(&self.path)?;
             fs_err::read_dir(&self.path)?
-                .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+                .map(|entry| {
+                    let entry = entry?;
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    Ok((name, stamp(&entry.metadata()?)))
+                })
                 .collect()
         }
     }
@@ -190,16 +200,20 @@ impl Directory {
         result
     }
 
-    /// Publish only completed files. An existing child must itself be
-    /// an ordinary file, including when it occupies a valid key's name.
-    pub(super) fn replace(
+    /// Publish only completed files, returning what `write` does. An
+    /// existing child must itself be an ordinary file, including when it
+    /// occupies a valid key's name.
+    pub(super) fn replace<T>(
         &self,
         name: &str,
-        write: impl FnOnce(File) -> io::Result<()>,
-    ) -> io::Result<()> {
+        write: impl FnOnce(File) -> io::Result<T>,
+    ) -> io::Result<T> {
         let temp = temporary(name);
         let file = self.create(&temp)?;
-        let result = write(file).and_then(|()| self.rename(&temp, name));
+        let result = write(file).and_then(|written| {
+            self.rename(&temp, name)?;
+            Ok(written)
+        });
         if result.is_err() {
             let _ = self.remove(&temp);
         }
@@ -263,6 +277,16 @@ pub(super) fn check_directory(path: &Path) -> io::Result<Metadata> {
 pub(super) fn named(path: &Path, error: impl Into<io::Error>) -> io::Error {
     let error = error.into();
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+/// The number that tells a file apart from one renamed over it, which a
+/// directory listing carries beside the name. It is the inode on Unix and
+/// the length elsewhere.
+pub(super) fn stamp(meta: &Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::ino(meta);
+    #[cfg(not(unix))]
+    meta.len()
 }
 
 /// A fresh sidecar name for a write that lands at `name`.

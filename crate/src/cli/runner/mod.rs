@@ -159,11 +159,11 @@ impl RunSetup {
         self.cache.as_ref().filter(|_| pass.caches())
     }
 
-    /// Enforces the cache's caps where the run inserted at least one
-    /// entry.
-    fn compact_after(&self, pass: Pass) {
-        if let Some(cache) = self.cache_for(pass).filter(|c| c.inserted()) {
-            cache.compact();
+    /// Closes the cache a `pass` run wrote to, whether the run finished or
+    /// stopped on an error.
+    fn close_cache(&self, pass: Pass) {
+        if let Some(cache) = self.cache_for(pass) {
+            cache.close();
         }
     }
 
@@ -205,17 +205,17 @@ impl RunSetup {
             write.flush().context("flushing stdout")?;
             Ok(outcomes)
         });
-        self.compact_after(pass);
+        self.close_cache(pass);
         outcomes
     }
 
     /// Walks `paths` under `pass`, committing each rewrite to disk where
-    /// the pass writes back, then enforcing the cache's caps.
+    /// the pass writes back, then closing the cache.
     fn walked(&self, paths: &[PathBuf], pass: Pass) -> Vec<FileOutcome> {
         let outcomes = process_paths(paths, pass, |path, source_type| {
             process_path(path, source_type, self, pass)
         });
-        self.compact_after(pass);
+        self.close_cache(pass);
         outcomes
     }
 }
@@ -437,6 +437,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        cache::CacheKeyPrefix,
         diagnostics::Severity,
         rules::RuleId,
         source::Source,
@@ -490,7 +491,7 @@ mod tests {
     #[rstest]
     #[case::write(true, "writing stdout")]
     #[case::flush(false, "flushing stdout")]
-    fn stream_compacts_after_failure_and_returns_the_first_error(
+    fn stream_closes_the_cache_after_failure_and_returns_the_first_error(
         #[case] fail_write: bool,
         #[case] context: &str,
     ) {
@@ -511,14 +512,26 @@ mod tests {
         let pass = Pass::Diagnose { validate: false };
         let mut setup =
             RunSetup::new(&RuleFilter::default(), true, pass.anchor(), false).expect("setup");
-        setup.cache = Some(Cache::in_store(tmp.path().join("cache")).with_max_size_mib(0));
+        let store = tmp.path().join("cache");
+        setup.cache = Some(Cache::in_store(store.clone()).with_max_size_mib(0));
+        let marked = CacheKeyPrefix::new("", [], pass.anchor()).key_for(
+            "a.py",
+            UNALIGNED.as_bytes(),
+            PySourceType::Python,
+        );
+        let render = |_: &FileOutcome| {
+            let cache = setup.cache.as_ref().expect("cache");
+            cache.record_own_output(&marked);
+            Ok(vec![1])
+        };
         let error = setup
-            .streamed(&[file], pass, None, |_| Ok(vec![1]), Broken(fail_write))
+            .streamed(&[file], pass, None, render, Broken(fail_write))
             .expect_err("fails");
         assert_eq!(error.to_string(), context);
         let cache = setup.cache.expect("cache");
         assert!(cache.inserted());
         assert_eq!(cache.info().entries, 0);
+        assert!(Cache::in_store(store).owns_output(&marked));
     }
 
     fn check_args(paths: Vec<PathBuf>, stdin: bool) -> CheckArgs {
