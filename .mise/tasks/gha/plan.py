@@ -7,13 +7,15 @@
 """
 Plans a workflow run, emitting the matrix its jobs fan out over.
 
-Bare, plans a wheel run. On a tag run, exits nonzero with an
-`::error::` unless `crate/Cargo.toml` carries the tag's version. Reads
-`.github/scripts/platforms.toml`, keeps the entries that carry a `runner`
-(every wheel row does, the sdist row does not), drops the fields no matrix
-row consumes (`label`, `pattern`, `smoke`), and emits `matrix=<json>`
-plus `smoke=wheels-<name>`, naming the artifact the release validate job
-installs.
+Bare, plans a wheel run, emitting `wheels=false` where `alters_wheels` finds
+a pull request can change no wheel and `wheels=true` otherwise, reading
+`GITHUB_EVENT_NAME`, plus `PARENT` on a pull request. On a tag run, exits
+nonzero with an `::error::` unless `crate/Cargo.toml` carries the tag's
+version. Reads `.github/scripts/platforms.toml`, keeps the entries that
+carry a `runner` (every wheel row does, the sdist row does not), drops
+the fields no matrix row consumes (`label`, `pattern`, `smoke`), and emits
+`matrix=<json>` plus `smoke=wheels-<name>`, naming the artifact the release
+validate job installs.
 
 With `corpus`, plans the subset probe. Reads `GITHUB_EVENT_NAME`, plus
 `PARENT` on a pull request alone. The full probe is one row per rule
@@ -36,6 +38,23 @@ from subprocess import check_output, run
 from sys        import argv
 from tomllib    import loads
 from yaml       import BaseLoader, load
+
+
+def alters_wheels() -> bool:
+    """
+    Checks whether the run can change a wheel. Every event other than a
+    pull request can. A pull request can where it changes a file the release
+    workflow's trigger selects beside the mise config and lockfile, or
+    changes what `pins` reads from those two.
+    """
+    if environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return True
+
+    text    = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+    filters = load(text, Loader=BaseLoader)["on"]["pull_request"]["paths"]
+    held    = [p for p in changed() if any(fnmatch(p, glob) for glob in filters)]
+    merged  = pins("HEAD")
+    return any(p not in merged for p in held) or merged != pins(environ["PARENT"])
 
 
 def badges() -> dict[str, tuple[str, str]]:
@@ -134,6 +153,32 @@ def matrix(rows: list[dict]) -> str:
     return f"matrix={dumps({'include': rows}, ensure_ascii=False)}"
 
 
+def pins(ref: str) -> dict[str, dict]:
+    """
+    Reads what a wheel build takes from the mise config and lockfile at
+    `ref`, meaning the pin of each tool the build installs or runs, and the
+    config's `[env]`, `[settings]`, `[tool_config]`, and `min_version`.
+
+    Returns:
+        Each file's share, keyed by its path.
+    """
+    config, lock = ".mise/config.toml", ".mise/mise.lock"
+    tools        = ("maturin", "mr-boxington", "python", "rust", "uv")
+    read         = {
+        path: loads(check_output(["git", "show", f"{ref}:{path}"], encoding="utf-8"))
+        for path in (config, lock)
+    }
+    return {
+        config : {
+            **{key: read[config].get(key) for key in (
+                "env", "min_version", "settings", "tool_config"
+            )},
+            "tools": {name: read[config]["tools"].get(name) for name in tools}
+        },
+        lock   : {name: read[lock]["tools"].get(name) for name in tools}
+    }
+
+
 def registry() -> dict[str, str]:
     """
     Maps each rule module directory to its slug, the directory's name with
@@ -203,7 +248,7 @@ def wheels():
     ]
     smoke = next(p["name"] for p in platforms if p.get("smoke"))
 
-    emit(matrix(include), f"smoke=wheels-{smoke}")
+    emit(matrix(include), f"smoke=wheels-{smoke}", f"wheels={dumps(alters_wheels())}")
 
 
 if __name__ == "__main__":

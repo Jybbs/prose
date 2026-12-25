@@ -28,6 +28,7 @@ WASM = [*SUITE, "cargo nextest run --locked --package prose_wasm"]
         param("tests/rust/fixtures/case/input.py", SUITE, id = "fixture"),
         param("tools/bench/src/lib.rs", SUITE, id = "nested member"),
         param("vendor/annotate-snippets/src/lib.rs", SUITE, id = "vendored crate"),
+        param("vendor/patched/src/lib.rs", WASM, id = "excluded path dependency"),
         param("tools/core/src/lib.rs", WASM, id = "member reached through crate"),
         param("wasm/src/lib.rs", WASM, id = "wasm")
     ]

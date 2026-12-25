@@ -1,6 +1,5 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "pack"
-#MISE depends     = ["site:bake"]
 #MISE description = "Smoke-test the optimized module and bindings before replacing the published directory"
 #MISE outputs     = [
 #MISE   "site/public/wasm/prose_wasm.d.ts",
@@ -9,8 +8,11 @@
 #MISE   "site/public/wasm/prose_wasm_bg.wasm.d.ts"
 #MISE ]
 #MISE sources     = ["@group:wasm"]
+#MISE wait_for    = ["site:bake"]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/wasm.bash"
+
+mise run site:bake
 
 out=site/public/wasm
 mkdir -p .cache/wasm

@@ -1,5 +1,5 @@
 name        : Prune caches
-description : Provision uv from `.mise/mise.lock` without the mise archive, then delete every cache entry but the newest under each key prefix, for a job granted write access to `actions`.
+description : Provision uv from `.mise/mise.lock` without the mise archive, then delete every cache entry but the newest under each key prefix, and every read-only `mbx` entry, for a job granted write access to `actions`.
 
 runs:
   using: composite

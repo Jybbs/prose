@@ -459,6 +459,23 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_the_axe_shares_cover_every_page():
+    """
+    Asserts that the `sweep` rows of `deploy.yml` name each share of the
+    built pages once and hand it to the audit, so no page goes unread, and
+    that only the second row narrows the run to the audit, so the first
+    still runs every other browser suite.
+    """
+    sweep  = JOBS["sweep"]
+    rows   = sweep["strategy"]["matrix"]["include"]
+    shares = [row["share"] for row in rows]
+    audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
+    assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
+    assert [row.get("files") for row in rows] == [None, "pages/axe.test"]
+    assert audit["env"]["FILES"] == "${{ matrix.files }}"
+    assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
+
+
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
@@ -484,20 +501,6 @@ def test_the_preview_waits_on_press_alone():
     Asserts that the pull request preview reads only the pressed bundle.
     """
     assert JOBS["preview"]["needs"] == "press"
-
-
-def test_the_settle_row_proves_under_the_probe_profile():
-    """
-    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
-    for a row carrying `probe`, and that the settle row carries it.
-    """
-    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
-    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
-    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
-    assert run["env"]["PROSE_PROOF_PROFILE"] == (
-        "${{ matrix.probe == 'true' && 'probe' || '' }}"
-    )
-    assert rows["rust:proof settle"]["probe"] == "true"
 
 
 @mark.usefixtures("gate")
@@ -587,15 +590,24 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
-def test_the_site_build_reads_github_with_the_workflow_token():
+def test_the_prune_runs_after_a_failed_check_row():
     """
-    Asserts that the Deploy step building the site passes the workflow token
-    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
+    Asserts that the `deploy.yml` prune runs unless the run was cancelled,
+    so the entries a run saved are pruned even where a check row or the site
+    build failed.
     """
-    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
-    assert steps["Build the site and check internal links"]["env"] == {
-        "GITHUB_TOKEN": "${{ github.token }}"
-    }
+    assert JOBS["prune"]["if"].startswith(
+        "${{ !cancelled() && github.event_name != 'pull_request' && "
+    )
+
+
+def test_the_prune_waits_on_every_job_that_saves_a_cache():
+    """
+    Asserts that the `deploy.yml` prune starts once the check rows and
+    the site build have saved their entries, which supersede the ones it
+    deletes.
+    """
+    assert set(JOBS["prune"]["needs"]) == {"checks", "press"}
 
 
 @mark.parametrize("action", ["provision-cargo", "provision-uv"])
@@ -607,6 +619,42 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     steps  = load(f".github/actions/{action}/action.yml")["runs"]["steps"]
     doctor = [step for step in steps if step.get("run") == "mise doctor project"]
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
+
+
+def test_the_settle_row_proves_under_the_probe_profile():
+    """
+    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
+    for a row carrying `probe`, and that the settle row carries it.
+    """
+    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
+    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
+    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
+    assert run["env"]["PROSE_PROOF_PROFILE"] == (
+        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    )
+    assert rows["rust:proof settle"]["probe"] == "true"
+
+
+def test_the_site_build_reads_github_with_the_workflow_token():
+    """
+    Asserts that the Deploy step building the site passes the workflow token
+    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
+    """
+    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
+    assert steps["Build the site and check internal links"]["env"] == {
+        "GITHUB_TOKEN": "${{ github.token }}"
+    }
+
+
+@mark.parametrize("job", ["build", "gate", "sdist"])
+def test_a_release_plan_with_no_wheel_skips_the_builds_and_the_gate(job: str):
+    """
+    Asserts that the wheel builds, the sdist, and the gate each skip where
+    `gha:plan` emits `wheels=false`, which the `plan` job hands on.
+    """
+    assert "plan" in RELEASE[job]["needs"]
+    assert "needs.plan.outputs.wheels != 'false' &&" in RELEASE[job]["if"]
+    assert RELEASE["plan"]["outputs"]["wheels"] == "${{ steps.matrix.outputs.wheels }}"
 
 
 def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact():
