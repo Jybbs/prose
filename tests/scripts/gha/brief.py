@@ -462,12 +462,17 @@ def test_the_draft_summary_names_each_outcome(
 def test_the_axe_shares_cover_every_page():
     """
     Asserts that the `sweep` rows of `deploy.yml` name each share of the
-    built pages once and hand it to the audit, so no page goes unread.
+    built pages once and hand it to the audit, so no page goes unread, and
+    that only the second row narrows the run to the audit, so the first
+    still runs every other browser suite.
     """
     sweep  = JOBS["sweep"]
-    shares = [row["share"] for row in sweep["strategy"]["matrix"]["include"]]
+    rows   = sweep["strategy"]["matrix"]["include"]
+    shares = [row["share"] for row in rows]
     audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
     assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
+    assert [row.get("files") for row in rows] == [None, "pages/axe.test"]
+    assert audit["env"]["FILES"] == "${{ matrix.files }}"
     assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
 
 
