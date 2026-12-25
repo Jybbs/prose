@@ -126,14 +126,22 @@ def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     assert URL in summary
 
 
-def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+def test_a_published_wheel_keeps_its_optimization_settings():
     """
-    Asserts that a run where neither publishing job succeeded fails at the
-    Publish stage.
+    Asserts that the `release` profile a published wheel builds under
+    keeps fat link-time optimization, its codegen units, and the default
+    optimization level of a release build.
     """
-    code, summary = gate(deploy="skipped", preview="skipped")
-    assert code == 1
-    assert "Publish failed" in summary
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["release"] == {
+        "codegen-units" : 16,
+        "lto"           : "fat",
+        "package"       : {
+            "ruff_python_ast"    : {"codegen-units": 1},
+            "ruff_python_parser" : {"codegen-units": 1}
+        },
+        "panic"         : "abort",
+        "strip"         : "symbols"
+    }
 
 
 @mark.parametrize("result", ["cancelled", "failure"])
@@ -166,6 +174,16 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
     rows = jobs[job]["strategy"]["matrix"]["include"]
     row  = next(row for row in rows if "rust:upload" in row[field].split())
     assert {"cargo-nextest", "python", "ruff"} <= set(row["tools"].split())
+
+
+def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run where neither publishing job succeeded fails at the
+    Publish stage.
+    """
+    code, summary = gate(deploy="skipped", preview="skipped")
+    assert code == 1
+    assert "Publish failed" in summary
 
 
 def test_a_tools_row_installs_uv_for_its_summary():
