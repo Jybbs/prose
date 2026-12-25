@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bash -euo pipefail
-#MISE description = "Run the `tests/scripts` modules the changes since `origin/main` reach"
+#MISE description = "Run the `tests/scripts` modules and suites the changes since `origin/main` reach"
 
 source "$MISE_PROJECT_ROOT/.mise/lib/changes.bash"
 
@@ -13,6 +13,9 @@ reached() {
   local path
   while IFS= read -r path; do
     case $path in
+      .github/scripts/*.ts | tests/scripts/*.ts)
+        echo vitest
+        ;;
       .mise/config.toml | .mise/lib/* | crate/pyproject.toml | crate/uv.lock \
         | tests/scripts/conftest.py)
         echo tests/scripts
@@ -33,19 +36,26 @@ reached() {
 
 changed=$(changed_paths)
 modules=()
+vitest=false
 readers=$(naming)
 while IFS= read -r module; do
-  if [[ -e $module ]]; then
+  if [[ $module == vitest ]]; then
+    vitest=true
+  elif [[ -e $module ]]; then
     modules+=("$module")
   fi
 done < <(reached <<<"$changed"$'\n'"$readers" | sort -u)
 
-if ((${#modules[@]} == 0)); then
-  echo "No task script or task test changed since origin/main"
-else
+if [[ $vitest == true ]]; then
+  mise run repo:vitest
+fi
+
+if ((${#modules[@]})); then
   uv run \
     --locked \
     --only-group test \
     --project crate \
     pytest --numprocesses=auto "$@" "${modules[@]}"
+elif [[ $vitest == false ]]; then
+  echo "No task script or task test changed since origin/main"
 fi

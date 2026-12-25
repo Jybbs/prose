@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # MISE alias="invariants"
-# MISE depends=["repo:test"]
+# MISE depends=["repo:test", "repo:vitest"]
 # MISE description="Audit the CI invariants no other gate covers"
 # /// script
 # requires-python = ">=3.11"

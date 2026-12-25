@@ -101,7 +101,7 @@ def affected(
         f'[ "$1" = metadata ] && exec echo {quote(metadata)}\n'
         'echo "${0##*/} $*"\n'
     )
-    for name in ("uv", "vitest"):
+    for name in ("mise", "uv", "vitest"):
         (cargo.parent / name).symlink_to(cargo)
     write = partial(workdir, root="repo")
 

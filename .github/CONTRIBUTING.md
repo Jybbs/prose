@@ -2,7 +2,7 @@
 
 ***Prose*** formats Python to be legible at a glance, and every rule it ships answers to a snapshot fixture holding the exact source it reads and the exact source it produces. That pairing is what makes a contribution here cheap to review, because a change to behavior arrives as a readable before-and-after in Python rather than as a claim about Rust.
 
-This page walks a change through each step in the order a contributor takes it, from setting up a clone and filing or picking up an issue, through the fixture case a fix is reviewed against, the corpus sweeps that test it, the style its source keeps, and the pins it lifts, to the commit, the pull request, and the checks that run on it. The [**rule catalog**](https://prose.fyi/rules/) covers what each rule does, and the [**configuration reference**](https://prose.fyi/reference/configuration) covers every key.
+This page walks a change through each step in the order a contributor takes it, from setting up a clone and filing or picking up an issue, through the fixture case a fix is reviewed against, the corpus sweeps that test it, the style its source keeps, and the pins it lifts, to the commit, the pull request, the checks that run on it, and the release that ships it. The [**rule catalog**](https://prose.fyi/rules/) covers what each rule does, and the [**configuration reference**](https://prose.fyi/reference/configuration) covers every key.
 
 ---
 
@@ -16,7 +16,7 @@ This page walks a change through each step in the order a contributor takes it, 
 | Tasks | A command runs through its mise task rather than the `cargo`, `bun`, or `maturin` call the task wraps, because the task carries the flags CI runs with. `mise tasks` lists them all, and most developer tasks also run under a one-word alias (*`mise ci` for `repo:ci`, `mise review` for `rust:review`*) |
 | Virtualenv | The first mise command in a clone creates `crate/.venv`, and `mise wheel` builds the extension into it through `maturin develop` |
 | Lockfiles | An edit to any manifest in the `manifests` input group of `.mise/config.toml`, meaning a `Cargo.toml`, `crate/pyproject.toml`, `site/package.json`, or the config itself, takes a `mise relock` in the same commit, since the `🪵 Lockfile` row (*a row being one of the jobs a workflow runs*) fails a pull request whose lockfile lags its manifest |
-| Between edits | `mise affected` runs three tasks, one per surface, each running only the tests that the changes since `origin/main`, committed or not, reach. `rust:affected` runs `rust:suite` once a change reaches a workspace member `cargo metadata` lists, the integration tests and fixtures under `tests/rust/`, the workspace `Cargo.toml` or `Cargo.lock`, `.cargo/clippy.toml`, `.cargo/config.toml`, or the tool pins in `.mise/config.toml`, and the `prose_wasm` tests once a change reaches `wasm/`, a member it depends on outside its dev dependencies, `Cargo.toml`, or `Cargo.lock`. `repo:affected` runs the `tests/scripts` module named for each task file a change reaches, every module beneath a changed `conftest.py`, and the whole suite once a change reaches `.mise/lib/`, `.mise/config.toml`, or the `crate/pyproject.toml` and `crate/uv.lock` that pin its packages. A change to any other file runs what a change to each task or test file naming its path would run. `site:affected` runs the docs-site test files the changes reach through their imports, counting each page, stylesheet, and site source a module reads from disk, and each Rust source of the `prose` binary a module runs, as one of its imports, and all of them once a change reaches `Cargo.toml`, `Cargo.lock`, `crate/Cargo.toml`, `crate/pyproject.toml`, `site/package.json`, `site/bun.lock`, `.github/scripts/platforms.toml`, a dependency patch under `site/.vitepress/patches`, the Vitest config or a module it imports, the fixture tree of `prose`, a fixture of the docs-site tests, or an icon or other asset the site ships. Each task hands its arguments to the runner it wraps, whereas `mise ci` and CI run every test |
+| Between edits | `mise affected` runs three tasks, one per surface, each running only the tests that the changes since `origin/main`, committed or not, reach. `rust:affected` runs `rust:suite` once a change reaches a workspace member `cargo metadata` lists, the integration tests and fixtures under `tests/rust/`, the workspace `Cargo.toml` or `Cargo.lock`, `.cargo/clippy.toml`, `.cargo/config.toml`, or the tool pins in `.mise/config.toml`, and the `prose_wasm` tests once a change reaches `wasm/`, a member it depends on outside its dev dependencies, `Cargo.toml`, or `Cargo.lock`. `repo:affected` runs the `tests/scripts` module named for each task file a change reaches, every module beneath a changed `conftest.py`, `repo:vitest` once a change reaches a TypeScript file under `.github/scripts/` or `tests/scripts/`, and the whole pytest suite once a change reaches `.mise/lib/`, `.mise/config.toml`, or the `crate/pyproject.toml` and `crate/uv.lock` that pin its packages. A change to any other file runs what a change to each task or test file naming its path would run. `site:affected` runs the docs-site test files the changes reach through their imports, counting each page, stylesheet, and site source a module reads from disk, and each Rust source of the `prose` binary a module runs, as one of its imports, and all of them once a change reaches `Cargo.toml`, `Cargo.lock`, `crate/Cargo.toml`, `crate/pyproject.toml`, `site/package.json`, `site/bun.lock`, `.github/scripts/platforms.toml`, a dependency patch under `site/.vitepress/patches`, the Vitest config or a module it imports, the fixture tree of `prose`, a fixture of the docs-site tests, or an icon or other asset the site ships. Each task hands its arguments to the runner it wraps, whereas `mise ci` and CI run every test |
 | Local sweep | `mise ci` runs what the `🪻 CI` and `🪻 Deploy` workflows run, short of uploading coverage |
 
 ---
@@ -351,7 +351,12 @@ The paths for `🪻 CI`, `🪻 Deploy`, and `🪻 Release` are declared in `.git
 
 A draft pull request still triggers `🪻 CI`, but every job in it skips until the pull request is marked ready. The final job takes the name `🗞️ Brief` only off a draft, so a draft's run never satisfies the required check, and the pull request waits until the ready run's `🗞️ Brief` reports after every other job finishes. A run on a push, on a tag, or started by hand ends on `🗒️ Summary` instead, so starting one on a pull request's branch reports no second `🗞️ Brief`. `mise run repo:audit` fails on a `pull_request` trigger that leaves out any of the `opened`, `synchronize`, `reopened`, and `ready_for_review` types, and on a job whose condition lets it run on a draft.
 
-`🗞️ Brief` is the one check the `main` ruleset requires, so a pull request can merge once that job reports green. The rulesets are recorded under `.github/rulesets/` and the merge, commit sign-off, feature, security, release, and Actions settings in `.github/settings.toml`, which `mise run repo:rulesets` applies together (*squash as the only merge method, the head branch deleted on merge, the security features, immutable releases, every action pinned to a commit, a read-only workflow token*). The About box has one source in `crate/pyproject.toml`, whose description, `homepage` URL, and `keywords` the task sends as the description, the homepage, and the topics. `mise run repo:audit` fails when the checks `.github/rulesets/main.json` requires differ from the names of the jobs the pull-request workflows end on, or when that job leaves another out of its `needs`, so renaming the `🗞️ Brief` job cannot leave every pull request waiting on a check that never reports.
+`🗞️ Brief` is the one check the `main` ruleset requires, so a pull request can merge once that job reports green. The rulesets are recorded under `.github/rulesets/` and the merge, commit sign-off, feature, security, release, and Actions settings in `.github/settings.toml`, which `mise run repo:rulesets` applies together (*squash as the only merge method, the head branch deleted on merge, the security features, immutable releases, every action pinned to a commit, a read-only workflow token*). Under `--declared`, that task prints the calls and rulesets it would send as JSON and calls GitHub for nothing. The About box has one source in `crate/pyproject.toml`, whose description, `homepage` URL, and `keywords` the task sends as the description, the homepage, and the topics. `mise run repo:audit` fails when the checks `.github/rulesets/main.json` requires differ from the names of the jobs the pull-request workflows end on, or when that job leaves another out of its `needs`, so renaming the `🗞️ Brief` job cannot leave every pull request waiting on a check that never reports. It also fails on any of these:
+
+- More than one pull-request workflow ends on the same name
+- The final job takes no fallback name outside a ready pull request (*as `🗞️ Brief` falls back to `🗒️ Summary`*), or the fallback is itself a required check
+- The final job's `if` is anything but `${{ always() && !github.event.pull_request.draft }}`, since GitHub counts a skipped job as passed
+- The `pull_request` trigger filters on `paths` or `paths-ignore`, since a pull request the filter leaves out reports no check
 
 The table lists each row beside the task that runs the same check locally:
 
@@ -360,7 +365,7 @@ The table lists each row beside the task that runs the same check locally:
 | `🪶 Format` | `🪻 CI` | `mise run rust:check` | Rust source matches `rustfmt` |
 | `🪵 Lockfile` | `🪻 CI`, `🪻 Deploy` | `mise run lock:check` | Every lockfile matches its manifest |
 | `🪲 Advisories` | `🪻 CI` | `mise run lock:audit` | `uv audit --locked` checks the Python lockfile. `mise audit` and `bun audit` find no published advisory against a tool `.mise/config.toml` pins or a package `site/bun.lock` resolves, and `mise audit` lists no tool as unchecked unless an `AUDIT_IGNORE` entry names it. The `AUDIT_IGNORE` variable of `.mise/config.toml` sets an advisory aside beside its reason only while it names no patched release, and an ignored advisory that gains one fails the row, naming the entry to delete and the release to lift to |
-| `🪷 Audit` | `🪻 CI`, `🪻 Deploy` | `mise run repo:audit` | Every invariant the docstring at the head of `.mise/tasks/repo/audit.py` lists holds, from cross-config pin parity to the pull-request path filters, and the pytest suite under `tests/scripts` passes |
+| `🪷 Audit` | `🪻 CI`, `🪻 Deploy` | `mise run repo:audit` | Every invariant the docstring at the head of `.mise/tasks/repo/audit.py` lists holds, from cross-config pin parity to the pull-request path filters, and the pytest suite under `tests/scripts` passes, as does the `vitest` suite of the release scripts there, which `mise run repo:vitest` runs alone |
 | `🧷 Workflows` | `🪻 CI` | `mise run repo:lint` | `zizmor` reports no finding across the workflows and composite actions |
 | `🪓 Unused` | `🪻 CI` | `mise run rust:unused` | Every dependency resolves the same features under `--workspace --exclude prose_wasm`, `-p prose`, and `-p prose -p prose_harness`, and `cargo-shear` reports no unused or misplaced dependency and no empty or unlinked source file |
 | `🛂 Crates` | `🪻 CI` | `mise run rust:deny` | `cargo-deny` finds no vulnerable or yanked crate, no unmaintained crate a workspace member lists directly, no license outside the allow list, no source but crates.io, no wildcard requirement, and no second version of a crate unless `.cargo/deny.toml` skips it |
@@ -397,3 +402,84 @@ The table lists each row beside the task that runs the same check locally:
 A check's task matches its row where the row names that task, one of its aliases, or a task it depends on, so the `☂️ Coverage` rows pass while running `rust:upload` and `site:upload`. The family subset rows and the per-platform `🎻` rows take their names from `gha:plan` when the workflow runs, so one row of the table covers each set by naming one of its checks or the job name's text outside its matrix expression, as the `🎻` row does.
 
 The corpus rows sweep the pinned interpreter's standard library rather than the fixture tree, and [**Sweeping a Corpus**](#-sweeping-a-corpus) above covers their tasks, the variables that narrow them, and how the `🪻 Corpus` workflow scopes its subset rows.
+
+---
+
+## 🚢 Releasing
+
+The repository holds one draft release for the version `crate/Cargo.toml` names on `main`, which the `🪻 Draft` workflow keeps current as pull requests land. Publishing that draft lands the bare tag (*`1.2.3`*) that starts the `🪻 Release` workflow, which builds the wheels and the sdist and sends them to [**PyPI**](https://docs.pypi.org/trusted-publishers/). `.github/settings.toml` turns on [**immutable releases**](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases), so neither a published release nor its version can be replaced.
+
+`mise release` takes a release from that draft to the next one. Run it at a terminal, from a clean checkout of `main` at the commit GitHub holds, with `gh` signed in to an account that may write to the repository. Before anything publishes, it checks that:
+
+- One draft of the version is open, and no tag carries the version yet
+- The checkout is clean, at the head of `main`
+- The workflow runs on that commit have passed, `🪻 Draft` among them, waiting for any still running
+- No [**Dependabot alert**](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-dependabot-alerts) is open
+- GitHub matches the tracked settings, rulesets, About box, and labels
+- The milestone of a minor release holds no open item
+
+### Questions at a Terminal
+
+A run asks each of these as it reaches it. A yes is `y` or `yes`, and any other answer to a yes-or-no question leaves the write it names unmade.
+
+| **Question** | **Asked** |
+|---|---|
+| `What will the next version be?` | At the start, where `--next` is absent and `main` still names the version releasing. A blank answer takes the version offered, which is the next patch, or the one an open issue already names |
+| `Approve these notes?` | After the checks pass, beneath the draft's generated notes |
+| `Publish 1.2.3 at <commit>?` | Once the notes are approved, as the last question before the release is public |
+| `Look again?` | Where a confirming step is still waiting after publishing |
+| `Close milestone 1.2?` | Only where a run finds the release already published and its minor milestone still open. The question names the open items too where `--defer-open` moves them |
+
+Once the notes and the publish are approved, the run makes every later write without asking again. It publishes the draft at the checked commit with the approved notes as its body, reads the tag back, runs the confirming steps, closes the milestone of a minor release, and, given a next version, numbers the next release. A rerun picks up where the last one stopped, and where it finds the release published, `--publish <commit>` naming the released commit answers the milestone question, beside `--approve-notes <digest>` where items are to move.
+
+Away from a terminal, and under `--json` anywhere, nothing is asked. Where an approval is needed, the run stops with exit `11` and names the flags that approve what it showed, first `--approve-notes <digest>` for the notes and then `--publish <commit>` for the commit.
+
+### Flags
+
+| **Flag** | **Effect** |
+|---|---|
+| `--next <version>` | Numbers the next release once this one is confirmed |
+| `--dry-run` | Rehearses the release, running the checks, showing the notes, and naming each later step, while sending nothing. It takes no `--publish` |
+| `--defer-open` | Moves the open items of a minor release's milestone to the open milestone of the next minor line, or out of every milestone where none is open, in place of blocking on them |
+| `--approve-notes <digest>` | Approves the notes, and any open items deferred with them, that the digest names |
+| `--publish <commit>` | Approves publishing at that full commit SHA |
+| `--no-wait` | Exits at once where the run would otherwise wait |
+| `--json` | Writes each step as one [**JSON line**](https://jsonlines.org/) as it happens, with all other output on standard error |
+
+### Confirming Steps
+
+After publishing, the run reads the tag back and then takes each of these steps in turn, watching a workflow run that is still going:
+
+| **Step** | **Passes Once** |
+|---|---|
+| `release-workflow` | The `🪻 Release` run the tag started succeeds |
+| `deploy-workflow` | The `🪻 Deploy` run that workflow dispatches on `main` succeeds |
+| `install` | `uv` installs `prose-formatter` at the version from PyPI into a throwaway environment, and `prose --version` prints it |
+
+A step that fails stops the run with exit `13`, and one still waiting away from a terminal, or under `--no-wait`, stops it with exit `75`, each naming the command that finishes the release.
+
+### Numbering the Next Release
+
+With a next version, the run finishes by making these writes in order:
+
+1. Files the issue that numbers the release, assigned to the account `gh` is signed in as
+2. Pushes a branch holding `mise bump <version>`, made in a temporary checkout of `main`
+3. Opens the pull request that closes the issue, holding the bump alone
+4. Turns on [**auto-merge**](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request) for that pull request and no other, so it merges once its required checks pass, and `🪻 Draft` then opens the next draft
+
+A rerun with the same `--next` makes only the writes still missing, and merges `main` into the branch where the branch has fallen behind. A next version that is not above the one releasing, or that a release or tag already holds, is refused. Away from a terminal and without `--next`, the run ends with exit `0` and a last line saying the bump is still owed.
+
+`mise bump` also runs by hand, taking `patch`, `minor`, `major`, or an exact version above the present one (*`mise bump 1.2.3`*), and moving both `crate/Cargo.toml` and the `prose` entry of `Cargo.lock`.
+
+### Exit Codes
+
+| **Code** | **Meaning** |
+|---|---|
+| `0` | Done. A bump may still be owed where no next version was given, and the last line says so |
+| `1` | An error |
+| `2` | Bad usage |
+| `10` | Blocked, by a check, an open milestone item, a misplaced tag, or a next version refused before publishing |
+| `11` | Awaiting approval |
+| `12` | `main` moved from the commit `--publish` names, so approve the new one |
+| `13` | The release is out, and a later step failed or `--next` was refused |
+| `75` | Waiting, on GitHub, on PyPI, or on another run of the same checkout. A rehearsal that passes also ends here |

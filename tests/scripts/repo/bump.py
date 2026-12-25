@@ -1,12 +1,14 @@
 """
 Pins the version `repo:bump` moves `crate/Cargo.toml` and the `prose` entry
-of `Cargo.lock` to for each part, that every other byte of both files stays
-as it stood, and the inputs it refuses before writing either file.
+of `Cargo.lock` to for each part and each exact version, that every other
+byte of both files stays as it stood, and the inputs it refuses before
+writing either file.
 """
 
 from collections.abc import Callable
 from pathlib         import Path
 from pytest          import MonkeyPatch, fixture, mark, param, raises
+from tomllib         import loads as from_toml
 from types           import ModuleType
 
 LOCKFILE = """version = 4
@@ -22,6 +24,7 @@ dependencies = [
  "other",
 ]
 """
+ROOT     = Path(__file__).resolve().parents[3]
 MANIFEST = """[package]
 edition                = "2024"
 name                   = "prose"
@@ -60,7 +63,10 @@ def tree(workdir: Callable[[dict[str, str]], Path]) -> Path:
     [
         param("patch", "0.11.1", id = "patch"),
         param("minor", "0.12.0", id = "minor"),
-        param("major", "1.0.0", id = "major")
+        param("major", "1.0.0", id = "major"),
+        param("0.11.1", "0.11.1", id = "exact patch"),
+        param("0.100.0", "0.100.0", id = "exact minor past a shorter number"),
+        param("2.0.0", "2.0.0", id = "exact major")
     ]
 )
 def test_main_moves_the_manifest_and_the_lock_entry(
@@ -72,8 +78,9 @@ def test_main_moves_the_manifest_and_the_lock_entry(
 ):
     """
     Pins that each part raises its own place and zeroes those after it,
-    in the manifest's `[package].version` and the lockfile's `prose` entry
-    alone, keeping the manifest's aligned `=` and every other line.
+    and that an exact version is written as given, in the manifest's
+    `[package].version` and the lockfile's `prose` entry alone, keeping the
+    manifest's aligned `=` and every other line.
     """
     monkeypatch.setattr("sys.argv", ["bump", part])
 
@@ -140,3 +147,67 @@ def test_main_writes_nothing_on_a_refused_input(
     assert written == {
         path: (tree / path).read_text(encoding="utf-8") for path in written
     }
+
+
+@mark.parametrize(
+    "argument",
+    [
+        "0.11.0", "0.10.9", "0.11.01", "00.12.0", "v0.12.0", "0.12",
+        "0.12.0.1", "0.12.0-rc.1", "0.12.0\n", "next", ""
+    ]
+)
+def test_main_writes_nothing_on_a_refused_argument(
+    argument    : str,
+    bump        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    tree        : Path
+):
+    """
+    Pins that a version at or below the present one, one with a leading
+    zero, and a word naming no part each stop the task with a sentence
+    before it writes either file.
+    """
+    written = {
+        path: (tree / path).read_text(encoding="utf-8")
+        for path in ("Cargo.lock", "crate/Cargo.toml")
+    }
+    monkeypatch.setattr("sys.argv", ["bump", argument])
+
+    with raises(SystemExit, match="is not"):
+        bump.main()
+
+    assert written == {
+        path: (tree / path).read_text(encoding="utf-8") for path in written
+    }
+
+
+def test_main_moves_one_line_of_each_tracked_file_to_an_exact_version(
+    bump        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that an exact version moves one line of a copy of the tracked
+    manifest and one of the tracked lockfile, both lines naming the present
+    version and then the asked one.
+    """
+    tracked = {
+        path: (ROOT / path).read_text(encoding="utf-8")
+        for path in ("Cargo.lock", "crate/Cargo.toml")
+    }
+    old                 = from_toml(tracked["crate/Cargo.toml"])["package"]["version"]
+    major, minor, patch = old.split(".")
+    new                 = f"{major}.{minor}.{int(patch) + 1}"
+    tree                = workdir(tracked)
+    monkeypatch.setattr("sys.argv", ["bump", new])
+
+    bump.main()
+
+    for path, before in tracked.items():
+        after           = (tree / path).read_text(encoding="utf-8")
+        [(left, right)] = [
+            (left, right)
+            for left, right in zip(before.splitlines(), after.splitlines(), strict=True)
+            if left != right
+        ]
+        assert right == left.replace(f'"{old}"', f'"{new}"')

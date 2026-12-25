@@ -67,7 +67,7 @@ jobs:
             tools      : uv aqua:cli/cli bun python
             name       : 🪲 Advisories
           - task       : repo:audit
-            tools      : uv python aqua:jqlang/jq ripgrep
+            tools      : uv bun python aqua:jqlang/jq ripgrep
             name       : 🪷 Audit
           - task       : repo:lint
             tools      : uv zizmor

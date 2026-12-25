@@ -24,6 +24,7 @@ local checks = new Mapping<String, Step> {
         fix = "RUST_LOG=warn taplo fmt --config .mise/taplo.toml {{ files }}"
     }
     ["oxfmt"] {
+        exclude = List(".github/scripts/gh.ts", ".github/scripts/release.ts")
         glob = "**/*.{ts,tsx}"
         check = "oxfmt --config site/.vitepress/.oxfmtrc.json --check {{ files }}"
     }
