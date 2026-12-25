@@ -8,14 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::directory::stamp;
 
+const BLOCK: u64 = 4096;
+
 /// The file holding a generation's [`Sizes`], named the way a temporary
 /// file is, which every sweep of the generation removes.
 pub(super) const SIZES: &str = ".prose-0000000000000000.tmp";
-
-const BLOCK: u64 = 4096;
-
-/// Each entry's size under its key.
-pub(super) type Sizes = FxHashMap<[u8; 32], Size>;
 
 /// The space one file occupies, holding for as long as a directory
 /// listing gives its name the same [`stamp`].
@@ -36,6 +33,9 @@ impl Size {
         }
     }
 }
+
+/// Each entry's size under its key.
+pub(super) type Sizes = FxHashMap<[u8; 32], Size>;
 
 /// The space one entry occupies, in the whole blocks the filesystem
 /// allocated to it.

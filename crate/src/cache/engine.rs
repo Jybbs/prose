@@ -159,7 +159,8 @@ impl Cache {
             Ok(mut file) => {
                 let bytes = markers.as_flattened();
                 let len = file.metadata()?.len();
-                if len.is_multiple_of(32) && len + bytes.len() as u64 <= LEDGER_LIMIT {
+                if len.is_multiple_of(32) && len.saturating_add(bytes.len() as u64) <= LEDGER_LIMIT
+                {
                     return file.write_all(bytes);
                 }
             }
@@ -183,22 +184,21 @@ impl Cache {
 
     /// Removes the oldest entries until the directory is below its caps,
     /// where the metadata of every entry puts it past either one. Each
-    /// entry counts the blocks the filesystem allocated to it, and `sizes`
-    /// follows what the pass read and removed.
+    /// entry counts [`Size::of`], matching `sizes`, which follows what the
+    /// pass read and removed.
     fn evict(&self, sizes: &mut Sizes, report: &mut CleanReport) {
         let mut files: Vec<_> = entries_in(&self.root)
             .map(|(e, m)| {
+                let bytes = Size::of(&m).bytes;
                 if let Some(size) = entry_key(&e).and_then(|key| sizes.get_mut(&key)) {
-                    size.bytes = Size::of(&m).bytes;
+                    size.bytes = bytes;
                 }
-                (
-                    m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    on_disk(&m),
-                    e,
-                )
+                (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), bytes, e)
             })
             .collect();
-        let mut total: u64 = files.iter().map(|(_, bytes, _)| *bytes).sum();
+        let mut total: u64 = files
+            .iter()
+            .fold(0u64, |acc, (_, bytes, _)| acc.saturating_add(*bytes));
         let mut count = files.len();
         if self.within_caps(total, count) {
             return;
@@ -321,8 +321,8 @@ impl Cache {
                 let key = entry_key(&name)?;
                 let known = inserted
                     .get(&key)
-                    .or_else(|| recorded.get(&key))
-                    .filter(|size| size.stamp == stamp);
+                    .filter(|size| size.stamp == stamp)
+                    .or_else(|| recorded.get(&key).filter(|size| size.stamp == stamp));
                 let size = match known {
                     Some(size) => *size,
                     None => Size {
@@ -407,7 +407,9 @@ impl Cache {
         let Ok(mut sizes) = self.measure(&recorded) else {
             return report;
         };
-        let total = sizes.values().map(|size| size.bytes).sum();
+        let total = sizes
+            .values()
+            .fold(0u64, |acc, size| acc.saturating_add(size.bytes));
         if !self.within_caps(total, sizes.len()) {
             self.evict(&mut sizes, &mut report);
         }
@@ -1386,6 +1388,117 @@ mod tests {
 
         assert!(reopened.owns_output(&marked));
         assert!(!reopened.owns_output(&unmarked));
+    }
+
+    #[test]
+    fn owns_output_sees_markers_recorded_before_close() {
+        let (_tmp, cache) = cached();
+        let marked = key(b"y = 1\n", CONFIG_A, rules());
+        let unmarked = key(b"z = 2\n", CONFIG_A, rules());
+        cache.record_own_output(&marked);
+
+        assert!(!cache.root.path.join(LEDGER).exists());
+        assert!(cache.owns_output(&marked));
+        assert!(!cache.owns_output(&unmarked));
+    }
+
+    #[test]
+    fn compact_evicts_a_sparse_entry_by_size_of_and_leaves_sizes_within_cap() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 1);
+        let kept = key(b"kept\n", CONFIG_A, rules());
+        let sparse = key(b"sparse\n", CONFIG_A, rules());
+        insert(&cache, &kept, &entry("kept\n"));
+        let sparse_path = cache.path_for(&sparse);
+        fs_err::File::create(&sparse_path)
+            .expect("creates sparse entry")
+            .set_len(OVER_A_MIB as u64)
+            .expect("extends sparse entry");
+        age(&sparse_path);
+        let expected_bytes = Size::of(&fs_err::metadata(&sparse_path).expect("metadata")).bytes;
+
+        let report = cache.compact();
+
+        assert_eq!(report.entries, 1);
+        assert_eq!(report.bytes, expected_bytes);
+        assert!(!sparse_path.exists());
+        assert!(cache.lookup(&kept).is_some());
+        let (_, sizes) = cache.read::<Sizes>(SIZES).expect("a record");
+        assert_eq!(sizes.len(), 1);
+        assert!(
+            sizes
+                .values()
+                .fold(0u64, |acc, size| acc.saturating_add(size.bytes))
+                <= cache.max_size_bytes
+        );
+    }
+
+    #[test]
+    fn compact_saturates_recorded_totals_and_updates_stale_sizes_in_place() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 1);
+        let first = key(b"a = 1\n", CONFIG_A, rules());
+        let second = key(b"b = 2\n", CONFIG_A, rules());
+        insert(&cache, &first, &entry("a = 1\n"));
+        insert(&cache, &second, &entry("b = 2\n"));
+        let actual: Sizes = [&first, &second]
+            .into_iter()
+            .map(|k| {
+                (
+                    k.0.into(),
+                    Size::of(&fs_err::metadata(cache.path_for(k)).expect("metadata")),
+                )
+            })
+            .collect();
+        let inflated: Sizes = actual
+            .iter()
+            .map(|(&k, &size)| {
+                (
+                    k,
+                    Size {
+                        bytes: u64::MAX,
+                        ..size
+                    },
+                )
+            })
+            .collect();
+        cache
+            .write(SIZES, &inflated)
+            .expect("writes inflated sizes");
+
+        let reopened = cache_in(&tmp, 1);
+        let report = reopened.compact();
+
+        assert_eq!(report, CleanReport::default());
+        let (_, recorded) = reopened.read::<Sizes>(SIZES).expect("a record");
+        assert_eq!(recorded, actual);
+    }
+
+    #[test]
+    fn measure_prefers_a_fresh_recorded_entry_over_a_stale_inserted_one() {
+        let (_tmp, cache) = cached();
+        let shared = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &shared, &entry("x = 1\n"));
+        let current = Size::of(&fs_err::metadata(cache.path_for(&shared)).expect("metadata"));
+        let mut recorded = Sizes::default();
+        recorded.insert(
+            shared.0.into(),
+            Size {
+                bytes: 12_345,
+                stamp: current.stamp,
+            },
+        );
+        cache.inserted.lock().expect("inserted mutex").insert(
+            shared.0.into(),
+            Size {
+                bytes: 99_999,
+                stamp: current.stamp.wrapping_add(1),
+            },
+        );
+
+        let measured = cache.measure(&recorded).expect("measures");
+
+        assert_eq!(measured[&<[u8; 32]>::from(shared.0)].bytes, 12_345);
     }
 
     /// Grows a sized entry in place, which a run never does to a file it
