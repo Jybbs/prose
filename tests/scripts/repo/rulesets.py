@@ -3,13 +3,16 @@ Pins the calls `repo:rulesets` sends to GitHub, the settings file it reads
 them from, and what it rejects before sending any.
 """
 
-from collections.abc   import Callable, Iterator
-from dataclasses       import FrozenInstanceError, fields, make_dataclass
-from functools         import reduce
-from json              import dumps, loads
-from pathlib           import Path
-from pytest            import CaptureFixture, fixture, mark, param, raises
+from collections.abc import Callable, Iterator
+from dataclasses     import FrozenInstanceError, fields, make_dataclass
+from functools       import reduce
+from json            import dumps, loads
+from pathlib         import Path
+from pytest            import (
+    CaptureFixture, MonkeyPatch, fixture, mark, param, raises
+)
 from pytest_subprocess import FakeProcess
+from runpy             import run_path
 from tomllib           import loads as from_toml
 from types             import ModuleType
 from typing            import Any
@@ -283,6 +286,43 @@ def test_main_applies_the_rulesets_then_every_setting(
     ]
 
 
+def test_main_declared_prints_the_calls_and_rulesets_without_gh(
+    capsys   : CaptureFixture[str],
+    fp       : FakeProcess,
+    rulesets : ModuleType,
+    tree     : Path
+):
+    """
+    Asserts that `--declared` prints every call and ruleset the tracked
+    files declare and starts no command, `fp` raising on one nothing
+    registered.
+    """
+    rulesets.main(["--declared"])
+
+    assert loads(capsys.readouterr().out) == {
+        "calls"    : [[endpoint, method, body] for method, endpoint, body in SENT],
+        "rulesets" : [{"name": "kept"}, {"name": "fresh"}]
+    }
+    assert not fp.calls
+
+
+@mark.parametrize("argument", ["--declard", "--decl", "declared"])
+def test_main_sends_nothing_on_an_unknown_argument(
+    argument : str,
+    fp       : FakeProcess,
+    rulesets : ModuleType,
+    tree     : Path
+):
+    """
+    Asserts that a misspelled flag, an abbreviated one, and a bare word each
+    stop the run before any `gh` call.
+    """
+    with raises(SystemExit) as stopped:
+        rulesets.main([argument])
+    assert stopped.value.code == 2
+    assert not fp.calls
+
+
 def test_main_sends_nothing_when_the_project_omits_the_homepage(
     fp       : FakeProcess,
     rulesets : ModuleType,
@@ -426,6 +466,24 @@ def test_requests_send_the_first_fields_then_the_rest(rulesets: ModuleType):
             gamma = True
         ).requests()
     ] == [f"{BASE}/{name}" for name in ("delta", "alpha", "gamma", "beta")]
+
+
+def test_script_passes_its_arguments_to_main(
+    capsys      : CaptureFixture[str],
+    fp          : FakeProcess,
+    monkeypatch : MonkeyPatch,
+    tree        : Path
+):
+    """
+    Asserts that running the script with `--declared` hands the flag on, so
+    the run prints the declared calls and starts no command.
+    """
+    monkeypatch.setattr("sys.argv", ["rulesets", "--declared"])
+
+    run_path(str(ROOT / ".mise/tasks/repo/rulesets.py"), run_name="__main__")
+
+    assert loads(capsys.readouterr().out)["calls"]
+    assert not fp.calls
 
 
 def test_tracked_files_send_the_about_box(rulesets: ModuleType):

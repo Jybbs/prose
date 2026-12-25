@@ -1,0 +1,8 @@
+#!/usr/bin/env -S bash -euo pipefail
+#MISE depends     = ["site:bake"]
+#MISE description = "Run the `vitest` suite of the release scripts under `tests/scripts` with Bun"
+#MISE sources     = ["@group:tree"]
+
+bun --bun --no-orphans run ./site/node_modules/.bin/vitest run \
+  --config site/.vitepress/vitest.scripts.config.ts \
+  "$@"

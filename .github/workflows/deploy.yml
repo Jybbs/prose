@@ -85,7 +85,7 @@ jobs:
             tools      : uv rust mr-boxington bun python
             name       : 🪵 Lockfile
           - task       : repo:audit
-            tools      : uv python aqua:jqlang/jq ripgrep
+            tools      : uv bun python aqua:jqlang/jq ripgrep
             name       : 🪷 Audit
           - task       : site:typecheck
             tools      : uv bun node
