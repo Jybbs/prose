@@ -15,8 +15,8 @@ def test_coverage_merges_both_halves_of_the_workspace_into_one_report(
     """
     assert workspace_task("coverage") == [
         "cargo llvm-cov clean --workspace",
-        "cargo llvm-cov nextest --no-report --exclude prose_wasm --locked --workspace",
-        "cargo llvm-cov nextest --no-report --locked --package prose_wasm",
+        "cargo llvm-cov --no-report --exclude prose_wasm --locked --workspace",
+        "cargo llvm-cov --no-report --locked --package prose_wasm",
         "cargo nextest run --lib --locked --package annotate-snippets@0.12.18",
         "cargo test --doc --locked --package=prose_harness --package=prose_unify",
         "cargo llvm-cov report --lcov --output-path target/lcov.info"

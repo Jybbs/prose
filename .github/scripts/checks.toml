@@ -35,13 +35,18 @@ deploy = [
   "wasm/**"
 ]
 release = [
-  ".github/actions/**",
-  ".github/scripts/**",
+  ".github/actions/build-wheel/**",
+  ".github/actions/download-wheels/**",
+  ".github/actions/mise-floor/**",
+  ".github/actions/provision-cargo/**",
+  ".github/actions/provision-uv/**",
+  ".github/scripts/platforms.toml",
   ".github/workflows/release.yml",
   ".mise/config.toml",
   ".mise/mise.lock",
-  ".mise/lib/**",
-  ".mise/tasks/gha/**",
+  ".mise/tasks/gha/plan.py",
+  ".mise/tasks/gha/readme.py",
+  ".mise/tasks/gha/validate",
   "Cargo.lock",
   "Cargo.toml",
   "crate/Cargo.toml",

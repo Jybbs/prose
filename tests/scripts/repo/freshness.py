@@ -3,7 +3,8 @@ Pins that tasks decide freshness from the contents of their `sources`, so
 a branch switch rewriting unchanged files keeps them current, and that a
 `restore-wasm` hit returns the job to modification times, since a runner
 holds no recorded hashes and hashing would run `wasm:pack` over restored
-outputs. Also pins which tasks declare `sources` and which leave them out
+outputs. Also pins that `wasm:pack` orders itself after `site:bake` without
+depending on it, and which tasks declare `sources` and which leave them out
 because their result rests on more than the tree.
 """
 
@@ -61,7 +62,10 @@ SKIPPING = {
         ["public/readme/*.gif"]
     ),
     "site:render"   : (SITE, None),
-    "site:sweep"    : (SITE, None),
+    "site:sweep"    : (
+        SITE + ["!{{ env.PROSE_AXE_SHARD | default(value='1/1') }}"],
+        None
+    ),
     "wasm:lint"     : (["@group:wasm", ".cargo/**/*"], None),
     "wasm:smoke"    : (["@group:site", "@group:wasm"], None)
 }
@@ -126,6 +130,16 @@ def test_config_hashes_source_contents():
     """
     config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
     assert config["settings"]["task"]["source_freshness_hash_contents"] is True
+
+
+def test_module_task_waits_for_the_bake_without_depending_on_it():
+    """
+    Pins that `wasm:pack` names `site:bake` in `wait_for` rather than
+    `depends`, so a bake that ran leaves a restored module current.
+    """
+    declared = declaration("wasm:pack")
+    assert declared["wait_for"] == ["site:bake"]
+    assert "depends" not in declared
 
 
 def test_restore_hit_returns_to_modification_times():

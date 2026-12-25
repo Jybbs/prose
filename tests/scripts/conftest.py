@@ -30,7 +30,7 @@ from types      import ModuleType
 
 MEMBERS = {
     "corpus"      : {},
-    "crate"       : {"harness": "dev", "tools/core": None},
+    "crate"       : {"harness": "dev", "tools/core": None, "vendor/patched": None},
     "harness"     : {"crate": None},
     "tools/bench" : {},
     "tools/core"  : {},
@@ -70,8 +70,9 @@ def affected(
     """
     Builds stand-in `cargo`, `uv`, and `vitest` commands, each printing the
     command it receives on a line of its own, with `cargo metadata` printing
-    a workspace of `MEMBERS` with no test target, each member depending on
-    the members it maps to under the kind each maps to, and puts them first
+    a workspace of `MEMBERS` with no test target, each member depending
+    on the paths it maps to under the kind each maps to, a path outside
+    `MEMBERS` standing for one the workspace excludes, and puts them first
     on `PATH`.
 
     Returns:

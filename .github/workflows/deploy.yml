@@ -239,8 +239,8 @@ jobs:
 
   prune:
     name            : 🍂 Prune
-    if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    needs           : press
+    if              : ${{ !cancelled() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
+    needs           : [checks, press]
     permissions     : { actions: write, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
@@ -252,11 +252,20 @@ jobs:
         uses : $/.github/actions/prune-caches
 
   sweep:
-    name            : 🦯 Axe
+    name            : 🦯 Axe ${{ matrix.share }}
     if              : *ready
     needs           : press
     runs-on         : *ubuntu
     timeout-minutes : *timeout
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - share : 1/2
+          - files : pages/axe.test
+            share : 2/2
 
     steps:
       - *checkout
@@ -270,10 +279,13 @@ jobs:
         with : { name: *bundle, path: *dist }
 
       - name : Check every built page
-        env  : { MISE_TASK_SKIP_DEPENDS: 'true' }
+        env:
+          FILES                  : ${{ matrix.files }}
+          MISE_TASK_SKIP_DEPENDS : 'true'
+          PROSE_AXE_SHARD        : ${{ matrix.share }}
         run  : |
           mise run site:bake
-          mise run site:sweep
+          mise run site:sweep ${FILES:+"$FILES"}
 
   fit:
     name            : 🍋 Squeeze

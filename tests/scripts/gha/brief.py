@@ -475,6 +475,23 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_the_axe_shares_cover_every_page():
+    """
+    Asserts that the `sweep` rows of `deploy.yml` name each share of the
+    built pages once and hand it to the audit, so no page goes unread, and
+    that only the second row narrows the run to the audit, so the first
+    still runs every other browser suite.
+    """
+    sweep  = JOBS["sweep"]
+    rows   = sweep["strategy"]["matrix"]["include"]
+    shares = [row["share"] for row in rows]
+    audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
+    assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
+    assert [row.get("files") for row in rows] == [None, "pages/axe.test"]
+    assert audit["env"]["FILES"] == "${{ matrix.files }}"
+    assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
+
+
 def test_the_deploy_workflow_returns_the_preview_address():
     """
     Pins that `deploy.yml` returns the address its preview published to the
@@ -598,6 +615,26 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
         "REPORT" : "${{ runner.temp }}/tasks.json",
         "ROW"    : "${{ matrix.name }}"
     }
+
+
+def test_the_prune_runs_after_a_failed_check_row():
+    """
+    Asserts that the `deploy.yml` prune runs unless the run was cancelled,
+    so the entries a run saved are pruned even where a check row or the site
+    build failed.
+    """
+    assert JOBS["prune"]["if"].startswith(
+        "${{ !cancelled() && github.event_name != 'pull_request' && "
+    )
+
+
+def test_the_prune_waits_on_every_job_that_saves_a_cache():
+    """
+    Asserts that the `deploy.yml` prune starts once the check rows and
+    the site build have saved their entries, which supersede the ones it
+    deletes.
+    """
+    assert set(JOBS["prune"]["needs"]) == {"checks", "press"}
 
 
 def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
@@ -988,12 +1025,26 @@ def test_a_called_workflow_is_passed_every_secret_it_reads(
 def test_a_called_workflow_leaves_the_summary_to_the_run_calling_it(workflow: str):
     """
     Pins that the last job of each workflow `ci.yml` calls runs off a pull
-    request alone, whatever the jobs before it returned.
+    request alone, whatever the jobs before it returned, the release one
+    adding only that its plan builds a wheel.
     """
+    clause = "needs.plan.outputs.wheels != 'false' && "
     assert load(workflow)["jobs"]["gate"]["if"] == (
         "${{ always() && github.event_name != 'pull_request' && "
+        f"{clause if workflow.endswith('/release.yml') else ''}"
         "!github.event.pull_request.draft }}"
     )
+
+
+@mark.parametrize("job", ["build", "gate", "sdist"])
+def test_a_release_plan_with_no_wheel_skips_the_builds_and_the_gate(job: str):
+    """
+    Asserts that the wheel builds, the sdist, and the gate each skip where
+    `gha:plan` emits `wheels=false`, which the `plan` job hands on.
+    """
+    assert "plan" in RELEASE[job]["needs"]
+    assert "needs.plan.outputs.wheels != 'false' &&" in RELEASE[job]["if"]
+    assert RELEASE["plan"]["outputs"]["wheels"] == "${{ steps.matrix.outputs.wheels }}"
 
 
 def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact():
