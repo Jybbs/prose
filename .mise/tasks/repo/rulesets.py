@@ -23,15 +23,21 @@ from `crate/pyproject.toml` and the bare domain of its `homepage` URL. The
 and `[releases]` hold one key per endpoint, `PUT` where it is `true` and
 `DELETE` where it is `false`, and `[actions]` and `[workflow]` are the
 bodies of `actions/permissions` and `actions/permissions/workflow`.
+
+Under `--declared` the task prints those calls and rulesets as JSON and
+calls GitHub for nothing, and any other argument stops it.
 """
 
-from dataclasses  import asdict, dataclass, fields, is_dataclass
-from json         import dumps, loads
-from pathlib      import Path
-from subprocess   import check_output
-from tomllib      import loads as from_toml
-from typing       import ClassVar, Self
-from urllib.parse import urlsplit
+from argparse        import ArgumentParser
+from collections.abc import Sequence
+from dataclasses     import asdict, dataclass, fields, is_dataclass
+from json            import dumps, loads
+from pathlib         import Path
+from subprocess      import check_output
+from sys             import argv
+from tomllib         import loads as from_toml
+from typing          import ClassVar, Self
+from urllib.parse    import urlsplit
 
 PROJECT    = "crate/pyproject.toml"
 REPOSITORY = "repos/{owner}/{repo}"
@@ -261,18 +267,41 @@ def gh(endpoint: str, *, body: dict | None = None, method: str = "GET") -> str:
     )
 
 
-def main():
+def main(args: Sequence[str] = ()):
     """
-    Reads the settings, applies the rulesets, and then sends the settings.
+    Reads the settings, applies the rulesets, and then sends the settings,
+    or under `--declared` prints what it would send.
+
+    Args:
+        args: The arguments of the command line.
     """
+    parser = ArgumentParser(
+        allow_abbrev = False,
+        description  = __doc__.split("\n\n")[0],
+        prog         = "mise rulesets"
+    )
+    parser.add_argument(
+        "--declared",
+        action = "store_true",
+        help   = "print the calls and rulesets as JSON, calling GitHub for nothing"
+    )
+    declared = parser.parse_args(args).declared
+
     settings = Settings.from_table(from_toml(read(SETTINGS)))
     calls    = settings.requests(from_toml(read(PROJECT))["project"])
+    rulesets = {
+        path: loads(read(path))
+        for path in sorted(Path(".github/rulesets").glob("*.json"))
+    }
+
+    if declared:
+        print(dumps({"calls": calls, "rulesets": [*rulesets.values()]}))
+        return
 
     live     = {ruleset["name"]: ruleset["id"] for ruleset in loads(gh(RULESETS))}
     recorded = set()
 
-    for path in sorted(Path(".github/rulesets").glob("*.json")):
-        ruleset = loads(read(path))
+    for path, ruleset in rulesets.items():
         recorded.add(name := ruleset["name"])
         if name in live:
             gh(f"{RULESETS}/{live[name]}", body=ruleset, method="PUT")
@@ -299,4 +328,4 @@ def read(path: str | Path) -> str:
 
 if __name__ == "__main__":
 
-    main()
+    main(argv[1:])

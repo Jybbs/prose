@@ -31,6 +31,7 @@ SITE     = ["@group:crate", "@group:site"]
 SKIPPING = {
     "repo:lint"     : ([".github/**/*", ".mise/config.toml"], None),
     "repo:test"     : (["@group:tree"], None),
+    "repo:vitest"   : (["@group:tree"], None),
     "rust:build"    : (RUST, ["target/debug/deps/*"]),
     "rust:check"    : (
         ["@group:manifests", "@group:rust", ".mise/mise.lock"],
