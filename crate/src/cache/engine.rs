@@ -1433,6 +1433,9 @@ mod tests {
         );
     }
 
+    /// Records sizes past the size cap for a directory whose measured total
+    /// fits it and whose entries number exactly the entry cap, so that a pass
+    /// evicting on the recorded total alone removes one.
     #[test]
     fn compact_saturates_recorded_totals_and_updates_stale_sizes_in_place() {
         let tmp = TempDir::new().expect("tempdir");
@@ -1466,7 +1469,7 @@ mod tests {
             .write(SIZES, &inflated)
             .expect("writes inflated sizes");
 
-        let reopened = cache_in(&tmp, 1);
+        let reopened = cache_in(&tmp, 1).with_max_entries(2);
         let report = reopened.compact();
 
         assert_eq!(report, CleanReport::default());
