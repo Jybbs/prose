@@ -13,14 +13,16 @@ from pathlib         import Path
 from pytest          import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
 from tomllib         import loads
 from types           import ModuleType
-from yaml            import safe_load
+from yaml            import BaseLoader, load as load_yaml, safe_load
 
 ROOT    = Path(__file__).resolve().parents[3]
 COMMIT  = "[`abcdef0`](https://example.test/owner/repo/commit/abcdef012345)"
 CUT     = safe_load((ROOT / ".github/workflows/draft.yml").read_text())["jobs"]["cut"]
 DRAFT   = "https://example.test/owner/repo/releases/tag/untagged-1"
 JOBS    = safe_load((ROOT / ".github/workflows/deploy.yml").read_text())["jobs"]
+PAGE    = "https://example.test/owner/repo/actions/runs/1/job/2"
 RELEASE = safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+TABLE   = ["", "| Check | Result |", "|---|---|"]
 URL     = "https://preview.example.test"
 WARM    = safe_load((ROOT / ".github/workflows/warm.yml").read_text())["jobs"]
 
@@ -459,6 +461,17 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_the_deploy_workflow_returns_the_preview_address():
+    """
+    Pins that `deploy.yml` returns the address its preview published to the
+    workflow calling it, whose summary links it.
+    """
+    flow = load_yaml((ROOT / ".github/workflows/deploy.yml").read_text(), BaseLoader)
+    assert flow["on"]["workflow_call"]["outputs"] == {
+        "url": {"value": "${{ jobs.preview.outputs.url }}"}
+    }
+
+
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
@@ -484,20 +497,6 @@ def test_the_preview_waits_on_press_alone():
     Asserts that the pull request preview reads only the pressed bundle.
     """
     assert JOBS["preview"]["needs"] == "press"
-
-
-def test_the_settle_row_proves_under_the_probe_profile():
-    """
-    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
-    for a row carrying `probe`, and that the settle row carries it.
-    """
-    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
-    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
-    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
-    assert run["env"]["PROSE_PROOF_PROFILE"] == (
-        "${{ matrix.probe == 'true' && 'probe' || '' }}"
-    )
-    assert rows["rust:proof settle"]["probe"] == "true"
 
 
 @mark.usefixtures("gate")
@@ -587,15 +586,18 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
-def test_the_site_build_reads_github_with_the_workflow_token():
+def test_the_settle_row_proves_under_the_probe_profile():
     """
-    Asserts that the Deploy step building the site passes the workflow token
-    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
+    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
+    for a row carrying `probe`, and that the settle row carries it.
     """
-    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
-    assert steps["Build the site and check internal links"]["env"] == {
-        "GITHUB_TOKEN": "${{ github.token }}"
-    }
+    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
+    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
+    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
+    assert run["env"]["PROSE_PROOF_PROFILE"] == (
+        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    )
+    assert rows["rust:proof settle"]["probe"] == "true"
 
 
 @mark.parametrize(
@@ -638,13 +640,15 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
 
 
-def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact():
+def test_the_site_build_reads_github_with_the_workflow_token():
     """
-    Asserts that the smoke test waits on the wheels alone while the publish
-    job still waits on every wheel, the sdist, and the smoke test.
+    Asserts that the Deploy step building the site passes the workflow token
+    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
     """
-    assert "sdist" not in RELEASE["validate"]["needs"]
-    assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
+    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
+    assert steps["Build the site and check internal links"]["env"] == {
+        "GITHUB_TOKEN": "${{ github.token }}"
+    }
 
 
 @mark.usefixtures("gate")
@@ -674,27 +678,93 @@ def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
 
 
 @mark.parametrize(
-    ("jobs", "results", "code"),
+    ("jobs", "results", "code", "lines"),
     [
-        param([], {}, 0, id="passed"),
-        param(["🪻 Corpus / 🦋 Delta"], {"corpus": "failure"}, 0, id="delta-only"),
-        param(["🪻 Corpus / ⚓ Settle"], {"corpus": "failure"}, 1, id="check-failed"),
-        param([], {"corpus": "failure"}, 1, id="failure-unlisted"),
+        param([], {}, 0, [], id="passed"),
+        param(
+            [],
+            {"deploy": "success"},
+            0,
+            ["", f"**Preview** at *[{URL}]({URL})*."],
+            id = "previewed"
+        ),
+        param(
+            ["🪻 Corpus / 🦋 Delta"],
+            {"corpus": "failure"},
+            0,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |"],
+            id = "delta-only"
+        ),
+        param(
+            ["🪻 Corpus / ⚓ Settle"],
+            {"corpus": "failure"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / ⚓ Settle]({PAGE}) | ❌ failure |"],
+            id = "check-failed"
+        ),
+        param(
+            [],
+            {"corpus": "failure"},
+            1,
+            [*TABLE, "| corpus | ❌ failure |"],
+            id = "failure-unlisted"
+        ),
         param(
             ["🪻 Corpus / 🦋 Delta"],
             {"corpus": "failure", "deploy": "failure"},
             1,
+            [
+                *TABLE,
+                f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |",
+                "| deploy | ❌ failure |"
+            ],
             id = "failure-unlisted-beside-delta"
         ),
-        param([], {"corpus": "cancelled"}, 1, id="cancelled"),
-        param([], {"corpus": "skipped"}, 1, id="chosen-but-skipped"),
-        param([], {"plan": "failure"}, 1, id="choice-failed")
+        param(
+            ["🪻 Corpus / 🦋 Delta"],
+            {"corpus": "cancelled"},
+            1,
+            [
+                *TABLE,
+                f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |",
+                "| corpus | ❌ cancelled |"
+            ],
+            id = "cancelled-beside-delta"
+        ),
+        param(
+            ["🪶 Format"],
+            {"check": "failure", "corpus": "cancelled", "deploy": "failure"},
+            1,
+            [
+                *TABLE,
+                f"| [🪶 Format]({PAGE}) | ❌ failure |",
+                "| corpus | ❌ cancelled |", "| deploy | ❌ failure |"
+            ],
+            id = "sets-unlisted-beside-a-failed-row"
+        ),
+        param(
+            [],
+            {"corpus": "cancelled"},
+            1,
+            [*TABLE, "| corpus | ❌ cancelled |"],
+            id = "cancelled"
+        ),
+        param(
+            [],
+            {"corpus": "skipped"},
+            1,
+            [*TABLE, "| corpus | ❌ skipped |"],
+            id = "chosen-but-skipped"
+        ),
+        param([], {"plan": "failure"}, 1, [], id="choice-failed")
     ]
 )
 @mark.usefixtures("gate")
 def test_the_pull_request_gate_reads_every_job_of_the_run(
+    capsys      : CaptureFixture[str],
     code        : int,
     jobs        : list[str],
+    lines       : list[str],
     monkeypatch : MonkeyPatch,
     results     : dict[str, str],
     task        : Callable[[str], ModuleType]
@@ -703,19 +773,62 @@ def test_the_pull_request_gate_reads_every_job_of_the_run(
     Pins that the one gate fails on a failed job, a failure it cannot name,
     a cancelled or chosen set that never ran, or a failed choice, that the
     delta alone decides nothing, and that a set the paths leave out passes.
+    Pins as well that its summary links each failed job, names each set no
+    listed job accounts for, and links the preview where one published.
     """
-    passed = {"corpus": "success", "deploy": "skipped", "plan": "success"}
-    needs  = {job: {"result": result} for job, result in (passed | results).items()}
-    needs["plan"]["outputs"] = {"corpus": "true", "deploy": "false"}
+    passed = {
+        "check"  : "success",
+        "corpus" : "success",
+        "deploy" : "skipped",
+        "plan"   : "success"
+    }
+    needs = {job: {"result": result} for job, result in (passed | results).items()}
+    needs["plan"]["outputs"] = {"check": "true", "corpus": "true", "deploy": "false"}
+    if needs["deploy"]["result"] == "success":
+        needs["deploy"]["outputs"] = {"url": URL}
     monkeypatch.setenv("NEEDS", dumps(needs))
     brief = task("gha/brief")
     monkeypatch.setattr(
         brief,
         "run_jobs",
-        lambda: [{"name": name, "result": "failure", "url": ""} for name in jobs]
+        lambda: [{"name": name, "result": "failure", "url": PAGE} for name in jobs]
     )
 
     with raises(SystemExit) as stopped:
         brief.Summary().ci()
 
     assert stopped.value.code == code
+    assert capsys.readouterr().out.splitlines() == [
+        "## 🪻 Prose CI", "",
+        f"{'❌' if code else '✅'} Run {COMMIT} on `main`. [Coverage]"
+        "(https://app.codecov.io/gh/owner/repo/commit/abcdef012345) on **Codecov**.",
+        *lines
+    ]
+
+
+@mark.parametrize(
+    "workflow",
+    [
+        job["uses"].removeprefix("$/")
+        for job in load(".github/workflows/ci.yml")["jobs"].values()
+        if "uses" in job
+    ]
+)
+def test_a_called_workflow_leaves_the_summary_to_the_run_calling_it(workflow: str):
+    """
+    Pins that the last job of each workflow `ci.yml` calls runs off a pull
+    request alone, whatever the jobs before it returned.
+    """
+    assert load(workflow)["jobs"]["gate"]["if"] == (
+        "${{ always() && github.event_name != 'pull_request' && "
+        "!github.event.pull_request.draft }}"
+    )
+
+
+def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact():
+    """
+    Asserts that the smoke test waits on the wheels alone while the publish
+    job still waits on every wheel, the sdist, and the smoke test.
+    """
+    assert "sdist" not in RELEASE["validate"]["needs"]
+    assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}

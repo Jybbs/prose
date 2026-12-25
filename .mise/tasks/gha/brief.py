@@ -148,29 +148,44 @@ class Summary:
     def ci(self):
         """
         Renders the pull request's gate summary and exits with its verdict.
-        A called workflow's result folds its jobs into one, so each job
-        is read from GitHub by name. A need that failed with no failed job
-        listed, and a chosen set of checks that was skipped, fail as well, a
-        failed delta accounting for the corpus result alone.
+        A called workflow's result folds its jobs into one, so each job is
+        read from GitHub and placed in the set of checks whose name opens
+        its own, or in `check` where none does. A set that failed or was
+        cancelled with no job listed to account for it, and a chosen set
+        that was skipped, fail as well. A failed delta accounts for a failed
+        corpus, never for a cancelled one.
         """
-        workflow  = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
-        informing = f" / {corpus_jobs(workflow)[0]['delta']}"
-        failed    = [
-            job | {"informs": job["name"].endswith(informing)} for job in run_jobs()
+        sets, sweeps = (
+            corpus_jobs(Path(path).read_text(encoding="utf-8"))[0]
+            for path in (".github/workflows/ci.yml", ".github/workflows/corpus.yml")
+        )
+        owners = {name: job for job, name in sets.items()}
+        failed = [
+            job | {
+                "informs" : job["name"].endswith(f" / {sweeps['delta']}"),
+                "set"     : owners.get(job["name"].split(" / ")[0], "check")
+            }
+            for job in run_jobs()
             if job["result"] not in (None, "neutral", "skipped", "success")
         ]
-        gating = any(not job["informs"] for job in failed)
+        accounted = {
+            job["set"] for job in failed
+            if not job["informs"] or self._result(job["set"]) == "failure"
+        }
         chosen = self.needs["plan"].get("outputs", {})
         unrun  = [
             {"name": job, "result": self._result(job), "url": ""}
             for job in self.needs
             if job != "plan"
             if chosen.get(job) == "true" and self._result(job) == "skipped"
-            or self._result(job) in ("cancelled", "failure")
-            and not (gating or failed and job == "corpus")
+            or self._result(job) in ("cancelled", "failure") and job not in accounted
         ]
 
-        verdict = self._failed("plan") or bool(unrun) or gating
+        verdict = (
+            self._failed("plan")
+            or bool(unrun)
+            or any(not job["informs"] for job in failed)
+        )
         self._emit(
             "ci",
             check_mark = "❌" if verdict else "✅",

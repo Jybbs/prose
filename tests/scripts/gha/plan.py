@@ -1,12 +1,13 @@
 """
 Checks that the subset matrix reads its family names from structured data,
-and pins the sets of checks `gha:plan checks` chooses for the paths a pull
-request changes.
+and pins the paths a pull request that renames a file lists as changed and
+the sets of checks `gha:plan checks` chooses for the paths one changes.
 """
 
 from collections.abc import Callable
 from pathlib         import Path
 from pytest          import CaptureFixture, MonkeyPatch, mark, param
+from subprocess      import check_output, run
 from types           import ModuleType
 from yaml            import safe_load
 
@@ -79,6 +80,37 @@ def test_checks_chooses_each_set_a_changed_path_selects(
     assert capsys.readouterr().out.splitlines() == [
         f"{job}={'true' if job in chosen else 'false'}" for job in sorted(SETS)
     ]
+
+
+def test_changed_lists_a_renamed_file_under_both_paths(
+    monkeypatch : MonkeyPatch,
+    scratch     : Callable[[Path], Path],
+    task        : Callable[[str], ModuleType],
+    tmp_path    : Path,
+    workdir     : Callable[..., Path]
+):
+    """
+    Pins that a file a pull request renames is listed under the path it left
+    and the path it took, so moving a source file to a Markdown file at the
+    root still selects the checks reading the source.
+    """
+    clone    = tmp_path / "clone"
+    upstream = scratch(workdir({"crate/src/lib.rs": "fn a() {}\n"}, root="upstream"))
+    for root, *command in (
+        (upstream, "commit", "-qm", "main"),
+        (tmp_path, "clone", "-q", upstream.as_uri(), clone),
+        (clone, "mv", "crate/src/lib.rs", "NOTES.md"),
+        (clone, "commit", "-qm", "move")
+    ):
+        run(["git", *command], check=True, cwd=root)
+    monkeypatch.chdir(clone)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv(
+        "PARENT",
+        check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+    )
+
+    assert task("gha/plan").changed() == ["NOTES.md", "crate/src/lib.rs"]
 
 
 def test_ci_runs_each_set_on_the_output_choosing_it():

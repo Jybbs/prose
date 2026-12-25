@@ -25,10 +25,15 @@ from re                import findall, sub
 from types             import ModuleType
 
 ALL_MISSING = "['opened', 'ready_for_review', 'reopened', 'synchronize']"
+ALWAYS      = "${{ always() && !github.event.pull_request.draft }}"
 COVERING    = ["Cargo.lock", "site/**", "wasm/**"]
 DEBS        = ".github/actions/restore-debs/action.yml"
 DEPLOY      = ".github/workflows/deploy.yml"
-GATE        = (
+FILTERED    = (
+    "::error file=.github/workflows/ci.yml::the pull_request trigger filters on "
+    "paths\n"
+)
+GATE = (
     "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && "
     "'Brief' || 'Summary' }}"
 )
@@ -47,6 +52,7 @@ UNGUARDED     = (
 )
 UNREAD = "a folder no site module or task reads\n"
 WHEEL  = ".github/actions/build-wheel/action.yml"
+
 DRIFTS = {
     ".mise/config.toml maturin pin ↔ build-wheel action maturin-version": [
         (".mise/config.toml", "1.16.0", "1.15.0"),
@@ -169,6 +175,7 @@ DRIFTS = {
         (".github/workflows/warm.yml", "checkout@1111", "checkout@1112")
     ]
 }
+
 PINS = {
     ".github/CONTRIBUTING.md": (
         "| Local sweep | `mise ci` runs what the `🪻 CI` and `🪻 Deploy` workflows "
@@ -400,6 +407,11 @@ TREE = {
 UNSTAMPED = (
     "::error::cache restores leaving task outputs older than the checkout: "
     "['{}: site/public/wasm']\n"
+)
+
+SKIPPABLE = (
+    "::error file=.github/workflows/ci.yml::the gate job can be skipped, its if "
+    f"other than {ALWAYS!r}\n"
 )
 
 
@@ -764,6 +776,35 @@ def test_patterns_reads_a_trigger_of_every_form(
     repository({".github/workflows/draft.yml": dumps({"on": trigger})}, [])
 
     assert audit.patterns() == 0
+
+
+def test_drafts_reads_each_workflow_a_pull_request_workflow_calls(
+    audit   : ModuleType,
+    capsys  : CaptureFixture[str],
+    workdir : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a workflow a pull-request workflow calls is held to the draft
+    guard, whereas one that neither a pull request nor such a workflow runs
+    is not read.
+    """
+    unguarded = "\njobs:\n  settle:\n    runs-on: x\n"
+    workdir(
+        {
+            ".github/workflows/ci.yml": (
+                f"on:\n  pull_request:\n    types: {TYPES}\n\njobs:\n  corpus:\n"
+                f"    if: {GUARD}\n    uses: $/.github/workflows/corpus.yml\n"
+            ),
+            ".github/workflows/corpus.yml" : f"on: workflow_call\n{unguarded}",
+            ".github/workflows/warm.yml"   : f"on: push\n{unguarded}"
+        }
+    )
+
+    assert audit.drafts() == 1
+    assert capsys.readouterr().out == (
+        "::error file=.github/workflows/corpus.yml,line=4::the settle job runs on a "
+        "draft, its if lacking the draft guard\n"
+    )
 
 
 @mark.parametrize(
@@ -1648,6 +1689,24 @@ def test_drafts_locates_a_trigger_of_every_form(
     )
 
 
+def test_parity_annotates_both_sides_of_a_drifted_pair(
+    audit   : ModuleType,
+    capsys  : CaptureFixture[str],
+    drifted : Callable[[str, str, str], None]
+):
+    """
+    Pins that the annotation for a drifted pair holds the value read from
+    each side, and that a pin only one pair reads fails that pair alone.
+    """
+    drifted(".mise/config.toml", "0.17.3", "0.17.2")
+
+    assert audit.parity() == 1
+    assert capsys.readouterr().out == (
+        "::error::parity mismatch in .mise/config.toml ruff pin ↔ crate/Cargo.toml "
+        "ruff release: '0.17.2' vs '0.17.3'\n"
+    )
+
+
 @mark.parametrize(
     ("triggers", "mapped"),
     [
@@ -1711,24 +1770,55 @@ def test_filters_counts_a_matrix_row_running_the_audit(
     assert audit.filters() == failed
 
 
+@mark.parametrize(("run", "failed"), [("repo:audit", 0), ("repo:lint", 1)])
+def test_filters_counts_a_called_workflow_running_the_audit(
+    audit       : ModuleType,
+    failed      : int,
+    monkeypatch : MonkeyPatch,
+    run         : str,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a workflow a pull-request workflow calls selects the files the
+    audit reads where one of its own jobs runs `repo:audit`, and leaves them
+    unselected where none does.
+    """
+    workdir(
+        {
+            ".github/scripts/checks.toml" : "deploy = ['**']\n",
+            ".github/workflows/ci.yml"    : (
+                "on: pull_request\n"
+                "jobs:\n  deploy:\n    uses: $/.github/workflows/deploy.yml\n"
+            ),
+            ".github/workflows/deploy.yml": (
+                "on: workflow_call\n"
+                f"jobs:\n  checks:\n    steps:\n      - run: mise run {run}\n"
+            )
+        }
+    )
+    monkeypatch.setattr(audit, "READ", {"read.txt"})
+
+    assert audit.filters() == failed
+
+
 @mark.parametrize(
     ("gates", "reported"),
     [
-        param({"ci": (GATE, "[check, plan]")}, "", id="waits-on-every-job"),
+        param({"ci": {}}, "", id="waits-on-every-job"),
         param(
-            {"ci": (GATE, "check")},
+            {"ci": {"needs": "check"}},
             "::error file=.github/workflows/ci.yml::the gate job does not wait on "
             "every other job\n",
             id = "job-left-out"
         ),
         param(
-            {"ci": ("Brief", "[check, plan]")},
+            {"ci": {"name": "Brief"}},
             "::error file=.github/workflows/ci.yml::the gate job keeps the name "
             "'Brief' on a draft\n",
             id = "named-on-a-draft"
         ),
         param(
-            {"ci": (GATE.replace("Brief", "Renamed"), "[check, plan]")},
+            {"ci": {"name": GATE.replace("Brief", "Renamed")}},
             "::error file=.github/workflows/ci.yml::the workflow ends on 'Renamed', "
             "which main.json omits\n"
             "::error::main.json requires checks no pull-request workflow ends on: "
@@ -1736,25 +1826,47 @@ def test_filters_counts_a_matrix_row_running_the_audit(
             id = "renamed"
         ),
         param(
-            {"ci": (GATE, "[check, plan]"), "lint": (GATE, "[check, plan]")},
+            {"ci": {}, "lint": {}},
             "::error::more than one pull-request workflow ends on a required check: "
             "['Brief']\n",
             id = "reported-twice"
+        ),
+        param({"ci": {"if": GUARD}}, SKIPPABLE, id="skipped-after-a-failure"),
+        param(
+            {"ci": {"if": ALWAYS.replace("&&", "&& github.actor == 'a' &&")}},
+            SKIPPABLE,
+            id = "skipped-on-a-condition"
+        ),
+        param(
+            {"ci": {"on": "{pull_request: {paths: ['site/**']}}"}},
+            FILTERED,
+            id = "paths-filtered"
+        ),
+        param(
+            {"ci": {"on": "{pull_request: {paths-ignore: ['**.md']}}"}},
+            FILTERED,
+            id = "paths-ignored"
+        ),
+        param(
+            {"ci": {"on": "{pull_request: {}, push: {paths: ['site/**']}}"}},
+            "",
+            id = "push-filtered"
         )
     ]
 )
 def test_gates_reports_each_way_a_required_check_passes_early(
     audit    : ModuleType,
     capsys   : CaptureFixture[str],
-    gates    : dict[str, tuple[str, str]],
+    gates    : dict[str, dict[str, str]],
     reported : str,
     workdir  : Callable[[dict[str, str]], Path]
 ):
     """
     Pins that the audit fails where the job reporting the required check
-    leaves a job out of its `needs`, keeps its name on a draft, takes a name
-    the ruleset does not require, or shares that name with the last job of
-    another pull-request workflow.
+    leaves a job out of its `needs`, keeps its name on a draft, takes a
+    name the ruleset does not require, shares that name with the last job of
+    another pull-request workflow, or can be skipped off a draft, and where
+    its workflow filters pull requests on paths.
     """
     ruleset = {
         "rules": [
@@ -1764,13 +1876,19 @@ def test_gates_reports_each_way_a_required_check_passes_early(
             }
         ]
     }
+    passing = {
+        "if"    : ALWAYS,
+        "name"  : GATE,
+        "needs" : "[check, plan]",
+        "on"    : "pull_request"
+    }
     workdir(
         {".github/rulesets/main.json": dumps(ruleset)} | {
             f".github/workflows/{workflow}.yml": (
-                "on: pull_request\njobs:\n  plan: {}\n  check: {}\n"
-                f"  gate:\n    name: {name}\n    needs: {needs}\n"
-            )
-            for workflow, (name, needs) in gates.items()
+                "on: {on}\njobs:\n  plan: {{}}\n  check: {{}}\n"
+                "  gate:\n    name: {name}\n    if: {if}\n    needs: {needs}\n"
+            ).format_map(passing | changes)
+            for workflow, changes in gates.items()
         }
     )
 
@@ -1915,24 +2033,6 @@ def test_parity_passes_where_no_pair_differs(
     assert capsys.readouterr().out == ""
 
 
-def test_parity_annotates_both_sides_of_a_drifted_pair(
-    audit   : ModuleType,
-    capsys  : CaptureFixture[str],
-    drifted : Callable[[str, str, str], None]
-):
-    """
-    Pins that the annotation for a drifted pair holds the value read from
-    each side, and that a pin only one pair reads fails that pair alone.
-    """
-    drifted(".mise/config.toml", "0.17.3", "0.17.2")
-
-    assert audit.parity() == 1
-    assert capsys.readouterr().out == (
-        "::error::parity mismatch in .mise/config.toml ruff pin ↔ crate/Cargo.toml "
-        "ruff release: '0.17.2' vs '0.17.3'\n"
-    )
-
-
 def test_parity_pairs_each_have_a_drift_row(
     audit   : ModuleType,
     drifted : Callable[[str, str, str], None]
@@ -1945,6 +2045,29 @@ def test_parity_pairs_each_have_a_drift_row(
     drifted("Cargo.toml", "crate", "crate")
 
     assert {label for label, _, _ in audit.parity_pairs()} == set(DRIFTS)
+
+
+def test_patterns_reports_a_retired_path_choosing_a_set_of_checks(
+    audit      : ModuleType,
+    capsys     : CaptureFixture[str],
+    repository : Callable[[dict[str, str], list[dict]], Path]
+):
+    """
+    Pins that a path in `checks.toml` left naming a retired file fails
+    the audit on an annotation naming the entry beside the set it chooses,
+    whereas a path selecting a tracked file and a `!` entry pass.
+    """
+    paths = ["site/**", "!wasm/target/**", "wasm/build"]
+    repository(
+        TREE | {".github/scripts/checks.toml": f"deploy = {dumps(paths)}\n"},
+        []
+    )
+
+    assert audit.patterns() == 1
+    assert capsys.readouterr().out == (
+        "::error::checks.toml paths selecting no tracked file: "
+        "['deploy: wasm/build']\n"
+    )
 
 
 @mark.parametrize(

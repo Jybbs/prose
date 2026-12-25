@@ -53,8 +53,10 @@ them fails.
                reads.
     gates      The checks the `main` ruleset requires are the names of the
                jobs the pull-request workflows end on, one workflow to a
-               name, each job waiting on every other in its workflow and
-               taking that name off a draft alone.
+               name, each job waiting on every other in its workflow,
+               running however they end, and taking that name off a draft
+               alone, and none of those workflows filters its trigger on
+               paths.
     drafts     Every `pull_request` trigger runs on the `READY_TYPES`, and
                every job of its workflow ends its `if` on the `DRAFT_GUARD`,
                so a draft runs no job until it is marked ready, and no
@@ -102,7 +104,8 @@ from tomllib         import loads
 from typing          import NoReturn
 from yaml            import AnchorToken, BaseLoader, load_all, scan
 
-BRIEF = (
+ALWAYS = "${{ always() && !github.event.pull_request.draft }}"
+BRIEF  = (
     r"\$\{\{ github\.event_name == 'pull_request' && "
     r"!github\.event\.pull_request\.draft && '([^']+)' \|\| '[^']+' \}\}"
 )
@@ -641,11 +644,13 @@ def forms() -> int:
 def gates() -> int:
     """
     Reports every check the `main` ruleset requires that no pull-request
-    workflow ends on, a pull-request workflow ending on a job whose name the
-    ruleset does not require, a required name more than one workflow ends
-    on, a final job that does not wait on every other job, and a final job
-    keeping a required name on a draft, where its skip reads as a pass. A
-    job with no `name` reports under its key.
+    workflow ends on, a pull-request workflow ending on a job whose name
+    the ruleset does not require, a required name more than one workflow
+    ends on, a trigger filtering on paths, which reports no check for a pull
+    request it leaves out, a final job that does not wait on every other
+    job, and a final job that keeps a required name on a draft or whose `if`
+    is not `ALWAYS`, where its skip reads as a pass. A job with no `name`
+    reports under its key.
     """
     required = {
         check["context"]
@@ -672,6 +677,14 @@ def gates() -> int:
             (
                 waited != {other for other, _ in others},
                 f"the {job} job does not wait on every other job"
+            ),
+            (
+                gate.get("if") != ALWAYS,
+                f"the {job} job can be skipped, its if other than {ALWAYS!r}"
+            ),
+            (
+                {"paths", "paths-ignore"} & events(flow)["pull_request"].keys(),
+                "the pull_request trigger filters on paths"
             )
         ):
             if broken:
