@@ -1,18 +1,21 @@
 #!/usr/bin/env -S bash -euo pipefail
-#MISE description = "Group the caches by key prefix and delete every entry but the newest in each group"
+#MISE description = "Group the caches by key prefix and delete every entry but the newest in each group, and every read-only entry"
 
 endpoint="repos/$GITHUB_REPOSITORY/actions/caches"
 
 superseded=$(gh api --jq '.actions_caches[]' --paginate "$endpoint?per_page=100" \
   | jq -rs '
   def generation:
-    (if startswith("v0-rust-") then -2 else -1 end) as $drop
-    | split("-")
-    | .[:$drop]
+    split("-") as $parts
+    | ($parts | map(select(test("^[0-9a-f]{40}$") | not))) as $stable
+    | if $stable == $parts then $parts[:-1] else $stable end
     | join("-");
   map(select(.key | index("-")))
   | group_by(.key | generation)
-  | map(sort_by(.created_at)[:-1])
+  | map(
+      sort_by(.created_at)
+      | if .[0].key | test("^mbx-[^-]+-ro-") then . else .[:-1] end
+    )
   | add // []
   | .[]
   | [.id, .key, .size_in_bytes]

@@ -259,7 +259,7 @@ jobs:
   prune:
     name            : 🍂 Prune
     if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    needs           : press
+    needs           : [checks, press]
     permissions     : { actions: write, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
