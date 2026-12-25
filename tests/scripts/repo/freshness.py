@@ -61,7 +61,10 @@ SKIPPING = {
         ["public/readme/*.gif"]
     ),
     "site:render"   : (SITE, None),
-    "site:sweep"    : (SITE, None),
+    "site:sweep"    : (
+        SITE + ["!{{ env.PROSE_AXE_SHARD | default(value='1/1') }}"],
+        None
+    ),
     "wasm:lint"     : (["@group:wasm", ".cargo/**/*"], None),
     "wasm:smoke"    : (["@group:site", "@group:wasm"], None)
 }
