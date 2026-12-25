@@ -62,7 +62,7 @@ wasm_reach() {
                 value: [.dependencies[] | select(.path and .kind != "dev") | .path]
               })
             | from_entries) as $paths
-        | def reach: ., ($paths[.][] | reach);
+        | def reach: ., ($paths[.][]? | reach);
           [.packages[]
             | select(.name == "prose_wasm")
             | .manifest_path
