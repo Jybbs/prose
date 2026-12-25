@@ -3,19 +3,25 @@ run-name    : 🪻 Release · ${{ github.head_ref || github.ref_name }}
 permissions : { contents: read }
 
 env:
-  REF : ${{ github.head_ref || github.ref_name }}
-  SHA : ${{ github.event.pull_request.head.sha || github.sha }}
+  PARENT : ${{ github.event.pull_request.base.sha }}
+  REF    : ${{ github.head_ref || github.ref_name }}
+  SHA    : ${{ github.event.pull_request.head.sha || github.sha }}
 
 on:
   pull_request:
     paths:
-      - .github/actions/**
-      - .github/scripts/**
+      - .github/actions/build-wheel/**
+      - .github/actions/download-wheels/**
+      - .github/actions/mise-floor/**
+      - .github/actions/provision-cargo/**
+      - .github/actions/provision-uv/**
+      - .github/scripts/platforms.toml
       - .github/workflows/release.yml
       - .mise/config.toml
       - .mise/mise.lock
-      - .mise/lib/**
-      - .mise/tasks/gha/**
+      - .mise/tasks/gha/plan.py
+      - .mise/tasks/gha/readme.py
+      - .mise/tasks/gha/validate
       - Cargo.lock
       - Cargo.toml
       - crate/Cargo.toml
@@ -43,6 +49,7 @@ jobs:
     outputs:
       matrix : ${{ steps.matrix.outputs.matrix }}
       smoke  : ${{ steps.matrix.outputs.smoke }}
+      wheels : ${{ steps.matrix.outputs.wheels }}
 
     steps:
       - &checkout
@@ -61,7 +68,7 @@ jobs:
 
   build:
     name            : 🎻 ${{ matrix.name }}
-    if              : *ready
+    if              : &wheels ${{ needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
     needs           : plan
     runs-on         : ${{ matrix.runner }}
     timeout-minutes : 30
@@ -91,7 +98,7 @@ jobs:
 
   sdist:
     name            : 🚢 sdist
-    if              : *ready
+    if              : *wheels
     needs           : plan
     runs-on         : *ubuntu
     timeout-minutes : *timeout
@@ -180,8 +187,8 @@ jobs:
 
   gate:
     name            : 🗞️ Brief
-    if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [build, sdist, validate, publish]
+    if              : ${{ always() && needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
+    needs           : [build, plan, publish, sdist, validate]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
