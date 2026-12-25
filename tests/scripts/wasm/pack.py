@@ -28,7 +28,8 @@ def test_publication_waits_for_smoke(
         "for file in prose_wasm.js prose_wasm.d.ts prose_wasm_bg.wasm "
         'prose_wasm_bg.wasm.d.ts; do echo staged > "$3/$file"; done\n'
     )
-    stand_in("playwright", 'echo "Install location: $PWD/chromium"\n')
+    stand_in("mise", '[ "$*" = "run site:bake" ]\n')
+    stand_in("playwright",'echo "Install location: $PWD/chromium"\n')
     for tool in ("wasm-opt", "vitest"):
         stand_in(tool, f"exit {int(failure == tool)}\n")
 
