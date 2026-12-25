@@ -18,6 +18,9 @@ interface State {
 }
 
 const KICKER_BUTTON = 'button:has(> .kicker)'
+// The `k/n` share of the built pages this run audits, named by `PROSE_AXE_SHARD`, or every page.
+const [SHARE, SHARES] = (process.env.PROSE_AXE_SHARD ?? '1/1').split('/').map(Number) as [number, number]
+const AUDITED = PAGES.filter((_, index) => index % SHARES === SHARE - 1)
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
 // Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
@@ -227,7 +230,7 @@ it('keeps the audit media settings when another suite connects', async () => {
 })
 
 describe.each(SCHEMES)('the built pages in the %s scheme', scheme => {
-  it.concurrent.for(PAGES)('%s has no axe violations', async (file, { expect }) => {
+  it.concurrent.for(AUDITED)('%s has no axe violations', async (file, { expect }) => {
     await expect(audited(file)[scheme]).resolves.toStrictEqual([])
   })
 })
