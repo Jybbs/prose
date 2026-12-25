@@ -52,7 +52,9 @@ them fails.
                the site code, a `provision` task, or a task's `outputs`
                reads.
     gates      The checks the `main` ruleset requires are the names of the
-               jobs the pull-request workflows end on.
+               jobs the pull-request workflows end on, one workflow to a
+               name, each job waiting on every other in its workflow and
+               taking that name off a draft alone.
     drafts     Every `pull_request` trigger runs on the `READY_TYPES`, and
                every job of its workflow ends its `if` on the `DRAFT_GUARD`,
                so a draft runs no job until it is marked ready, and no

@@ -300,7 +300,7 @@ jobs:
           mise run site:fit
 
   gate:
-    name            : 🗞️ Brief
+    name            : 🗒️ Summary
     if              : ${{ always() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
     needs           : [checks, deploy, fit, preview, press, render, sweep]
     runs-on         : *ubuntu

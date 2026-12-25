@@ -164,7 +164,7 @@ jobs:
         run  : gh workflow run deploy.yml --ref main
 
   gate:
-    name            : 🗞️ Brief
+    name            : 🗒️ Summary
     if              : ${{ always() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
     needs           : [build, sdist, validate, publish]
     runs-on         : *ubuntu

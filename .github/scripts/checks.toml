@@ -6,7 +6,7 @@ check = [
   "!tests/site/**",
   "site/**.md",
   "tests/site/wasm/**",
-  "vendor/**.md",
+  "vendor/**.md"
 ]
 deploy = [
   ".cargo/**",
@@ -32,7 +32,7 @@ deploy = [
   "tests/rust/**",
   "tests/site/**",
   "unify/**",
-  "wasm/**",
+  "wasm/**"
 ]
 release = [
   ".github/actions/**",
@@ -47,5 +47,5 @@ release = [
   "crate/Cargo.toml",
   "crate/pyproject.toml",
   "harness/Cargo.toml",
-  "vendor/**",
+  "vendor/**"
 ]

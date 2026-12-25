@@ -598,6 +598,35 @@ def test_the_site_build_reads_github_with_the_workflow_token():
     }
 
 
+@mark.parametrize(
+    "workflow",
+    [path.stem for path in sorted((ROOT / ".github/workflows").glob("*.yml"))]
+)
+def test_the_pull_request_run_alone_reports_the_required_check(workflow: str):
+    """
+    Pins that no job of any workflow but the last of `ci.yml` carries the
+    name the `main` ruleset requires, and that `ci.yml` drops it off a pull
+    request, so a run started by hand on a branch never reports it.
+    """
+    required, = (
+        check["context"]
+        for rule in load(".github/rulesets/main.json")["rules"]
+        if rule["type"] == "required_status_checks"
+        for check in rule["parameters"]["required_status_checks"]
+    )
+    names = [
+        job["name"]
+        for job in load(f".github/workflows/{workflow}.yml")["jobs"].values()
+        if required in job.get("name", "")
+    ]
+    assert names == (
+        [
+            "${{ github.event_name == 'pull_request' && "
+            f"!github.event.pull_request.draft && '{required}' || '🗒️ Summary' }}}}"
+        ] if workflow == "ci" else []
+    )
+
+
 @mark.parametrize("action", ["provision-cargo", "provision-uv"])
 def test_each_provision_action_checks_the_projects_conditions(action: str):
     """
@@ -651,6 +680,13 @@ def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
         param(["🪻 Corpus / 🦋 Delta"], {"corpus": "failure"}, 0, id="delta-only"),
         param(["🪻 Corpus / ⚓ Settle"], {"corpus": "failure"}, 1, id="check-failed"),
         param([], {"corpus": "failure"}, 1, id="failure-unlisted"),
+        param(
+            ["🪻 Corpus / 🦋 Delta"],
+            {"corpus": "failure", "deploy": "failure"},
+            1,
+            id = "failure-unlisted-beside-delta"
+        ),
+        param([], {"corpus": "cancelled"}, 1, id="cancelled"),
         param([], {"corpus": "skipped"}, 1, id="chosen-but-skipped"),
         param([], {"plan": "failure"}, 1, id="choice-failed")
     ]
@@ -665,12 +701,12 @@ def test_the_pull_request_gate_reads_every_job_of_the_run(
 ):
     """
     Pins that the one gate fails on a failed job, a failure it cannot name,
-    a chosen set that never ran, or a failed choice, and that the delta
-    alone decides nothing.
+    a cancelled or chosen set that never ran, or a failed choice, that the
+    delta alone decides nothing, and that a set the paths leave out passes.
     """
-    needs = {job: {"result": results.get(job, "success")} for job in ("corpus", "plan")}
-    needs["plan"]["outputs"] = {"corpus": "true"}
-    needs["deploy"]          = {"result": "skipped"}
+    passed = {"corpus": "success", "deploy": "skipped", "plan": "success"}
+    needs  = {job: {"result": result} for job, result in (passed | results).items()}
+    needs["plan"]["outputs"] = {"corpus": "true", "deploy": "false"}
     monkeypatch.setenv("NEEDS", dumps(needs))
     brief = task("gha/brief")
     monkeypatch.setattr(

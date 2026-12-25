@@ -255,7 +255,7 @@ jobs:
         run  : mise run rust:subsets
 
   gate:
-    name            : 🗞️ Brief
+    name            : 🗒️ Summary
     if              : ${{ always() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
     needs           : [bake, delta, imports, mutations, plan, settle, subsets]
     runs-on         : *ubuntu

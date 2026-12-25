@@ -150,28 +150,27 @@ class Summary:
         Renders the pull request's gate summary and exits with its verdict.
         A called workflow's result folds its jobs into one, so each job
         is read from GitHub by name. A need that failed with no failed job
-        listed, and a chosen set of checks that was skipped, fail as well.
+        listed, and a chosen set of checks that was skipped, fail as well, a
+        failed delta accounting for the corpus result alone.
         """
         workflow  = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
         informing = f" / {corpus_jobs(workflow)[0]['delta']}"
         failed    = [
-            job for job in run_jobs()
+            job | {"informs": job["name"].endswith(informing)} for job in run_jobs()
             if job["result"] not in (None, "neutral", "skipped", "success")
         ]
+        gating = any(not job["informs"] for job in failed)
         chosen = self.needs["plan"].get("outputs", {})
         unrun  = [
             {"name": job, "result": self._result(job), "url": ""}
             for job in self.needs
             if job != "plan"
             if chosen.get(job) == "true" and self._result(job) == "skipped"
-            or self._result(job) in ("cancelled", "failure") and not failed
+            or self._result(job) in ("cancelled", "failure")
+            and not (gating or failed and job == "corpus")
         ]
-        for job in failed:
-            job["informs"] = job["name"].endswith(informing)
 
-        verdict = self._failed("plan") or bool(unrun) or any(
-            not job["informs"] for job in failed
-        )
+        verdict = self._failed("plan") or bool(unrun) or gating
         self._emit(
             "ci",
             check_mark = "❌" if verdict else "✅",

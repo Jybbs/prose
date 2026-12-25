@@ -28,8 +28,12 @@ ALL_MISSING = "['opened', 'ready_for_review', 'reopened', 'synchronize']"
 COVERING    = ["Cargo.lock", "site/**", "wasm/**"]
 DEBS        = ".github/actions/restore-debs/action.yml"
 DEPLOY      = ".github/workflows/deploy.yml"
-GUARD       = "${{ !github.event.pull_request.draft }}"
-LEFT_OUT    = (
+GATE        = (
+    "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && "
+    "'Brief' || 'Summary' }}"
+)
+GUARD    = "${{ !github.event.pull_request.draft }}"
+LEFT_OUT = (
     "::error::tasks whose sources leave out a git-ignored task output they select: "
     "['site:typecheck: site/public/wasm/*']\n"
 )
@@ -1705,6 +1709,73 @@ def test_filters_counts_a_matrix_row_running_the_audit(
     monkeypatch.setattr(audit, "tracked", lambda *paths: [])
 
     assert audit.filters() == failed
+
+
+@mark.parametrize(
+    ("gates", "reported"),
+    [
+        param({"ci": (GATE, "[check, plan]")}, "", id="waits-on-every-job"),
+        param(
+            {"ci": (GATE, "check")},
+            "::error file=.github/workflows/ci.yml::the gate job does not wait on "
+            "every other job\n",
+            id = "job-left-out"
+        ),
+        param(
+            {"ci": ("Brief", "[check, plan]")},
+            "::error file=.github/workflows/ci.yml::the gate job keeps the name "
+            "'Brief' on a draft\n",
+            id = "named-on-a-draft"
+        ),
+        param(
+            {"ci": (GATE.replace("Brief", "Renamed"), "[check, plan]")},
+            "::error file=.github/workflows/ci.yml::the workflow ends on 'Renamed', "
+            "which main.json omits\n"
+            "::error::main.json requires checks no pull-request workflow ends on: "
+            "['Brief']\n",
+            id = "renamed"
+        ),
+        param(
+            {"ci": (GATE, "[check, plan]"), "lint": (GATE, "[check, plan]")},
+            "::error::more than one pull-request workflow ends on a required check: "
+            "['Brief']\n",
+            id = "reported-twice"
+        )
+    ]
+)
+def test_gates_reports_each_way_a_required_check_passes_early(
+    audit    : ModuleType,
+    capsys   : CaptureFixture[str],
+    gates    : dict[str, tuple[str, str]],
+    reported : str,
+    workdir  : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that the audit fails where the job reporting the required check
+    leaves a job out of its `needs`, keeps its name on a draft, takes a name
+    the ruleset does not require, or shares that name with the last job of
+    another pull-request workflow.
+    """
+    ruleset = {
+        "rules": [
+            {
+                "parameters" : {"required_status_checks": [{"context": "Brief"}]},
+                "type"       : "required_status_checks"
+            }
+        ]
+    }
+    workdir(
+        {".github/rulesets/main.json": dumps(ruleset)} | {
+            f".github/workflows/{workflow}.yml": (
+                "on: pull_request\njobs:\n  plan: {}\n  check: {}\n"
+                f"  gate:\n    name: {name}\n    needs: {needs}\n"
+            )
+            for workflow, (name, needs) in gates.items()
+        }
+    )
+
+    assert audit.gates() == bool(reported)
+    assert capsys.readouterr().out == reported
 
 
 @mark.parametrize(
