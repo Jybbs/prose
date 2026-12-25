@@ -107,7 +107,7 @@ from yaml            import AnchorToken, BaseLoader, load_all, scan
 ALWAYS = "${{ always() && !github.event.pull_request.draft }}"
 BRIEF  = (
     r"\$\{\{ github\.event_name == 'pull_request' && "
-    r"!github\.event\.pull_request\.draft && '([^']+)' \|\| '[^']+' \}\}"
+    r"!github\.event\.pull_request\.draft && '([^']+)' \|\| '([^']+)' \}\}"
 )
 CACHE_GUARD       = r"\$\{\{ github\.event_name != 'pull_request'(?: && [^|]+)? \}\}"
 CACHING: set[str] = {
@@ -665,6 +665,7 @@ def gates() -> int:
         *others, (job, gate) = flow["jobs"].items()
         name                 = gate.get("name", job)
         guarded              = fullmatch(BRIEF, name)
+        kept                 = guarded[2] if guarded else name
         ended.append(reports := guarded[1] if guarded else name)
         waits  = gate.get("needs", [])
         waited = {waits} if isinstance(waits, str) else set(waits)
@@ -673,7 +674,10 @@ def gates() -> int:
                 reports not in required,
                 f"the workflow ends on {reports!r}, which main.json omits"
             ),
-            (not guarded, f"the {job} job keeps the name {reports!r} on a draft"),
+            (
+                not guarded or kept in required,
+                f"the {job} job keeps the name {kept!r} on a draft"
+            ),
             (
                 waited != {other for other, _ in others},
                 f"the {job} job does not wait on every other job"

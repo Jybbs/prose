@@ -1746,7 +1746,8 @@ def test_filters_counts_a_matrix_row_running_the_audit(
     """
     Pins that a workflow whose matrix row runs `repo:audit` through a report
     file selects the files the audit reads, and that a row running another
-    task leaves them unselected.
+    task leaves them unselected beside a job of the same workflow that runs
+    the audit for other files.
     """
     workdir(
         {
@@ -1757,10 +1758,7 @@ def test_filters_counts_a_matrix_row_running_the_audit(
                 f"        include:\n          - task: {run}\n"
                 "    steps:\n"
                 '      - run: mise run -c --report-file "$REPORT" ${{ matrix.task }}\n'
-            ),
-            ".github/workflows/lint.yml": (
-                "on:\n  pull_request:\n    paths: ['other/**']\n"
-                "jobs:\n  lint:\n    steps:\n      - run: true\n"
+                "  lint:\n    steps:\n      - run: mise run repo:audit\n"
             )
         }
     )
@@ -1816,6 +1814,12 @@ def test_filters_counts_a_called_workflow_running_the_audit(
             "::error file=.github/workflows/ci.yml::the gate job keeps the name "
             "'Brief' on a draft\n",
             id = "named-on-a-draft"
+        ),
+        param(
+            {"ci": {"name": GATE.replace("Summary", "Brief")}},
+            "::error file=.github/workflows/ci.yml::the gate job keeps the name "
+            "'Brief' on a draft\n",
+            id = "named-again-on-a-draft"
         ),
         param(
             {"ci": {"name": GATE.replace("Brief", "Renamed")}},

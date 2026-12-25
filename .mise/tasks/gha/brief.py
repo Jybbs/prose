@@ -152,8 +152,9 @@ class Summary:
         read from GitHub and placed in the set of checks whose name opens
         its own, or in `check` where none does. A set that failed or was
         cancelled with no job listed to account for it, and a chosen set
-        that was skipped, fail as well. A failed delta accounts for a failed
-        corpus, never for a cancelled one.
+        that was skipped, fail as well, the choice itself counting as one
+        always chosen. A failed delta accounts for a failed corpus, never
+        for a cancelled one.
         """
         sets, sweeps = (
             corpus_jobs(Path(path).read_text(encoding="utf-8"))[0]
@@ -172,20 +173,15 @@ class Summary:
             job["set"] for job in failed
             if not job["informs"] or self._result(job["set"]) == "failure"
         }
-        chosen = self.needs["plan"].get("outputs", {})
+        chosen = self.needs["plan"].get("outputs", {}) | {"plan": "true"}
         unrun  = [
             {"name": job, "result": self._result(job), "url": ""}
             for job in self.needs
-            if job != "plan"
             if chosen.get(job) == "true" and self._result(job) == "skipped"
             or self._result(job) in ("cancelled", "failure") and job not in accounted
         ]
 
-        verdict = (
-            self._failed("plan")
-            or bool(unrun)
-            or any(not job["informs"] for job in failed)
-        )
+        verdict = bool(unrun) or any(not job["informs"] for job in failed)
         self._emit(
             "ci",
             check_mark = "❌" if verdict else "✅",
