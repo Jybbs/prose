@@ -585,6 +585,17 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
+def test_the_prune_runs_after_a_failed_check_row():
+    """
+    Asserts that the `deploy.yml` prune runs unless the run was cancelled,
+    so the entries a run saved are pruned even where a check row or the site
+    build failed.
+    """
+    assert JOBS["prune"]["if"].startswith(
+        "${{ !cancelled() && github.event_name != 'pull_request' && "
+    )
+
+
 def test_the_prune_waits_on_every_job_that_saves_a_cache():
     """
     Asserts that the `deploy.yml` prune starts once the check rows and
