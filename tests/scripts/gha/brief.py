@@ -152,6 +152,29 @@ def test_a_failed_publish_fails_the_gate_beside_a_published_one(
 
 @mark.parametrize(
     ("workflow", "job", "field"),
+    [
+        ("ci", "check", "task"),
+        ("deploy", "checks", "task"),
+        ("warm", "checks", "command")
+    ]
+)
+def test_a_coverage_row_writes_no_cache_note(workflow: str, job: str, field: str):
+    """
+    Asserts that the coverage row alone turns off the `mbx` cache note.
+    """
+    checks = load(f".github/workflows/{workflow}.yml")["jobs"][job]
+    steps  = {step["name"]: step for step in checks["steps"]}
+    assert [
+        row["name"] for row in checks["strategy"]["matrix"]["include"]
+        if row[field].endswith(":upload")
+    ] == ["☂️ Coverage"]
+    assert steps["Provision Cargo"]["with"]["summary"] == (
+        f"${{{{ !endsWith(matrix.{field}, ':upload') }}}}"
+    )
+
+
+@mark.parametrize(
+    ("workflow", "job", "field"),
     [("ci", "check", "task"), ("warm", "checks", "command")]
 )
 def test_a_rust_coverage_row_installs_the_integration_test_tools(
@@ -399,7 +422,11 @@ def test_provision_cargo_isolates_warm_and_readonly_keys():
         for step in load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
     }
     mbx = steps["Restore the mbx cache"]
-    assert "env" not in mbx
+    assert mbx["env"] == {
+        "NODE_OPTIONS": "${{ inputs.summary == 'false' && "
+                        "'--import=data:text/javascript,"
+                        "delete%20process.env.GITHUB_STEP_SUMMARY' || '' }}"
+    }
     assert mbx["with"]["backend"] == (
         "${{ inputs.shared-key == '' && 'local' || 'github' }}"
     )
@@ -601,7 +628,8 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     """
     Asserts that each matrix row of `ci.yml` and `deploy.yml` runs its task
     with `-c --report-file`, so sibling tasks all report, and that a step
-    after it lists them even once the task failed.
+    after it lists them even once the task failed, except in the coverage
+    row.
     """
     flow  = load(f".github/workflows/{workflow}.yml")
     steps = flow["jobs"]["check" if workflow == "ci" else "checks"]["steps"]
@@ -609,7 +637,7 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     after = steps[steps.index(run) + 1]
     assert run["run"].startswith('mise run -c --report-file "$REPORT" ')
     assert after["run"] == "mise run gha:brief tasks"
-    assert after["if"] == "${{ !cancelled() }}"
+    assert after["if"] == "${{ !cancelled() && !endsWith(matrix.task, ':upload') }}"
     assert run["env"]["REPORT"] == "${{ runner.temp }}/tasks.json"
     assert after["env"] == {
         "REPORT" : "${{ runner.temp }}/tasks.json",

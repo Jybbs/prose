@@ -96,6 +96,7 @@ jobs:
         with:
           save       : &no-save 'false'
           shared-key : ${{ matrix.shared-key }}
+          summary    : ${{ !endsWith(matrix.task, ':upload') }}
           tools      : ${{ matrix.tools }}
 
       - name : mise run ${{ matrix.task }}
@@ -108,7 +109,7 @@ jobs:
         env:
           REPORT : ${{ runner.temp }}/tasks.json
           ROW    : ${{ matrix.name }}
-        if   : ${{ !cancelled() }}
+        if   : ${{ !cancelled() && !endsWith(matrix.task, ':upload') }}
         run  : mise run gha:brief tasks
 
   press:
