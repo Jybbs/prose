@@ -19,8 +19,8 @@ def test_prune_keeps_the_newest_entry_of_each_read_group(
 ):
     """
     Pins that commit ids are left out of a group's name wherever they sit,
-    and that a read-only entry goes even where it is the newest of its
-    group.
+    that a key holding none is grouped by all but its last part, and that a
+    read-only entry goes even where it is the newest of its group.
     """
     old, new = "a" * 40, "b" * 40
     keys     = [
@@ -29,6 +29,7 @@ def test_prune_keeps_the_newest_entry_of_each_read_group(
         for suffix in ("", f"-incremental-{sha}", "-source-times")
     ]
     keys.append(f"mbx-Linux-ro-x-{new}")
+    keys.extend(f"wasm-module-Linux-{digest * 64}" for digest in "cd")
     listed = "\n".join(
         dumps(
             {
@@ -53,4 +54,4 @@ def test_prune_keeps_the_newest_entry_of_each_read_group(
 
     run([TASK], check=True)
 
-    assert sorted(deleted.read_text().split()) == ["0", "1", "2", "6"]
+    assert sorted(deleted.read_text().split()) == ["0", "1", "2", "6", "7"]

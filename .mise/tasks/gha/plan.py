@@ -157,7 +157,7 @@ def pins(ref: str) -> dict[str, dict]:
     """
     Reads what a wheel build takes from the mise config and lockfile at
     `ref`, meaning the pin of each tool the build installs or runs, and the
-    config's `[env]`, `[settings]`, and `min_version`.
+    config's `[env]`, `[settings]`, `[tool_config]`, and `min_version`.
 
     Returns:
         Each file's share, keyed by its path.
@@ -171,7 +171,7 @@ def pins(ref: str) -> dict[str, dict]:
     return {
         config : {
             **{key: read[config].get(key) for key in (
-                "env", "min_version", "settings"
+                "env", "min_version", "settings", "tool_config"
             )},
             "tools": {name: read[config]["tools"].get(name) for name in tools}
         },

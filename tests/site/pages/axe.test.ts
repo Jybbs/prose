@@ -4,7 +4,7 @@ import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
 import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 
-import { audit, prepareAxe } from '../axe'
+import { audit, prepareAxe, shardPages } from '../axe'
 import type { Finding } from '../axe'
 
 import { connect } from '../browser'
@@ -18,9 +18,7 @@ interface State {
 }
 
 const KICKER_BUTTON = 'button:has(> .kicker)'
-// The `k/n` share of the built pages this run audits, named by `PROSE_AXE_SHARD`, or every page.
-const [SHARE, SHARES] = (process.env.PROSE_AXE_SHARD ?? '1/1').split('/').map(Number) as [number, number]
-const AUDITED = PAGES.filter((_, index) => index % SHARES === SHARE - 1)
+const AUDITED = shardPages(PAGES, process.env.PROSE_AXE_SHARD)
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
 // Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
@@ -213,6 +211,7 @@ const audited = (file: string): Record<Scheme, Promise<Finding[]>> =>
 
 it('finds the built pages', () => {
   expect(PAGES, 'the sweep reads the bundle `mise run site:press` builds').toContain('reference/kit.html')
+  expect(AUDITED, 'the share `PROSE_AXE_SHARD` names holds a page').not.toHaveLength(0)
 })
 
 it('keeps the audit media settings when another suite connects', async () => {
