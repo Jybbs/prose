@@ -1,26 +1,42 @@
 """
 Pins the Deploy and Warm gates `gha:brief` renders, reading the jobs each
-judges from the `gate` job's `needs` in `deploy.yml` and `warm.yml`, so a
-row the workflow waits on and the verdict leaves out fails here, the line
-the Draft summary renders for each outcome `gha:cut` emits, the workflow
-token the Deploy site build reads GitHub with, and the job dependencies and
-build profile the Deploy, Release, and CI workflows declare.
+judges from the `gate` job's `needs` in `deploy.yml` and `warm.yml`, so
+a row the workflow waits on and the verdict leaves out fails here, the
+line the Draft summary renders for each outcome `gha:cut` emits, the
+workflow token the Deploy site build and the CI gate read GitHub with,
+the concurrency group and the secrets of each workflow CI calls, and the
+job dependencies and build profile the Deploy, Release, and CI workflows
+declare.
 """
 
-from collections.abc import Callable
-from json            import dumps
-from pathlib         import Path
-from pytest          import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
-from tomllib         import loads
-from types           import ModuleType
-from yaml            import safe_load
+from collections.abc   import Callable
+from json              import dumps
+from pathlib           import Path
+from pytest            import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
+from pytest_subprocess import FakeProcess
+from re                import findall
+from tomllib           import loads
+from types             import ModuleType
+from yaml              import BaseLoader, load as load_yaml, safe_load
 
-ROOT    = Path(__file__).resolve().parents[3]
+ROOT   = Path(__file__).resolve().parents[3]
+CALLED = {
+    job["uses"].removeprefix("$/"): job.get("secrets", {})
+    for job in safe_load(
+        (ROOT / ".github/workflows/ci.yml").read_text()
+    )["jobs"].values()
+    if "uses" in job
+}
+CHOSEN = [*safe_load(
+    (ROOT / ".github/workflows/ci.yml").read_text()
+)["jobs"]["plan"]["outputs"]]
 COMMIT  = "[`abcdef0`](https://example.test/owner/repo/commit/abcdef012345)"
 CUT     = safe_load((ROOT / ".github/workflows/draft.yml").read_text())["jobs"]["cut"]
 DRAFT   = "https://example.test/owner/repo/releases/tag/untagged-1"
 JOBS    = safe_load((ROOT / ".github/workflows/deploy.yml").read_text())["jobs"]
+PAGE    = "https://example.test/owner/repo/actions/runs/1/job/2"
 RELEASE = safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+TABLE   = ["", "| Check | Result |", "|---|---|"]
 URL     = "https://preview.example.test"
 WARM    = safe_load((ROOT / ".github/workflows/warm.yml").read_text())["jobs"]
 
@@ -476,6 +492,17 @@ def test_the_axe_shares_cover_every_page():
     assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
 
 
+def test_the_deploy_workflow_returns_the_preview_address():
+    """
+    Pins that `deploy.yml` returns the address its preview published to the
+    workflow calling it, whose summary links it.
+    """
+    flow = load_yaml((ROOT / ".github/workflows/deploy.yml").read_text(), BaseLoader)
+    assert flow["on"]["workflow_call"]["outputs"] == {
+        "url": {"value": "${{ jobs.preview.outputs.url }}"}
+    }
+
+
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
@@ -610,6 +637,63 @@ def test_the_prune_waits_on_every_job_that_saves_a_cache():
     assert set(JOBS["prune"]["needs"]) == {"checks", "press"}
 
 
+def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
+    fp          : FakeProcess,
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins the endpoint, the paging, and the fields of the `gh api` call the
+    gate lists the run's jobs with, and that each line it prints reads as
+    one job, a job still running holding no result.
+    """
+    jobs = [
+        {"name": "🪶 Format", "result": "failure", "url": PAGE},
+        {"name": "🗞️ Brief", "result": None, "url": PAGE}
+    ]
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")
+    fp.register(
+        [
+            "gh", "api",
+            "--jq", ".jobs[] | {name, result: .conclusion, url: .html_url}",
+            "--paginate", "repos/owner/repo/actions/runs/1/jobs?per_page=100"
+        ],
+        stdout = "".join(f"{dumps(job)}\n" for job in jobs)
+    )
+
+    assert task("gha/brief").run_jobs() == jobs
+
+
+@mark.parametrize(
+    "workflow",
+    [path.stem for path in sorted((ROOT / ".github/workflows").glob("*.yml"))]
+)
+def test_the_pull_request_run_alone_reports_the_required_check(workflow: str):
+    """
+    Pins that no job of any workflow but the last of `ci.yml` carries the
+    name the `main` ruleset requires, and that `ci.yml` drops it off a pull
+    request, so a run started by hand on a branch never reports it.
+    """
+    required, = (
+        check["context"]
+        for rule in load(".github/rulesets/main.json")["rules"]
+        if rule["type"] == "required_status_checks"
+        for check in rule["parameters"]["required_status_checks"]
+    )
+    names = [
+        job["name"]
+        for job in load(f".github/workflows/{workflow}.yml")["jobs"].values()
+        if required in job.get("name", "")
+    ]
+    assert names == (
+        [
+            "${{ github.event_name == 'pull_request' && "
+            f"!github.event.pull_request.draft && '{required}' || '🗒️ Summary' }}}}"
+        ] if workflow == "ci" else []
+    )
+
+
 @mark.parametrize("action", ["provision-cargo", "provision-uv"])
 def test_each_provision_action_checks_the_projects_conditions(action: str):
     """
@@ -619,6 +703,267 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     steps  = load(f".github/actions/{action}/action.yml")["runs"]["steps"]
     doctor = [step for step in steps if step.get("run") == "mise doctor project"]
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
+
+
+def test_the_pull_request_gate_reads_github_with_the_workflow_token():
+    """
+    Asserts that the last job of `ci.yml` passes the workflow token to the
+    step listing the run's jobs, and grants that token the `actions: read`
+    the listing needs.
+    """
+    gate  = load(".github/workflows/ci.yml")["jobs"]["gate"]
+    steps = {step["name"]: step for step in gate["steps"]}
+    assert gate["permissions"] == {"actions": "read", "contents": "read"}
+    assert steps["Summarize and gate"]["env"] == {
+        "GH_TOKEN" : "${{ github.token }}",
+        "NEEDS"    : "${{ toJSON(needs) }}"
+    }
+
+
+@mark.usefixtures("gate")
+def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
+    capsys      : CaptureFixture[str],
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that `Summary().corpus()` renders every job in `corpus.yml`'s
+    `gate.needs` in order and exits 0 when every job that ran succeeded.
+    """
+    needs = {
+        job: {"result": "skipped" if job in ("bake", "delta") else "success"}
+        for job in load(".github/workflows/corpus.yml")["jobs"]["gate"]["needs"]
+    }
+    monkeypatch.setenv("NEEDS", dumps(needs))
+
+    with raises(SystemExit) as stopped:
+        task("gha/brief").Summary().corpus()
+
+    output = capsys.readouterr().out
+    assert stopped.value.code == 0
+    assert "| 🥧 Bake | ➖ |" in output
+    assert "| 🦋 Delta | ➖ |" in output
+    assert "| Subsets | ✅ |" in output
+
+
+@mark.parametrize(
+    ("jobs", "results", "code", "lines"),
+    [
+        param(
+            {
+                "🗞️ Brief"              : None,
+                "🪓 Unused"             : "neutral",
+                "🪶 Format"             : "success",
+                "🪻 Corpus / ⚓ Settle" : "skipped"
+            },
+            {},
+            0,
+            [],
+            id = "passed"
+        ),
+        param(
+            {},
+            {"deploy": "success"},
+            0,
+            ["", f"**Preview** at *[{URL}]({URL})*."],
+            id = "previewed"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "failure"},
+            {"corpus": "failure"},
+            0,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |"],
+            id = "delta-only"
+        ),
+        param(
+            {"🪻 Corpus / ⚓ Settle": "failure"},
+            {"corpus": "failure"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / ⚓ Settle]({PAGE}) | ❌ failure |"],
+            id = "check-failed"
+        ),
+        param(
+            {"🪻 Corpus / ⚓ Settle": "cancelled"},
+            {"corpus": "cancelled"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / ⚓ Settle]({PAGE}) | ❌ cancelled |"],
+            id = "check-cancelled"
+        ),
+        param(
+            {},
+            {"corpus": "failure"},
+            1,
+            [*TABLE, "| corpus | ❌ failure |"],
+            id = "failure-unlisted"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "failure"},
+            {"corpus": "failure", "deploy": "failure"},
+            1,
+            [
+                *TABLE,
+                f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |",
+                "| deploy | ❌ failure |"
+            ],
+            id = "failure-unlisted-beside-delta"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "failure"},
+            {"corpus": "cancelled"},
+            1,
+            [
+                *TABLE,
+                f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ➖ failure, reports only |",
+                "| corpus | ❌ cancelled |"
+            ],
+            id = "cancelled-beside-delta"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "cancelled"},
+            {"corpus": "cancelled"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ❌ cancelled |"],
+            id = "delta-cancelled"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "cancelled"},
+            {"corpus": "failure"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ❌ cancelled |"],
+            id = "delta-cancelled-in-a-failed-corpus"
+        ),
+        param(
+            {"🪶 Format": "failure"},
+            {"check": "failure", "corpus": "cancelled", "deploy": "failure"},
+            1,
+            [
+                *TABLE,
+                f"| [🪶 Format]({PAGE}) | ❌ failure |",
+                "| corpus | ❌ cancelled |", "| deploy | ❌ failure |"
+            ],
+            id = "sets-unlisted-beside-a-failed-row"
+        ),
+        param(
+            {},
+            {"corpus": "cancelled"},
+            1,
+            [*TABLE, "| corpus | ❌ cancelled |"],
+            id = "cancelled"
+        ),
+        param(
+            {},
+            {"corpus": "skipped"},
+            1,
+            [*TABLE, "| corpus | ❌ skipped |"],
+            id = "chosen-but-skipped"
+        ),
+        param(
+            {"🗺️ Plan": "failure"},
+            {"plan": "failure"},
+            1,
+            [*TABLE, f"| [🗺️ Plan]({PAGE}) | ❌ failure |"],
+            id = "choice-failed"
+        ),
+        param(
+            {},
+            {"plan": "failure"},
+            1,
+            [*TABLE, "| plan | ❌ failure |"],
+            id = "choice-failed-unlisted"
+        ),
+        param(
+            {},
+            {"plan": "skipped"},
+            1,
+            [*TABLE, "| plan | ❌ skipped |"],
+            id = "choice-skipped"
+        )
+    ]
+)
+@mark.usefixtures("gate")
+def test_the_pull_request_gate_reads_every_job_of_the_run(
+    capsys      : CaptureFixture[str],
+    code        : int,
+    jobs        : dict[str, str | None],
+    lines       : list[str],
+    monkeypatch : MonkeyPatch,
+    results     : dict[str, str],
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that the one gate fails on a failed or cancelled job, a failure
+    it cannot name, a cancelled or chosen set that never ran, or a failed
+    or skipped choice, that a failed delta alone decides nothing where a
+    cancelled one fails, and that a job still running, neutral, or skipped
+    and a set the paths leave out pass. Pins as well that its summary links
+    each failed job, names once each set no listed job accounts for, and
+    links the preview where one published.
+    """
+    passed = {
+        "check"  : "success",
+        "corpus" : "success",
+        "deploy" : "skipped",
+        "plan"   : "success"
+    }
+    needs = {job: {"result": result} for job, result in (passed | results).items()}
+    needs["plan"]["outputs"] = {"check": "true", "corpus": "true", "deploy": "false"}
+    if needs["deploy"]["result"] == "success":
+        needs["deploy"]["outputs"] = {"url": URL}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    brief = task("gha/brief")
+    monkeypatch.setattr(
+        brief,
+        "run_jobs",
+        lambda: [
+            {"name": name, "result": result, "url": PAGE}
+            for name, result in jobs.items()
+        ]
+    )
+
+    with raises(SystemExit) as stopped:
+        brief.Summary().ci()
+
+    assert stopped.value.code == code
+    assert capsys.readouterr().out.splitlines() == [
+        "## 🪻 Prose CI", "",
+        f"{'❌' if code else '✅'} Run {COMMIT} on `main`. [Coverage]"
+        "(https://app.codecov.io/gh/owner/repo/commit/abcdef012345) on **Codecov**.",
+        *lines
+    ]
+
+
+@mark.parametrize("output", ["", "false", "true", None])
+@mark.parametrize("sets", [*([job] for job in CHOSEN), CHOSEN], ids="-".join)
+@mark.usefixtures("gate")
+def test_the_pull_request_gate_passes_a_skipped_set_on_a_false_output_alone(
+    capsys      : CaptureFixture[str],
+    monkeypatch : MonkeyPatch,
+    output      : str | None,
+    sets        : list[str],
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that a set of checks that never ran passes only where the plan gave
+    it `false`, and that one the plan gave `true`, an empty output, or no
+    output fails the gate and is named, each set alone and all at once.
+    """
+    given = {job: output for job in sets if output is not None}
+    needs = {job: {"result": "skipped"} for job in CHOSEN} | {
+        "plan": {
+            "outputs" : {job: "false" for job in CHOSEN if job not in sets} | given,
+            "result"  : "success"
+        }
+    }
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    brief = task("gha/brief")
+    monkeypatch.setattr(brief, "run_jobs", list)
+
+    with raises(SystemExit) as stopped:
+        brief.Summary().ci()
+
+    unrun = [] if output == "false" else sets
+    assert stopped.value.code == bool(unrun)
+    assert findall(r"(?m)^\| (\w+) \| ❌ skipped \|$", capsys.readouterr().out) == unrun
 
 
 def test_the_settle_row_proves_under_the_probe_profile():
@@ -646,6 +991,51 @@ def test_the_site_build_reads_github_with_the_workflow_token():
     }
 
 
+@mark.parametrize("workflow", CALLED)
+def test_a_called_workflow_groups_its_runs_under_its_own_name(workflow: str):
+    """
+    Pins that the concurrency group of each workflow `ci.yml` calls opens on
+    that workflow's own name written out, since `github.workflow` names the
+    caller in a called run and would place it in the group its caller holds.
+    """
+    flow = load(workflow)
+    assert flow["concurrency"]["group"] == (
+        f"{flow['name']}-${{{{ github.head_ref || github.ref }}}}"
+    )
+
+
+@mark.parametrize(("workflow", "passed"), CALLED.items())
+def test_a_called_workflow_is_passed_every_secret_it_reads(
+    passed   : dict[str, str],
+    workflow : str
+):
+    """
+    Pins that each workflow `ci.yml` calls declares the secrets it reads and
+    that `ci.yml` passes it those and no other, since a called run reads a
+    secret it was not passed as empty.
+    """
+    text = (ROOT / workflow).read_text(encoding="utf-8")
+    call = load_yaml(text, BaseLoader)["on"]["workflow_call"] or {}
+    read = set(findall(r"\bsecrets\.(\w+)", text))
+    assert set(call.get("secrets", {})) == read
+    assert passed == {name: f"${{{{ secrets.{name} }}}}" for name in read}
+
+
+@mark.parametrize("workflow", CALLED)
+def test_a_called_workflow_leaves_the_summary_to_the_run_calling_it(workflow: str):
+    """
+    Pins that the last job of each workflow `ci.yml` calls runs off a pull
+    request alone, whatever the jobs before it returned, the release one
+    adding only that its plan builds a wheel.
+    """
+    clause = "needs.plan.outputs.wheels != 'false' && "
+    assert load(workflow)["jobs"]["gate"]["if"] == (
+        "${{ always() && github.event_name != 'pull_request' && "
+        f"{clause if workflow.endswith('/release.yml') else ''}"
+        "!github.event.pull_request.draft }}"
+    )
+
+
 @mark.parametrize("job", ["build", "gate", "sdist"])
 def test_a_release_plan_with_no_wheel_skips_the_builds_and_the_gate(job: str):
     """
@@ -664,36 +1054,3 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
     """
     assert "sdist" not in RELEASE["validate"]["needs"]
     assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
-
-
-@mark.usefixtures("gate")
-def test_the_corpus_summary_renders_every_needed_job_and_skips_gating_delta(
-    capsys      : CaptureFixture[str],
-    monkeypatch : MonkeyPatch,
-    task        : Callable[[str], ModuleType]
-):
-    """
-    Pins that `Summary().corpus()` renders every job in `corpus.yml`'s
-    `gate.needs` in order and exits 0 when `delta` fails while every other
-    non-skipped job succeeds.
-    """
-    needs = {
-        job: {
-            "result": (
-                "failure" if job == "delta"
-                else "skipped" if job == "bake"
-                else "success"
-            )
-        }
-        for job in load(".github/workflows/corpus.yml")["jobs"]["gate"]["needs"]
-    }
-    monkeypatch.setenv("NEEDS", dumps(needs))
-
-    with raises(SystemExit) as stopped:
-        task("gha/brief").Summary().corpus()
-
-    output = capsys.readouterr().out
-    assert stopped.value.code == 0
-    assert "| 🥧 Bake | ➖ |" in output
-    assert "| 🦋 Delta | ❌ |" in output
-    assert "| Subsets | ✅ |" in output

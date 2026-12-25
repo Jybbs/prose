@@ -9,15 +9,6 @@ env:
 
 on:
   pull_request:
-    paths:
-      - '**'
-      - '!**.md'
-      - '!LICENSE'
-      - '!site/**'
-      - '!tests/site/**'
-      - site/**.md
-      - tests/site/wasm/**
-      - vendor/**.md
     types: [opened, synchronize, reopened, ready_for_review]
 
   workflow_dispatch:
@@ -27,11 +18,39 @@ concurrency:
   group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
 
 jobs:
-  check:
-    name            : ${{ matrix.name }}
+  plan:
+    name            : 🗺️ Plan
     if              : ${{ !github.event.pull_request.draft }}
     runs-on         : &ubuntu ubuntu-24.04
     timeout-minutes : &timeout 15
+
+    outputs:
+      check   : ${{ steps.checks.outputs.check }}
+      corpus  : ${{ steps.checks.outputs.corpus }}
+      deploy  : ${{ steps.checks.outputs.deploy }}
+      release : ${{ steps.checks.outputs.release }}
+
+    steps:
+      - &checkout
+        name : Check out repository
+        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with : { persist-credentials: false }
+
+      - &provision-uv
+        name : Provision uv
+        uses : $/.github/actions/provision-uv
+        with : { save: &no-save 'false' }
+
+      - name : Choose the checks
+        id   : checks
+        run  : mise run gha:plan checks
+
+  check:
+    name            : ${{ matrix.name }}
+    if              : ${{ needs.plan.outputs.check == 'true' && !github.event.pull_request.draft }}
+    needs           : plan
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
 
     strategy:
       fail-fast: false
@@ -99,15 +118,12 @@ jobs:
             shared-key : prose-coverage
 
     steps:
-      - &checkout
-        name : Check out repository
-        uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with : { persist-credentials: false }
+      - *checkout
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
         with:
-          save       : &no-save 'false'
+          save       : *no-save
           shared-key : ${{ matrix.shared-key }}
           tools      : ${{ matrix.tools }}
 
@@ -132,20 +148,47 @@ jobs:
         if   : ${{ !cancelled() }}
         run  : mise run gha:brief tasks
 
+  corpus:
+    name        : 🪻 Corpus
+    if          : ${{ needs.plan.outputs.corpus == 'true' && !github.event.pull_request.draft }}
+    needs       : plan
+    permissions : { actions: write, contents: read }
+    uses        : $/.github/workflows/corpus.yml
+
+  deploy:
+    name        : 🪻 Deploy
+    if          : ${{ needs.plan.outputs.deploy == 'true' && !github.event.pull_request.draft }}
+    needs       : plan
+    permissions : { actions: write, contents: read }
+    uses        : $/.github/workflows/deploy.yml
+
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_TOKEN      : ${{ secrets.CLOUDFLARE_TOKEN }}
+      CODECOV_TOKEN         : ${{ secrets.CODECOV_TOKEN }}
+
+  release:
+    name        : 🪻 Release
+    if          : ${{ needs.plan.outputs.release == 'true' && !github.event.pull_request.draft }}
+    needs       : plan
+    permissions : { actions: write, attestations: write, contents: read, id-token: write }
+    uses        : $/.github/workflows/release.yml
+
   gate:
-    name            : 🗞️ Brief
+    name            : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && '🗞️ Brief' || '🗒️ Summary' }}
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : check
+    needs           : [check, corpus, deploy, plan, release]
+    permissions     : { actions: read, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
     steps:
       - *checkout
 
-      - name : Provision uv
-        uses : $/.github/actions/provision-uv
-        with : { save: *no-save }
+      - *provision-uv
 
       - name : Summarize and gate
-        env  : { NEEDS: "${{ toJSON(needs) }}" }
+        env:
+          GH_TOKEN : ${{ github.token }}
+          NEEDS    : ${{ toJSON(needs) }}
         run  : mise run gha:brief ci

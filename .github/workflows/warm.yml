@@ -119,7 +119,7 @@ jobs:
           path : .cache/apt
 
   gate:
-    name            : 🗞️ Brief
+    name            : 🗒️ Summary
     if              : always()
     needs           : [checks, packages]
     permissions     : { actions: write, contents: read }

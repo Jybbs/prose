@@ -1,3 +1,15 @@
 ## 🪻 Prose CI
 
 {{ check_mark }} Run {{ commit_link }} on `{{ ref }}`. [Coverage]({{ codecov_url }}) on **Codecov**.
+{% if url %}
+
+**Preview** at *[{{ url }}]({{ url }})*.
+{% endif %}
+{% if failed %}
+
+| Check | Result |
+|---|---|
+{% for job in failed %}
+| {% if job.url %}[{{ job.name }}]({{ job.url }}){% else %}{{ job.name }}{% endif %} | {% if job.informs %}➖ {{ job.result }}, reports only{% else %}❌ {{ job.result }}{% endif %} |
+{% endfor %}
+{% endif %}

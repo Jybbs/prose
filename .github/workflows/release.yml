@@ -8,36 +8,16 @@ env:
   SHA    : ${{ github.event.pull_request.head.sha || github.sha }}
 
 on:
-  pull_request:
-    paths:
-      - .github/actions/build-wheel/**
-      - .github/actions/download-wheels/**
-      - .github/actions/mise-floor/**
-      - .github/actions/provision-cargo/**
-      - .github/actions/provision-uv/**
-      - .github/scripts/platforms.toml
-      - .github/workflows/release.yml
-      - .mise/config.toml
-      - .mise/mise.lock
-      - .mise/tasks/gha/plan.py
-      - .mise/tasks/gha/readme.py
-      - .mise/tasks/gha/validate
-      - Cargo.lock
-      - Cargo.toml
-      - crate/Cargo.toml
-      - crate/pyproject.toml
-      - harness/Cargo.toml
-      - vendor/**
-    types: [opened, synchronize, reopened, ready_for_review]
-
   push:
     tags: ['[0-9]*']
+
+  workflow_call:
 
   workflow_dispatch:
 
 concurrency:
   cancel-in-progress : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-  group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group              : 🪻 Release-${{ github.head_ref || github.ref }}
 
 jobs:
   plan:
@@ -186,8 +166,8 @@ jobs:
         run  : gh workflow run deploy.yml --ref main
 
   gate:
-    name            : 🗞️ Brief
-    if              : ${{ always() && needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
+    name            : 🗒️ Summary
+    if              : ${{ always() && github.event_name != 'pull_request' && needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
     needs           : [build, plan, publish, sdist, validate]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
