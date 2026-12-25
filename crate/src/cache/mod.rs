@@ -14,6 +14,7 @@ mod directory;
 mod engine;
 mod key;
 mod records;
+mod sizes;
 
 pub use engine::Cache;
 pub use key::{Anchor, CacheKey, CacheKeyPrefix};

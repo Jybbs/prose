@@ -7,8 +7,9 @@ use tempfile::tempdir;
 
 use crate::{
     ALIGNS, CHECK_JSON, COLLAPSING_DICT, LINT_ONLY, TWO_CODE_CELLS, UNALIGNED, assert_stderr_has,
-    assert_stdout_has, fixture, prose, prose_isolated, prose_with_cache, run_fixture,
-    sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by, write_pyproject,
+    assert_stdout_has, fixture, project, prose, prose_isolated, prose_with_cache, rewrite_fixture,
+    run_fixture, sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by,
+    write_pyproject,
 };
 
 /// How long a run waiting on a held lock may take before the test kills it.
@@ -471,6 +472,99 @@ fn concurrent_formatters_share_one_ledger_through_rotation() {
     );
 }
 
+#[test]
+fn a_format_run_that_fails_on_one_file_marks_every_file_it_rewrote() {
+    let (dir, _) = fixture("a.py", UNALIGNED);
+    fs_err::write(dir.path().join("b.py"), UNALIGNED).expect("a second module");
+    fs_err::write(dir.path().join("broken.py"), "x = (\n").expect("an unparsable module");
+    let (mut cmd, cache) = prose_isolated();
+
+    cmd.arg("format").arg(dir.path()).assert().failure();
+
+    let ledger = generation(cache.path()).join("own-output");
+    assert_eq!(fs_err::metadata(ledger).expect("ledger").len(), 2 * 32);
+}
+
+#[test]
+fn a_warm_rewrite_that_stores_no_entry_is_still_marked() {
+    let (_dir, path) = fixture("misaligned.py", UNALIGNED);
+    let (mut warm, cache) = warmed_by(&path, &["format", "--diff"], 1);
+    let ledger = generation(cache.path()).join("own-output");
+    assert!(!ledger.exists());
+
+    warm.arg("format").arg(&path).assert().success();
+
+    assert_eq!(fs_err::metadata(ledger).expect("ledger").len(), 32);
+}
+
+/// Kills a run on one thread as it reads a FIFO for the config of its
+/// smallest file, which it reaches after rewriting every larger one.
+#[cfg(unix)]
+#[test]
+fn a_run_after_a_killed_one_formats_the_rest_and_holds_the_entry_cap() {
+    let source = format!("{UNALIGNED}y = 3\n");
+    let (_, formatted) = rewrite_fixture("m.py", &source, &["format"]);
+    let dir = project("[tool.prose.cache]\nmax-entries = 2\n");
+    let rewritten = ["a.py", "b.py", "c.py"].map(|name| dir.path().join(name));
+    for path in &rewritten {
+        fs_err::write(path, &source).expect("writes a module");
+    }
+    let nested = dir.path().join("nested");
+    fs_err::create_dir(&nested).expect("a nested folder");
+    let last = nested.join("d.py");
+    fs_err::write(&last, UNALIGNED).expect("writes the last module");
+    let config = nested.join("prose.toml");
+    std::process::Command::new("mkfifo")
+        .arg(&config)
+        .status()
+        .expect("makes the FIFO");
+    let cache = tempdir().expect("cache");
+
+    let mut killed = std::process::Command::new(env!("CARGO_BIN_EXE_prose"))
+        .arg("format")
+        .arg(dir.path())
+        .current_dir(dir.path())
+        .env("PROSE_CACHE_DIR", cache.path())
+        .env("RAYON_NUM_THREADS", "1")
+        .spawn()
+        .expect("starts the run");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let fifo = config.clone();
+    std::thread::spawn(move || sender.send(fs_err::OpenOptions::new().write(true).open(fifo)));
+    let reached = receiver.recv_timeout(HUNG);
+    killed.kill().expect("kills the run");
+    killed.wait().expect("reaps the run");
+    reached
+        .expect("the run reads the FIFO")
+        .expect("opens the FIFO");
+
+    let generation = generation(cache.path());
+    assert!(entries_in(&generation) > 2);
+    assert!(!generation.join("own-output").exists());
+    for path in &rewritten {
+        assert_eq!(fs_err::read_to_string(path).expect("reads"), formatted);
+    }
+    assert_eq!(fs_err::read_to_string(&last).expect("reads"), UNALIGNED);
+    fs_err::remove_file(&config).expect("removes the FIFO");
+
+    let assert = prose_with_cache(cache.path())
+        .current_dir(dir.path())
+        .args(["--verbose", "format"])
+        .arg(dir.path())
+        .assert()
+        .success();
+
+    assert_stderr_has(&assert, "3 hits, 1 misses");
+    prose()
+        .args(["check", "--no-cache"])
+        .arg(dir.path())
+        .assert()
+        .success();
+    assert!(entries_in(&generation) <= 2);
+    let ledger = fs_err::metadata(generation.join("own-output")).expect("ledger");
+    assert_eq!(ledger.len(), 32);
+}
+
 #[cfg(unix)]
 #[test]
 fn failed_write_back_does_not_mark_or_cache_unwritten_bytes() {
@@ -519,6 +613,16 @@ fn cache_bytes(dir: &Path) -> u64 {
         .filter_map(|entry| entry.metadata().ok())
         .map(|meta| meta.len())
         .sum()
+}
+
+/// Counts the files in `dir` named the way a cache key is.
+#[cfg(unix)]
+fn entries_in(dir: &Path) -> usize {
+    fs_err::read_dir(dir)
+        .expect("read_dir")
+        .flatten()
+        .filter(|entry| entry.file_name().len() == 64)
+        .count()
 }
 
 /// Pads `dir` with four half-megabyte entries named the way a cache key
