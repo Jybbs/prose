@@ -619,24 +619,17 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
 
 
 @mark.usefixtures("gate")
-def test_the_corpus_summary_renders_every_needed_job_and_skips_gating_delta(
+def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
     capsys      : CaptureFixture[str],
     monkeypatch : MonkeyPatch,
     task        : Callable[[str], ModuleType]
 ):
     """
     Pins that `Summary().corpus()` renders every job in `corpus.yml`'s
-    `gate.needs` in order and exits 0 when `delta` fails while every other
-    non-skipped job succeeds.
+    `gate.needs` in order and exits 0 when every job that ran succeeded.
     """
     needs = {
-        job: {
-            "result": (
-                "failure" if job == "delta"
-                else "skipped" if job == "bake"
-                else "success"
-            )
-        }
+        job: {"result": "skipped" if job in ("bake", "delta") else "success"}
         for job in load(".github/workflows/corpus.yml")["jobs"]["gate"]["needs"]
     }
     monkeypatch.setenv("NEEDS", dumps(needs))
@@ -647,5 +640,46 @@ def test_the_corpus_summary_renders_every_needed_job_and_skips_gating_delta(
     output = capsys.readouterr().out
     assert stopped.value.code == 0
     assert "| 🥧 Bake | ➖ |" in output
-    assert "| 🦋 Delta | ❌ |" in output
+    assert "| 🦋 Delta | ➖ |" in output
     assert "| Subsets | ✅ |" in output
+
+
+@mark.parametrize(
+    ("jobs", "results", "code"),
+    [
+        param([], {}, 0, id="passed"),
+        param(["🪻 Corpus / 🦋 Delta"], {"corpus": "failure"}, 0, id="delta-only"),
+        param(["🪻 Corpus / ⚓ Settle"], {"corpus": "failure"}, 1, id="check-failed"),
+        param([], {"corpus": "failure"}, 1, id="failure-unlisted"),
+        param([], {"corpus": "skipped"}, 1, id="chosen-but-skipped"),
+        param([], {"plan": "failure"}, 1, id="choice-failed")
+    ]
+)
+@mark.usefixtures("gate")
+def test_the_pull_request_gate_reads_every_job_of_the_run(
+    code        : int,
+    jobs        : list[str],
+    monkeypatch : MonkeyPatch,
+    results     : dict[str, str],
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that the one gate fails on a failed job, a failure it cannot name,
+    a chosen set that never ran, or a failed choice, and that the delta
+    alone decides nothing.
+    """
+    needs = {job: {"result": results.get(job, "success")} for job in ("corpus", "plan")}
+    needs["plan"]["outputs"] = {"corpus": "true"}
+    needs["deploy"]          = {"result": "skipped"}
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    brief = task("gha/brief")
+    monkeypatch.setattr(
+        brief,
+        "run_jobs",
+        lambda: [{"name": name, "result": "failure", "url": ""} for name in jobs]
+    )
+
+    with raises(SystemExit) as stopped:
+        brief.Summary().ci()
+
+    assert stopped.value.code == code

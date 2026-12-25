@@ -15,6 +15,13 @@ row consumes (`label`, `pattern`, `smoke`), and emits `matrix=<json>`
 plus `smoke=wheels-<name>`, naming the artifact the release validate job
 installs.
 
+With `checks`, chooses the sets of checks a run of `ci.yml` takes, emitting
+`true` or `false` under the job id of each. A pull request takes a set where
+its paths select a changed file, read from `.github/scripts/checks.toml`
+and, for the corpus sweep, from that workflow's push trigger. Every other
+event takes `check` alone. Reads `GITHUB_EVENT_NAME`, plus `PARENT` on a
+pull request.
+
 With `corpus`, plans the subset probe. Reads `GITHUB_EVENT_NAME`, plus
 `PARENT` on a pull request alone. The full probe is one row per rule
 family, each row carrying that family's rules. Every event other than a
@@ -32,6 +39,7 @@ from fnmatch    import fnmatch
 from json       import dumps, loads as from_json
 from os         import environ
 from pathlib    import Path
+from re         import escape, fullmatch, sub
 from subprocess import check_output, run
 from sys        import argv
 from tomllib    import loads
@@ -60,8 +68,24 @@ def changed() -> list[str]:
 
     parent = environ["PARENT"]
     run(["git", "fetch", "--depth=1", "-q", "origin", parent], check=True)
-    listed = check_output(["git", "diff", "--name-only", parent, "HEAD"], text=True)
-    return listed.splitlines()
+    listing = ["git", "diff", "--name-only", "--no-renames", "-z", parent, "HEAD"]
+    return check_output(listing, text=True).split("\0")[:-1]
+
+
+def checks():
+    """
+    Emits, for each set of checks `ci.yml` calls on, whether this run takes
+    it.
+    """
+    lists = loads(Path(".github/scripts/checks.toml").read_text(encoding="utf-8"))
+    lists["corpus"] = watched()
+    paths           = changed()
+    chosen          = (
+        {job for job, globs in lists.items() if any(filtered(p, globs) for p in paths)}
+        if environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        else {"check"}
+    )
+    emit(*(f"{job}={'true' if job in chosen else 'false'}" for job in sorted(lists)))
 
 
 def corpus():
@@ -127,6 +151,36 @@ def families() -> dict[str, list[str]]:
     return {family: slugs for family, slugs in pages.items() if slugs}
 
 
+def filtered(path: str, patterns: list[str]) -> bool:
+    """
+    Checks whether a GitHub `paths` filter made of `patterns` selects
+    `path`, the last pattern to match it deciding. A `**` matches across `/`
+    and a `**/` matches zero or more whole directories, whereas `*` never
+    matches `/`. A `?` takes the character before it zero or one times, a
+    `+` one or more times, and a `[]` matches one letter or digit it lists
+    or spans.
+    """
+    selected = False
+    for pattern in patterns:
+        glob = sub(
+            r"\\\[((?:\\-|[0-9A-Za-z])+)\\\]",
+            lambda match: f"[{match[1]}]".replace(r"\-", "-"),
+            (
+                escape(pattern.removeprefix("!"))
+                .replace(r"\*\*/", "\1")
+                .replace(r"\*\*", "\0")
+                .replace(r"\*", "[^/]*")
+                .replace(r"\?", "?")
+                .replace(r"\+", "+")
+                .replace("\1", "(?:.*/)?")
+                .replace("\0", ".*")
+            )
+        )
+        if fullmatch(glob, path):
+            selected = not pattern.startswith("!")
+    return selected
+
+
 def matrix(rows: list[dict]) -> str:
     """
     Encodes `rows` as the `matrix=<json>` line a workflow fans out over.
@@ -183,11 +237,10 @@ def verify_tag():
 
 def watched() -> list[str]:
     """
-    Reads the path globs the corpus workflow's pull-request trigger filters
-    on.
+    Reads the path globs the corpus workflow's push trigger filters on.
     """
     text = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
-    return load(text, Loader=BaseLoader)["on"]["pull_request"]["paths"]
+    return load(text, Loader=BaseLoader)["on"]["push"]["paths"]
 
 
 def wheels():
@@ -208,4 +261,4 @@ def wheels():
 
 if __name__ == "__main__":
 
-    corpus() if argv[1:] == ["corpus"] else wheels()
+    {"checks": checks, "corpus": corpus}.get("".join(argv[1:]), wheels)()

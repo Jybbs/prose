@@ -75,11 +75,8 @@ them fails.
     suffixes   Every tracked file whose shebang runs `uv run --script` or
                which carries a PEP 723 `script` block ends in `.py`, so
                `py:lint` reads it.
-    filters    Every tracked file sits inside the `pull_request` path filter
-               of some workflow, so a pull request touching only that file
-               still reports the check the `main` ruleset requires, and
-               every file the audit reads sits inside that of a workflow
-               running the audit.
+    filters    Every file the audit reads sits inside the paths of a set of
+               checks in `checks.toml` that runs the audit.
 
 Findings surface as `::error::` annotations naming the divergence or file,
 whereas a warning `mise tasks validate` reports surfaces as a `::warning::`
@@ -95,6 +92,7 @@ from json            import loads as json_loads
 from os              import environ, killpg
 from pathlib         import Path
 from re              import MULTILINE, escape, findall, fullmatch, search, sub
+from runpy           import run_path
 from signal          import SIGKILL
 from subprocess      import DEVNULL, PIPE, Popen, TimeoutExpired, check_output, run
 from tempfile        import TemporaryDirectory
@@ -102,11 +100,16 @@ from tomllib         import loads
 from typing          import NoReturn
 from yaml            import AnchorToken, BaseLoader, load_all, scan
 
+BRIEF = (
+    r"\$\{\{ github\.event_name == 'pull_request' && "
+    r"!github\.event\.pull_request\.draft && '([^']+)' \|\| '[^']+' \}\}"
+)
 CACHE_GUARD       = r"\$\{\{ github\.event_name != 'pull_request'(?: && [^|]+)? \}\}"
 CACHING: set[str] = {
     "actions/cache", "actions/cache/restore",
     "jdx/mise-action", "jdx/mr-boxington-action"
 }
+CHECKS      = ".github/scripts/checks.toml"
 DRAFT_GUARD = r"\$\{\{ (?:[^|]+ && )?!github\.event\.pull_request\.draft \}\}"
 ESCAPES: dict[int, str] = str.maketrans({"%": "%25", "\n": "%0A", "\r": "%0D"})
 EXACT = (
@@ -123,6 +126,7 @@ SCRIPT_BLOCK = r"(?m)^# /// script$\s(?:^#(?:| .*)$\s)+^# ///$"
 STEP_LINE  = r"(?m)^[ \t]+(?:- )?(?:name|uses)[ \t]*:[ \t]*(?:&[\w-]+[ \t]+)?{}[ \t]*$"
 USES       = r"uses\s*:\s*(?:&[\w-]+\s+)?([\w.-]+/[\w./-]+)@(\S+)"
 UV_SHEBANG = r"^#!.*\buv run --script\b"
+filtered   = run_path(str(Path(__file__).parents[1] / "gha/plan.py"))["filtered"]
 
 
 @dataclass(frozen=True)
@@ -336,7 +340,7 @@ def checks() -> int:
         for alias in [name, *task["aliases"]]
     }
     reaches = {name: {name, *dependencies(name)} for name in listed}
-    carried = {flow["name"]: reported(path) for path, flow in pull_request_workflows()}
+    carried = {flow["name"]: reported(path) for path, flow in pull_request_runs()}
 
     blank, unknown, absent, unlisted, strays, named = [set() for _ in range(6)]
     for row, flows, local, _ in table("Row"):
@@ -412,7 +416,7 @@ def drafts() -> int:
     `false` nor ending on the guard, since a skipped draft run would cancel
     a ready one, locating each to the line its key opens on.
     """
-    flows = pull_request_workflows()
+    flows = pull_request_runs()
     return located(
         findings = [
             *(
@@ -421,7 +425,7 @@ def drafts() -> int:
                     path,
                     opening("pull_request", path)
                 )
-                for path, flow in flows
+                for path, flow in pull_request_workflows()
                 if (
                     missing := READY_TYPES - set(
                         events(flow)["pull_request"].get("types", [])
@@ -567,63 +571,35 @@ def filled(entry: dict, template: str) -> str:
     ).strip()
 
 
-def filtered(path: str, patterns: list[str]) -> bool:
-    """
-    Checks whether a GitHub `paths` filter made of `patterns` selects
-    `path`, the last pattern to match it deciding. A `**` matches across `/`
-    and a `**/` matches zero or more whole directories, whereas `*` never
-    matches `/`. A `?` takes the character before it zero or one times, a
-    `+` one or more times, and a `[]` matches one letter or digit it lists
-    or spans.
-    """
-    selected = False
-    for pattern in patterns:
-        glob = sub(
-            r"\\\[((?:\\-|[0-9A-Za-z])+)\\\]",
-            lambda match: f"[{match[1]}]".replace(r"\-", "-"),
-            (
-                escape(pattern.removeprefix("!"))
-                .replace(r"\*\*/", "\1")
-                .replace(r"\*\*", "\0")
-                .replace(r"\*", "[^/]*")
-                .replace(r"\?", "?")
-                .replace(r"\+", "+")
-                .replace("\1", "(?:.*/)?")
-                .replace("\0", ".*")
-            )
-        )
-        if fullmatch(glob, path):
-            selected = not pattern.startswith("!")
-    return selected
-
-
 def filters() -> int:
     """
-    Reports every tracked file no workflow's `pull_request` path filter
-    selects, since a pull request touching only such files never reports
-    the check the `main` ruleset requires, and every file the earlier
-    checks recorded in `READ` that no workflow running the audit selects. A
-    workflow with no path filter fires on every file.
+    Reports every file the earlier checks recorded in `READ` that no set
+    of checks running the audit is chosen by, since a pull request touching
+    only that file would run no audit.
     """
-    every, audited = [], []
-    for path, flow in pull_request_workflows():
-        paths = events(flow)["pull_request"].get("paths", ["**"])
-        every.append(paths)
-        if any("repo:audit" in report.runs for report in reported(path)):
-            audited.append(paths)
+    lists   = selections()
+    audited = [
+        lists[job]
+        for path, flow in pull_request_workflows()
+        for job, spec in flow["jobs"].items()
+        if job in lists
+        if any(
+            "repo:audit" in report.runs
+            for report in (
+                reported(Path(spec["uses"][2:])) if "uses" in spec
+                else reported(path, job)
+            )
+        )
+    ]
 
     return flagged(
         findings = [
             (
                 {
-                    path for path in files
-                    if not any(filtered(path, paths) for paths in selecting)
+                    path for path in READ
+                    if not any(filtered(path, paths) for paths in audited)
                 },
-                message
-            )
-            for files, selecting, message in (
-                (tracked(), every,   "no pull-request workflow fires on tracked files"),
-                (READ,      audited, "no workflow running the audit fires on files it reads")
+                "no set of checks running the audit is chosen by files it reads"
             )
         ]
     )
@@ -663,10 +639,11 @@ def forms() -> int:
 def gates() -> int:
     """
     Reports every check the `main` ruleset requires that no pull-request
-    workflow ends on, and every pull-request workflow ending on a job whose
-    name the ruleset does not require, since a required check no workflow
-    reports leaves every pull request waiting on it. A job with no `name`
-    reports under its key.
+    workflow ends on, a pull-request workflow ending on a job whose name the
+    ruleset does not require, a required name more than one workflow ends
+    on, a final job that does not wait on every other job, and a final job
+    keeping a required name on a draft, where its skip reads as a pass. A
+    job with no `name` reports under its key.
     """
     required = {
         check["context"]
@@ -675,23 +652,39 @@ def gates() -> int:
         for check in rule["parameters"]["required_status_checks"]
     }
 
-    ended  = set()
+    ended  = []
     failed = 0
     for path, flow in pull_request_workflows():
-        *_, (job, gate) = flow["jobs"].items()
-        ended.add(name := gate.get("name", job))
-        if name not in required:
-            annotate(
-                file    = path,
-                message = f"the workflow ends on {name!r}, which main.json omits"
+        *others, (job, gate) = flow["jobs"].items()
+        name                 = gate.get("name", job)
+        guarded              = fullmatch(BRIEF, name)
+        ended.append(reports := guarded[1] if guarded else name)
+        waits  = gate.get("needs", [])
+        waited = {waits} if isinstance(waits, str) else set(waits)
+        for broken, message in (
+            (
+                reports not in required,
+                f"the workflow ends on {reports!r}, which main.json omits"
+            ),
+            (not guarded, f"the {job} job keeps the name {reports!r} on a draft"),
+            (
+                waited != {other for other, _ in others},
+                f"the {job} job does not wait on every other job"
             )
-            failed = 1
+        ):
+            if broken:
+                annotate(file=path, message=message)
+                failed = 1
 
     return failed | flagged(
         findings = [
             (
-                required - ended,
+                required - set(ended),
                 "main.json requires checks no pull-request workflow ends on"
+            ),
+            (
+                repeated(ended),
+                "more than one pull-request workflow ends on a required check"
             )
         ]
     )
@@ -1209,6 +1202,16 @@ def patterns() -> int:
                     if not any(filtered(file, [entry]) for file in files)
                 },
                 "workflow paths selecting no tracked file"
+            ),
+            (
+                {
+                    f"{job}: {entry}"
+                    for job, paths in selections().items()
+                    for entry in paths
+                    if not entry.startswith("!")
+                    if not any(filtered(file, [entry]) for file in files)
+                },
+                "checks.toml paths selecting no tracked file"
             )
         ]
     )
@@ -1275,7 +1278,7 @@ def proof_rows() -> list[tuple[str, list[str]]]:
     """
     return [
         (report.name, binaries)
-        for path, _ in pull_request_workflows()
+        for path, _ in pull_request_runs()
         for report in reported(path)
         if (
             binaries := [
@@ -1288,6 +1291,21 @@ def proof_rows() -> list[tuple[str, list[str]]]:
             ]
         )
     ]
+
+
+def pull_request_runs() -> list[tuple[Path, dict]]:
+    """
+    Collects every workflow a pull request runs, meaning each one its event
+    triggers and each one those call.
+    """
+    triggered = pull_request_workflows()
+    called    = {
+        Path(job["uses"][2:])
+        for _, flow in triggered
+        for job in flow.get("jobs", {}).values()
+        if "uses" in job
+    }
+    return triggered + [(path, flow) for path, flow in workflows() if path in called]
 
 
 def pull_request_workflows() -> list[tuple[Path, dict]]:
@@ -1366,15 +1384,18 @@ def repeated(values: list[str]) -> set[str]:
 
 
 @cache
-def reported(path: Path) -> list[Report]:
+def reported(path: Path, only: str | None = None) -> list[Report]:
     """
     Builds a `Report` for each check the jobs of the workflow at `path`
-    report. A row covers a planned matrix's checks together, by naming one
+    report, or the job keyed `only`, leaving out a job that calls another
+    workflow. A row covers a planned matrix's checks together, by naming one
     of them or the job name's text outside its matrix expressions.
     """
     flow    = yaml(path)
     reports = []
     for key, job in flow["jobs"].items():
+        if "uses" in job or only not in (None, key):
+            continue
         template = job.get("name", key)
         matrix   = job.get("strategy", {}).get("matrix")
         if isinstance(matrix, str):
@@ -1499,6 +1520,14 @@ def scripts() -> int:
             )
         ]
     )
+
+
+def selections() -> dict[str, list[str]]:
+    """
+    Reads the paths choosing each set of checks `checks.toml` declares, none
+    in a tree without the file.
+    """
+    return toml(CHECKS) if Path(CHECKS).is_file() else {}
 
 
 def shadowed(tool: str) -> bool:
@@ -1784,13 +1813,19 @@ def triggers() -> int:
         findings = [
             *(
                 (
-                    unfiltered(workflow_paths(event, workflow), task),
-                    f"{workflow}.yml {event} paths omit sources {task} reads"
+                    unfiltered(paths, task),
+                    f"{home} paths omit sources {task} reads"
                 )
-                for event, task, workflow in (
-                    ("pull_request", "site:press", "deploy"),
-                    ("push", "site:press", "deploy"),
-                    ("push", "wasm:pack", "module")
+                for paths, task, home in (
+                    (
+                        selections().get("deploy", []),
+                        "site:press", "checks.toml deploy"
+                    ),
+                    (
+                        workflow_paths("push", "deploy"),
+                        "site:press", "deploy.yml push"
+                    ),
+                    (workflow_paths("push", "module"), "wasm:pack", "module.yml push")
                 )
             ),
             (

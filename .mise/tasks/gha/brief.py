@@ -12,12 +12,15 @@ context as JSON. A job's result is `NEEDS[job]["result"]` and its outputs
 sit under `NEEDS[job]["outputs"]`.
 
 Subcommands:
-    ci      : Renders the CI gate summary. Reads the `check` result plus the
-              GitHub-runner defaults. Exits 0 when that matrix succeeded.
+    ci      : Renders the pull request's one gate summary. Reads `NEEDS`,
+              `GH_TOKEN`, and the GitHub-runner defaults, and lists
+              the run's jobs from GitHub, those of each called workflow
+              included. Exits 0 when the checks were chosen, each chosen set
+              ran, and no job failed or was cancelled, the delta reporting
+              without gating.
     corpus  : Renders the Corpus gate summary. Reads the result of every job
               the corpus workflow's gate depends on, plus the GitHub-runner
-              defaults. Exits 0 when every job that ran succeeded, the delta
-              reporting without gating.
+              defaults. Exits 0 when every job that ran succeeded.
     deploy  : Renders the Deploy gate summary. Reads the `checks`, `press`,
               `render`, `sweep`, and `fit` results, the `deploy` and
               `preview` results and `url` outputs, and the GitHub-runner
@@ -40,13 +43,14 @@ Each subcommand renders into `$GITHUB_STEP_SUMMARY` when it is set, stdout
 otherwise.
 """
 
-from jinja2  import Environment, FileSystemLoader
-from json    import loads as json_loads
-from os      import environ
-from pathlib import Path
-from re      import match
-from sys     import argv
-from tomllib import loads
+from jinja2     import Environment, FileSystemLoader
+from json       import loads as json_loads
+from os         import environ
+from pathlib    import Path
+from re         import match
+from subprocess import check_output
+from sys        import argv
+from tomllib    import loads
 
 MARKS = {"failed": "❌", "passed": "✅"}
 
@@ -143,25 +147,50 @@ class Summary:
 
     def ci(self):
         """
-        Renders the CI gate summary and exits with the matrix verdict.
+        Renders the pull request's gate summary and exits with its verdict.
+        A called workflow's result folds its jobs into one, so each job
+        is read from GitHub by name. A need that failed with no failed job
+        listed, and a chosen set of checks that was skipped, fail as well.
         """
-        self._gate("ci", "check")
+        workflow  = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
+        informing = f" / {corpus_jobs(workflow)[0]['delta']}"
+        failed    = [
+            job for job in run_jobs()
+            if job["result"] not in (None, "neutral", "skipped", "success")
+        ]
+        chosen = self.needs["plan"].get("outputs", {})
+        unrun  = [
+            {"name": job, "result": self._result(job), "url": ""}
+            for job in self.needs
+            if job != "plan"
+            if chosen.get(job) == "true" and self._result(job) == "skipped"
+            or self._result(job) in ("cancelled", "failure") and not failed
+        ]
+        for job in failed:
+            job["informs"] = job["name"].endswith(informing)
+
+        verdict = self._failed("plan") or bool(unrun) or any(
+            not job["informs"] for job in failed
+        )
+        self._emit(
+            "ci",
+            check_mark = "❌" if verdict else "✅",
+            failed     = failed + unrun,
+            url        = self.needs["deploy"].get("outputs", {}).get("url", "")
+        )
+        raise SystemExit(verdict)
 
     def corpus(self):
         """
         Renders the Corpus gate summary and exits with the verdict of every
-        job the workflow's gate depends on, read off the workflow itself,
-        the delta reporting without gating.
+        job the workflow's gate depends on, read off the workflow itself.
         """
         workflow      = Path(".github/workflows/corpus.yml").read_text(encoding="utf-8")
         names, needed = corpus_jobs(workflow)
 
         self._gate(
             "corpus",
-            *[
-                job for job in needed
-                if job != "delta" and self._result(job) != "skipped"
-            ],
+            *[job for job in needed if self._result(job) != "skipped"],
             sweeps = [self._row(job, names) for job in needed]
         )
 
@@ -331,6 +360,23 @@ def corpus_jobs(workflow: str) -> tuple[dict[str, str], list[str]]:
                 needed = [_unquote(raw)]
 
     return names, needed
+
+
+def run_jobs() -> list[dict]:
+    """
+    Lists the name, result, and page of each job of this workflow run, as
+    its latest attempt left them.
+    """
+    listed = check_output(
+        [
+            "gh", "api", "--jq",
+            ".jobs[] | {name, result: .conclusion, url: .html_url}", "--paginate",
+            f"repos/{environ['GITHUB_REPOSITORY']}/actions/runs/"
+            f"{environ['GITHUB_RUN_ID']}/jobs?per_page=100"
+        ],
+        text = True
+    )
+    return [json_loads(line) for line in listed.splitlines()]
 
 
 if __name__ == "__main__":

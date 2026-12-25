@@ -8,8 +8,10 @@ env:
   SHA    : ${{ github.event.pull_request.head.sha || github.sha }}
 
 on:
-  pull_request:
-    paths: &watched
+  push:
+    branches:
+      - main
+    paths:
       - .github/actions/**
       - .github/workflows/corpus.yml
       - .mise/config.toml
@@ -37,18 +39,14 @@ on:
       - tests/rust/imports/**
       - tests/rust/settle/**
       - unify/**
-    types: [opened, synchronize, reopened, ready_for_review]
 
-  push:
-    branches:
-      - main
-    paths: *watched
+  workflow_call:
 
   workflow_dispatch:
 
 concurrency:
   cancel-in-progress : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-  group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group              : 🪻 Corpus-${{ github.head_ref || github.ref }}
 
 jobs:
   plan:
@@ -258,7 +256,7 @@ jobs:
 
   gate:
     name            : 🗞️ Brief
-    if              : ${{ always() && !github.event.pull_request.draft }}
+    if              : ${{ always() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
     needs           : [bake, delta, imports, mutations, plan, settle, subsets]
     runs-on         : *ubuntu
     timeout-minutes : *timeout

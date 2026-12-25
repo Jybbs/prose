@@ -576,7 +576,8 @@ def test_unfiltered_reports_each_omitted_source(
             COVERING,
             OMITTING,
             COVERING,
-            REPORT.format("deploy", "pull_request", "site:press"),
+            "::error::checks.toml deploy paths omit sources site:press reads: "
+            "['wasm/**']\n",
             id = "deploy-pull-request"
         ),
         param(
@@ -615,14 +616,8 @@ def test_triggers_reports_each_trigger_omitting_a_source(
             ".github/workflows/draft.yml"  : dumps(
                 {"on": {"push": {"branches": ["main"]}}}
             ),
-            ".github/workflows/deploy.yml" : dumps(
-                {
-                    "on": {
-                        "pull_request" : {"paths": pull_request},
-                        "push"         : {"paths": push}
-                    }
-                }
-            ),
+            ".github/scripts/checks.toml"  : f"deploy = {dumps(pull_request)}\n",
+            ".github/workflows/deploy.yml" : dumps({"on": {"push": {"paths": push}}}),
             ".github/workflows/module.yml" : dumps({"on": {"push": {"paths": module}}})
         }
     )
@@ -676,13 +671,9 @@ def test_triggers_hold_the_draft_push_to_main(
     """
     workdir(
         {
+            ".github/scripts/checks.toml"  : f"deploy = {dumps(COVERING)}\n",
             ".github/workflows/deploy.yml" : dumps(
-                {
-                    "on": {
-                        "pull_request" : {"paths": COVERING},
-                        "push"         : {"paths": COVERING}
-                    }
-                }
+                {"on": {"push": {"paths": COVERING}}}
             ),
             ".github/workflows/draft.yml"  : dumps(
                 {"on": {"workflow_dispatch": None} | ({"push": push} if push else {})}
@@ -1696,8 +1687,9 @@ def test_filters_counts_a_matrix_row_running_the_audit(
     """
     workdir(
         {
-            ".github/workflows/ci.yml": (
-                "on:\n  pull_request:\n    paths: ['**']\n"
+            ".github/scripts/checks.toml" : "check = ['**']\nlint = ['other/**']\n",
+            ".github/workflows/ci.yml"    : (
+                "on: pull_request\n"
                 "jobs:\n  check:\n    strategy:\n      matrix:\n"
                 f"        include:\n          - task: {run}\n"
                 "    steps:\n"
