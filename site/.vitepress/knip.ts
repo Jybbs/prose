@@ -32,7 +32,7 @@ export default defineConfig({
       ],
       project: ['.vitepress/**/*.{ts,tsx,mjs}', '**/*.md'],
       typescript: { config: ['.vitepress/tsconfig.json'] },
-      vitest: { config: ['.vitepress/vitest.config.ts'] },
+      vitest: { config: ['.vitepress/vitest.config.ts', '.vitepress/vitest.scripts.config.ts'] },
       ignoreDependencies: ['@fontsource/fraunces', '@fontsource/jetbrains-mono', '@fontsource/lora', 'oxfmt', 'oxlint']
     },
     '../tests/site': {
