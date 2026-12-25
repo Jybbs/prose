@@ -3,35 +3,21 @@ run-name    : 🪻 Release · ${{ github.head_ref || github.ref_name }}
 permissions : { contents: read }
 
 env:
-  REF : ${{ github.head_ref || github.ref_name }}
-  SHA : ${{ github.event.pull_request.head.sha || github.sha }}
+  PARENT : ${{ github.event.pull_request.base.sha }}
+  REF    : ${{ github.head_ref || github.ref_name }}
+  SHA    : ${{ github.event.pull_request.head.sha || github.sha }}
 
 on:
-  pull_request:
-    paths:
-      - .github/actions/**
-      - .github/scripts/**
-      - .github/workflows/release.yml
-      - .mise/config.toml
-      - .mise/mise.lock
-      - .mise/lib/**
-      - .mise/tasks/gha/**
-      - Cargo.lock
-      - Cargo.toml
-      - crate/Cargo.toml
-      - crate/pyproject.toml
-      - harness/Cargo.toml
-      - vendor/**
-    types: [opened, synchronize, reopened, ready_for_review]
-
   push:
     tags: ['[0-9]*']
+
+  workflow_call:
 
   workflow_dispatch:
 
 concurrency:
   cancel-in-progress : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-  group              : ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group              : 🪻 Release-${{ github.head_ref || github.ref }}
 
 jobs:
   plan:
@@ -43,6 +29,7 @@ jobs:
     outputs:
       matrix : ${{ steps.matrix.outputs.matrix }}
       smoke  : ${{ steps.matrix.outputs.smoke }}
+      wheels : ${{ steps.matrix.outputs.wheels }}
 
     steps:
       - &checkout
@@ -61,7 +48,7 @@ jobs:
 
   build:
     name            : 🎻 ${{ matrix.name }}
-    if              : *ready
+    if              : &wheels ${{ needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
     needs           : plan
     runs-on         : ${{ matrix.runner }}
     timeout-minutes : 30
@@ -91,7 +78,7 @@ jobs:
 
   sdist:
     name            : 🚢 sdist
-    if              : *ready
+    if              : *wheels
     needs           : plan
     runs-on         : *ubuntu
     timeout-minutes : *timeout
@@ -179,9 +166,9 @@ jobs:
         run  : gh workflow run deploy.yml --ref main
 
   gate:
-    name            : 🗞️ Brief
-    if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [build, sdist, validate, publish]
+    name            : 🗒️ Summary
+    if              : ${{ always() && github.event_name != 'pull_request' && needs.plan.outputs.wheels != 'false' && !github.event.pull_request.draft }}
+    needs           : [build, plan, publish, sdist, validate]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 

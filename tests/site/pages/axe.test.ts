@@ -4,7 +4,7 @@ import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
 import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 
-import { audit, prepareAxe } from '../axe'
+import { audit, prepareAxe, shardPages } from '../axe'
 import type { Finding } from '../axe'
 
 import { connect } from '../browser'
@@ -18,6 +18,7 @@ interface State {
 }
 
 const KICKER_BUTTON = 'button:has(> .kicker)'
+const AUDITED = shardPages(PAGES, process.env.PROSE_AXE_SHARD)
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
 // Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
@@ -210,6 +211,7 @@ const audited = (file: string): Record<Scheme, Promise<Finding[]>> =>
 
 it('finds the built pages', () => {
   expect(PAGES, 'the sweep reads the bundle `mise run site:press` builds').toContain('reference/kit.html')
+  expect(AUDITED, 'the share `PROSE_AXE_SHARD` names holds a page').not.toHaveLength(0)
 })
 
 it('keeps the audit media settings when another suite connects', async () => {
@@ -227,7 +229,7 @@ it('keeps the audit media settings when another suite connects', async () => {
 })
 
 describe.each(SCHEMES)('the built pages in the %s scheme', scheme => {
-  it.concurrent.for(PAGES)('%s has no axe violations', async (file, { expect }) => {
+  it.concurrent.for(AUDITED)('%s has no axe violations', async (file, { expect }) => {
     await expect(audited(file)[scheme]).resolves.toStrictEqual([])
   })
 })
