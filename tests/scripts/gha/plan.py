@@ -90,16 +90,17 @@ def test_changed_lists_a_renamed_file_under_both_paths(
     workdir     : Callable[..., Path]
 ):
     """
-    Pins that a file a pull request renames is listed under the path it left
-    and the path it took, so moving a source file to a Markdown file at the
-    root still selects the checks reading the source.
+    Pins that a file a pull request renames is listed under the path it
+    left and the path it took, so moving a source file to a Markdown file
+    at the root still selects the checks reading the source, and that a path
+    outside ASCII is listed as written, without the quotes Git adds.
     """
     clone    = tmp_path / "clone"
     upstream = scratch(workdir({"crate/src/lib.rs": "fn a() {}\n"}, root="upstream"))
     for root, *command in (
         (upstream, "commit", "-qm", "main"),
         (tmp_path, "clone", "-q", upstream.as_uri(), clone),
-        (clone, "mv", "crate/src/lib.rs", "NOTES.md"),
+        (clone, "mv", "crate/src/lib.rs", "NOTES☂.md"),
         (clone, "commit", "-qm", "move")
     ):
         run(["git", *command], check=True, cwd=root)
@@ -110,7 +111,7 @@ def test_changed_lists_a_renamed_file_under_both_paths(
         check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
     )
 
-    assert task("gha/plan").changed() == ["NOTES.md", "crate/src/lib.rs"]
+    assert task("gha/plan").changed() == ["NOTES☂.md", "crate/src/lib.rs"]
 
 
 def test_ci_runs_each_set_on_the_output_choosing_it():

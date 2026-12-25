@@ -27,6 +27,9 @@ CALLED = {
     )["jobs"].values()
     if "uses" in job
 }
+CHOSEN = [*safe_load(
+    (ROOT / ".github/workflows/ci.yml").read_text()
+)["jobs"]["plan"]["outputs"]]
 COMMIT  = "[`abcdef0`](https://example.test/owner/repo/commit/abcdef012345)"
 CUT     = safe_load((ROOT / ".github/workflows/draft.yml").read_text())["jobs"]["cut"]
 DRAFT   = "https://example.test/owner/repo/releases/tag/untagged-1"
@@ -779,6 +782,20 @@ def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
             id = "cancelled-beside-delta"
         ),
         param(
+            {"🪻 Corpus / 🦋 Delta": "cancelled"},
+            {"corpus": "cancelled"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ❌ cancelled |"],
+            id = "delta-cancelled"
+        ),
+        param(
+            {"🪻 Corpus / 🦋 Delta": "cancelled"},
+            {"corpus": "failure"},
+            1,
+            [*TABLE, f"| [🪻 Corpus / 🦋 Delta]({PAGE}) | ❌ cancelled |"],
+            id = "delta-cancelled-in-a-failed-corpus"
+        ),
+        param(
             {"🪶 Format": "failure"},
             {"check": "failure", "corpus": "cancelled", "deploy": "failure"},
             1,
@@ -839,10 +856,11 @@ def test_the_pull_request_gate_reads_every_job_of_the_run(
     """
     Pins that the one gate fails on a failed or cancelled job, a failure
     it cannot name, a cancelled or chosen set that never ran, or a failed
-    or skipped choice, that the delta alone decides nothing, and that a job
-    still running, neutral, or skipped and a set the paths leave out pass.
-    Pins as well that its summary links each failed job, names once each set
-    no listed job accounts for, and links the preview where one published.
+    or skipped choice, that a failed delta alone decides nothing where a
+    cancelled one fails, and that a job still running, neutral, or skipped
+    and a set the paths leave out pass. Pins as well that its summary links
+    each failed job, names once each set no listed job accounts for, and
+    links the preview where one published.
     """
     passed = {
         "check"  : "success",
@@ -875,6 +893,40 @@ def test_the_pull_request_gate_reads_every_job_of_the_run(
         "(https://app.codecov.io/gh/owner/repo/commit/abcdef012345) on **Codecov**.",
         *lines
     ]
+
+
+@mark.parametrize("output", ["", "false", "true", None])
+@mark.parametrize("sets", [*([job] for job in CHOSEN), CHOSEN], ids="-".join)
+@mark.usefixtures("gate")
+def test_the_pull_request_gate_passes_a_skipped_set_on_a_false_output_alone(
+    capsys      : CaptureFixture[str],
+    monkeypatch : MonkeyPatch,
+    output      : str | None,
+    sets        : list[str],
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins that a set of checks that never ran passes only where the plan gave
+    it `false`, and that one the plan gave `true`, an empty output, or no
+    output fails the gate and is named, each set alone and all at once.
+    """
+    given = {job: output for job in sets if output is not None}
+    needs = {job: {"result": "skipped"} for job in CHOSEN} | {
+        "plan": {
+            "outputs" : {job: "false" for job in CHOSEN if job not in sets} | given,
+            "result"  : "success"
+        }
+    }
+    monkeypatch.setenv("NEEDS", dumps(needs))
+    brief = task("gha/brief")
+    monkeypatch.setattr(brief, "run_jobs", list)
+
+    with raises(SystemExit) as stopped:
+        brief.Summary().ci()
+
+    unrun = [] if output == "false" else sets
+    assert stopped.value.code == bool(unrun)
+    assert findall(r"(?m)^\| (\w+) \| ❌ skipped \|$", capsys.readouterr().out) == unrun
 
 
 def test_the_settle_row_proves_under_the_probe_profile():

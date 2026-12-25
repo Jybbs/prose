@@ -15,9 +15,9 @@ Subcommands:
     ci      : Renders the pull request's one gate summary. Reads `NEEDS`,
               `GH_TOKEN`, and the GitHub-runner defaults, and lists
               the run's jobs from GitHub, those of each called workflow
-              included. Exits 0 when the checks were chosen, each chosen set
-              ran, and no job failed or was cancelled, the delta reporting
-              without gating.
+              included. Exits 0 when the checks were chosen, every skipped
+              set is one the choice gave `false`, and no job failed or was
+              cancelled, a failed delta reporting without gating.
     corpus  : Renders the Corpus gate summary. Reads the result of every job
               the corpus workflow's gate depends on, plus the GitHub-runner
               defaults. Exits 0 when every job that ran succeeded.
@@ -151,10 +151,11 @@ class Summary:
         A called workflow's result folds its jobs into one, so each job is
         read from GitHub and placed in the set of checks whose name opens
         its own, or in `check` where none does. A set that failed or was
-        cancelled with no job listed to account for it, and a chosen set
-        that was skipped, fail as well, the choice itself counting as one
-        always chosen. A failed delta accounts for a failed corpus, never
-        for a cancelled one.
+        cancelled with no job listed to account for it fails as well, and
+        so does a skipped set the choice did not give `false`, the choice
+        itself included. A failed delta reports without gating and accounts
+        for a failed corpus, never for a cancelled one, whereas a cancelled
+        delta fails like any other job.
         """
         sets, sweeps = (
             corpus_jobs(Path(path).read_text(encoding="utf-8"))[0]
@@ -163,7 +164,8 @@ class Summary:
         owners = {name: job for job, name in sets.items()}
         failed = [
             job | {
-                "informs" : job["name"].endswith(f" / {sweeps['delta']}"),
+                "informs" : job["name"].endswith(f" / {sweeps['delta']}")
+                            and job["result"] == "failure",
                 "set"     : owners.get(job["name"].split(" / ")[0], "check")
             }
             for job in run_jobs()
@@ -173,11 +175,10 @@ class Summary:
             job["set"] for job in failed
             if not job["informs"] or self._result(job["set"]) == "failure"
         }
-        chosen = self.needs["plan"].get("outputs", {}) | {"plan": "true"}
-        unrun  = [
+        unrun = [
             {"name": job, "result": self._result(job), "url": ""}
             for job in self.needs
-            if chosen.get(job) == "true" and self._result(job) == "skipped"
+            if self._output("plan", job) != "false" and self._result(job) == "skipped"
             or self._result(job) in ("cancelled", "failure") and job not in accounted
         ]
 
