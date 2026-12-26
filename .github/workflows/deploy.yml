@@ -263,7 +263,7 @@ jobs:
 
       matrix:
         include:
-          - files : --exclude **/search.test.ts
+          - files : pages/axe.test pages/popup.test pages/toml-cards.test
             share : 1/2
           - files : pages/axe.test pages/search.test
             share : 2/2
