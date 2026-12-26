@@ -463,13 +463,13 @@ export function rendersAccessibly(html: () => string): void {
   )
 }
 
-// Returns the `k/n` share of `pages` that `share`, the value of
-// `PROSE_AXE_SHARD`, names, or every page where the variable is unset, failing
+// Returns the `k/n` share of `items` that `share`, the value of
+// `PROSE_AXE_SHARD`, names, or every item where the variable is unset, failing
 // on a value that names no share.
-export function shardPages(pages: readonly string[], share = '1/1'): string[] {
+export function shardOf<T>(items: readonly T[], share = '1/1'): T[] {
   const [, at, shares] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(share)?.map(Number) ?? []
   if (!at || !shares || at > shares) {
     throw new Error(`PROSE_AXE_SHARD is "${share}", which names no k/n share with k from 1 to n`)
   }
-  return pages.filter((_, index) => index % shares === at - 1)
+  return items.filter((_, index) => index % shares === at - 1)
 }

@@ -4,7 +4,7 @@ import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
 import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
 import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
 
-import { audit, prepareAxe, shardPages } from '../axe'
+import { audit, prepareAxe, shardOf } from '../axe'
 import type { Finding } from '../axe'
 
 import { connect } from '../browser'
@@ -18,7 +18,8 @@ interface State {
 }
 
 const KICKER_BUTTON = 'button:has(> .kicker)'
-const AUDITED = shardPages(PAGES, process.env.PROSE_AXE_SHARD)
+const SHARE = process.env.PROSE_AXE_SHARD
+const AUDITED = shardOf(PAGES, SHARE)
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
 // Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
@@ -235,7 +236,7 @@ describe.each(SCHEMES)('the built pages in the %s scheme', scheme => {
 })
 
 describe.each(SCHEMES)('the opened states in the %s scheme', scheme => {
-  it.concurrent.for(STATES)('$name on $file has no axe violations', async (state, { expect }) => {
+  it.concurrent.for(shardOf(STATES, SHARE))('$name on $file has no axe violations', async (state, { expect }) => {
     await expect(
       open(await contexts[scheme], state.file, async page => {
         await state.reach(page)
@@ -246,7 +247,7 @@ describe.each(SCHEMES)('the opened states in the %s scheme', scheme => {
 })
 
 describe('the pixel fallback', () => {
-  it.concurrent.for(FALLBACK)('reads $text as failing: $fails', async ({ fails, html }, { expect }) => {
+  it.concurrent.for(shardOf(FALLBACK, SHARE))('reads $text as failing: $fails', async ({ fails, html }, { expect }) => {
     const page = await (await contexts.light).newPage()
     try {
       await page.setContent(`<main>${html}</main>`)
