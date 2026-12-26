@@ -5,6 +5,7 @@ check = [
   "!site/**",
   "!tests/site/**",
   "site/**.md",
+  "tests/site/pages/**",
   "tests/site/wasm/**",
   "vendor/**.md"
 ]

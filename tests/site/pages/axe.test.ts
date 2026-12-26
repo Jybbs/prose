@@ -175,13 +175,57 @@ const STATES: readonly State[] = [
   }
 ]
 
-// A gray fixed text at 4.44:1 whose right half a passing fixed text covers, on a
-// ground the gray would hold 1.9:1 against.
-const COVERED =
-  '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; left: 0; position: fixed; top: 0">' +
-  'Text that runs under another</p>' +
-  '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; left: 80px; position: fixed; top: 0">' +
-  'Text that covers the first</p>'
+const BLACK_GROUND =
+  '<div style="background: #000; height: 120px; left: 0; position: fixed; top: 0; width: 300px"></div>'
+const WHITE_TEXT =
+  '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
+  'left: 0; margin: 0; position: fixed; top: 44px">Text</p>'
+
+// Hiding both elements in one capture also hides the failing text's ground.
+const OVERLAPPED = [
+  {
+    // A gray fixed text at 4.44:1 whose right side a passing fixed text covers,
+    // on a ground the gray would hold 1.9:1 against.
+    expected: '#under at 4.44:1',
+    html:
+      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; ' +
+      'left: 0; position: fixed; top: 0">Text that runs under another</p>' +
+      '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
+      'left: 80px; position: fixed; top: 0">Text that covers the first</p>',
+    name: 'a fixed text another covers'
+  },
+  {
+    expected: '#under at 0.00:1',
+    html:
+      '<div id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; ' +
+      'left: 0; position: fixed; top: 0">Label' +
+      '<svg height="1" width="1" style="display: block; overflow: visible">' +
+      '<rect fill="#000" height="40" width="200"/></svg></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; ' +
+      'left: 0; margin: 0; position: fixed; top: 24px">Text over an SVG</p>',
+    name: 'a fixed text over a nested SVG'
+  },
+  {
+    expected: '#under at 1.09:1',
+    html:
+      '<style>#over::after { color: #f5f5f5; content: "\\2588\\2588\\2588\\2588\\2588\\2588"; ' +
+      'font-size: 40px; left: 0; line-height: 1; position: absolute; top: 40px }</style>' +
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; ' +
+      'left: 0; margin: 0; position: fixed; top: 0">Label</p>' +
+      WHITE_TEXT,
+    name: 'a fixed text over positioned ::after content'
+  },
+  {
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 20px; ' +
+      'left: 0; line-height: 1.4; margin: 0; position: fixed; text-shadow: 0 36px #f5f5f5; top: 8px">Label</p>' +
+      WHITE_TEXT,
+    name: 'a fixed text over a text shadow'
+  }
+]
 
 let browser: Browser
 let contexts: Record<Scheme, Promise<BrowserContext>>
@@ -265,15 +309,18 @@ describe('the pixel fallback', () => {
     }
   })
 
-  it('reads a fixed text another covers at the ratio its own capture holds', async () => {
-    const page = await (await contexts.light).newPage()
-    try {
-      await page.setContent(`<main>${COVERED}</main>`)
-      const alone = await audit(page, { runOnly: ['color-contrast'], scope: '#under' })
-      expect(alone).toStrictEqual([{ id: 'color-contrast', targets: ['#under at 4.44:1'] }])
-      await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual(alone)
-    } finally {
-      await page.close()
+  it.concurrent.for(shardOf(OVERLAPPED, SHARE))(
+    'reads $name at the ratio its own capture holds',
+    async ({ expected, html }, { expect }) => {
+      const page = await (await contexts.light).newPage()
+      try {
+        await page.setContent(`<main>${html}</main>`)
+        const alone = await audit(page, { runOnly: ['color-contrast'], scope: '#under' })
+        expect(alone).toStrictEqual([{ id: 'color-contrast', targets: [expected] }])
+        await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual(alone)
+      } finally {
+        await page.close()
+      }
     }
-  })
+  )
 })

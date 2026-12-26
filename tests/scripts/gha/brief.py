@@ -505,8 +505,10 @@ def test_the_axe_shares_cover_every_page():
     shares = [row["share"] for row in rows]
     named  = [row["files"].split() for row in rows]
     audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
+    pages  = ROOT / "tests/site/pages"
     suites = {
-        f"pages/{path.stem}" for path in (ROOT / "tests/site/pages").glob("*.test.ts")
+        f"pages/{path.relative_to(pages).with_suffix('').as_posix()}"
+        for path in pages.rglob("*.test.ts")
     } - {"pages/axe.test", "pages/fit.test"}
     assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
     assert sorted(sum(named, [])) == sorted([*suites, *["pages/axe.test"] * len(rows)])

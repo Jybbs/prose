@@ -203,6 +203,12 @@ def test_badges_read_family_metadata(
         param("pull_request", ["LICENSE"], {"deploy"}, id="license"),
         param("pull_request", ["site/package.json"], {"deploy"}, id="site"),
         param("pull_request", ["site/pages/a.md"], {"check", "deploy"}, id="site-page"),
+        param(
+            "pull_request",
+            ["tests/site/pages/nested/extra.test.ts"],
+            {"check", "deploy"},
+            id = "site-page-suite"
+        ),
         param("pull_request", ["vendor/a/b.md"], {"check", "release"}, id="vendored"),
         param(
             "pull_request",

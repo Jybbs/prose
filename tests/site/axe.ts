@@ -324,11 +324,29 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         ) {
           batchable = false
         }
-        range.selectNodeContents(node)
+        batchable &&= alpha === 1 && (pinned || !shifted)
+        let boxes: DOMRect[] = []
+        if (pinned && batchable) {
+          range.selectNodeContents(node)
+          const inner = [node, ...node.querySelectorAll('*')]
+          // Text shadows and positioned pseudo-elements can paint outside
+          // every measured box. Reserve the viewport for either one.
+          const spills = inner.some(
+            held =>
+              getComputedStyle(held).textShadow !== 'none' ||
+              ['::before', '::after'].some(part => {
+                const { content, position } = getComputedStyle(held, part)
+                return content !== 'none' && position !== 'static'
+              })
+          )
+          boxes = spills
+            ? [new DOMRect(0, 0, view.width, view.height)]
+            : [range, ...inner].flatMap(held => [...held.getClientRects()])
+        }
         items.push({
           at,
-          batchable: batchable && alpha === 1 && (pinned || !shifted),
-          boxes: [...range.getClientRects()].map(({ height, width, x, y }) => ({ height, width, x, y })),
+          batchable,
+          boxes: boxes.map(({ height, width, x, y }) => ({ height, width, x, y })),
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
           lines,
           opacity: alpha,

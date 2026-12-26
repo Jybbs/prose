@@ -246,7 +246,7 @@ Bun and uv share their default download caches. Worktrees can share Playwright r
 
 The Chromium-only tasks launch the revision pinned by Playwright through `agent-browser` with audio muted. The WebAssembly smoke tests open their Vitest page directly. The page suites and README recorder connect through the Chrome DevTools Protocol for isolated contexts, input, and frame capture. Runs that include the render suite share one Playwright server each for Chromium and WebKit.
 
-After `mise bake`, run `mise x -- hk check` for staged files or `mise run repo:style` for the whole checkout. Both check for merge conflicts and oversized files, validate TOML syntax and formatting with `taplo`, and check TypeScript with `oxfmt` and `oxlint`. To format a TOML file, run `mise x -- taplo fmt --config .mise/taplo.toml <file>`.
+After `mise bake`, run `mise x -- hk check` for staged files or `mise run repo:style` for the whole checkout. Both check for merge conflicts and oversized files, validate TOML syntax and formatting with `taplo`, and check TypeScript with `oxfmt` and `oxlint`. The pre-commit hook calls `.mise/bin/oxfmt` and `.mise/bin/oxlint` directly, so it uses the versions installed by `mise bake` even when `.mise/bin` is absent from `PATH`. To format a TOML file, run `mise x -- taplo fmt --config .mise/taplo.toml <file>`.
 
 The Rust suites, including `rust:proof` and the corpus sweeps, run under `cargo-nextest`. `PROSE_PROOF_PROFILE` selects the Cargo build profile. `rust:test` and `rust:suite` run documentation tests separately with `cargo test --doc`.
 
