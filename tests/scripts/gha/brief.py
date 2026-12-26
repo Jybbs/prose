@@ -209,13 +209,24 @@ def test_a_tools_row_installs_uv_for_its_summary():
 
 def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
     """
-    Asserts that `build-wheel` hands maturin the profile it was given, and
-    that the `wheel` profile turns link-time optimization off.
+    Asserts that `build-wheel` hands maturin the profile it was given,
+    and that the `wheel` profile turns link-time optimization off, lowers
+    the optimization level, and raises the codegen units of the crates the
+    `release` profile holds to one.
     """
     steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
     args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
     assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
-    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] == "off"
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"] == {
+        "codegen-units" : 256,
+        "inherits"      : "release",
+        "lto"           : "off",
+        "opt-level"     : 1,
+        "package"       : {
+            "ruff_python_ast"    : {"codegen-units": 256},
+            "ruff_python_parser" : {"codegen-units": 256}
+        }
+    }
 
 
 def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
