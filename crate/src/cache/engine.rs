@@ -481,8 +481,8 @@ impl Cache {
     /// Atomically writes `value` for `key` via a temporary sidecar and
     /// `rename`. Any encode, write, or rename failure drops the insert
     /// silently and the tempfile is removed on drop. The size cap is
-    /// honored by [`compact`](Self::compact), which reads a landed write's
-    /// size back from this run.
+    /// honored by [`compact`](Self::compact), which on Unix reads a landed
+    /// write's size back from this run.
     pub fn insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) {
         if let Ok(size) = self.try_insert(key, value) {
             self.inserted
@@ -761,7 +761,32 @@ mod tests {
 
     /// The size of the entry `key` names, from its metadata.
     fn size_of(cache: &Cache, key: &CacheKey) -> Size {
-        Size::of(&cache.root.stat(key.0.to_hex().as_str()).expect("stats"))
+        Size::of(&stat_of(cache, key))
+    }
+
+    /// The metadata of the entry `key` names.
+    fn stat_of(cache: &Cache, key: &CacheKey) -> Stat {
+        cache.root.stat(key.0.to_hex().as_str()).expect("stats")
+    }
+
+    /// Writes an entry under `key` by extending an empty file past a one-MiB
+    /// cap, which leaves a hole where the filesystem keeps one.
+    fn sparse_entry(cache: &Cache, key: &CacheKey) -> std::path::PathBuf {
+        let path = cache.path_for(key);
+        fs_err::File::create(&path)
+            .expect("creates sparse entry")
+            .set_len(OVER_A_MIB as u64)
+            .expect("extends sparse entry");
+        path
+    }
+
+    /// Takes every permission from the file at `path`, so that opening it
+    /// fails.
+    #[cfg(unix)]
+    fn seal(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs_err::set_permissions(path, PermissionsExt::from_mode(0o000)).expect("seals the entry");
     }
 
     fn cache_in(tmp: &TempDir, max_mib: u32) -> Cache {
@@ -1174,6 +1199,32 @@ mod tests {
     }
 
     #[test]
+    fn clean_reports_the_bytes_allocated_to_what_it_removes() {
+        let (_tmp, cache) = cached();
+        let sparse = key(b"x = 1\n", CONFIG_A, rules());
+        sparse_entry(&cache, &sparse);
+        let allocated = stat_of(&cache, &sparse).allocated;
+
+        let report = cache.clean().expect("cleans");
+
+        assert_eq!((report.entries, report.bytes), (1, allocated));
+    }
+
+    /// Seals an entry, which a sweep counts and removes without opening.
+    #[cfg(unix)]
+    #[test]
+    fn clean_opens_no_entry() {
+        let (_tmp, cache) = cached();
+        let sealed = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &sealed, &entry("x = 1\n"));
+        let path = cache.path_for(&sealed);
+        seal(&path);
+
+        assert_eq!(cache.clean().expect("cleans").entries, 1);
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn compact_evicts_below_the_low_water_mark() {
         let (_tmp, cache) = cached();
         for i in 0..10 {
@@ -1329,6 +1380,22 @@ mod tests {
     }
 
     #[test]
+    fn info_reports_the_allocated_bytes_and_both_end_times() {
+        let (_tmp, cache) = cached();
+        let fresh = key(b"x = 1\n", CONFIG_A, rules());
+        let stale = key(b"x = 2\n", CONFIG_A, rules());
+        sparse_entry(&cache, &fresh);
+        age(&sparse_entry(&cache, &stale));
+        let [fresh, stale] = [fresh, stale].map(|key| stat_of(&cache, &key));
+
+        let info = cache.info();
+
+        assert_eq!(info.bytes, fresh.allocated + stale.allocated);
+        assert_eq!(info.oldest_mtime, Some(stale.modified));
+        assert_eq!(info.newest_mtime, Some(fresh.modified));
+    }
+
+    #[test]
     fn info_reports_zeros_on_empty_cache() {
         let (_tmp, cache) = cached();
         let info = cache.info();
@@ -1461,11 +1528,7 @@ mod tests {
         let kept = key(b"kept\n", CONFIG_A, rules());
         let sparse = key(b"sparse\n", CONFIG_A, rules());
         insert(&cache, &kept, &entry("kept\n"));
-        let sparse_path = cache.path_for(&sparse);
-        fs_err::File::create(&sparse_path)
-            .expect("creates sparse entry")
-            .set_len(OVER_A_MIB as u64)
-            .expect("extends sparse entry");
+        let sparse_path = sparse_entry(&cache, &sparse);
         age(&sparse_path);
         let expected_bytes = size_of(&cache, &sparse).bytes;
 
@@ -1483,11 +1546,17 @@ mod tests {
         }
     }
 
-    /// Places something other than an entry under an entry's name, leading
-    /// to or sharing a file past the size cap.
+    /// Places something other than an entry under an entry's name, each link
+    /// reaching a file past the size cap.
     #[cfg(unix)]
     #[rstest]
     #[case::a_directory(|_: &Path, name: &Path| fs_err::create_dir(name))]
+    #[case::a_fifo(|_: &Path, name: &Path| {
+        std::process::Command::new("mkfifo")
+            .arg(name)
+            .status()
+            .map(|status| assert!(status.success()))
+    })]
     #[case::a_second_link(|file: &Path, name: &Path| fs_err::hard_link(file, name))]
     #[case::a_symbolic_link(|file: &Path, name: &Path| fs_err::os::unix::fs::symlink(file, name))]
     fn what_is_no_entry_is_neither_counted_nor_evicted(
@@ -1568,14 +1637,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_report_and_an_eviction_open_no_entry() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = TempDir::new().expect("tempdir");
         let cache = cache_in(&tmp, 0);
         let sealed = key(b"x = 1\n", CONFIG_A, rules());
         insert(&cache, &sealed, &entry("x = 1\n"));
         let path = cache.path_for(&sealed);
-        fs_err::set_permissions(&path, PermissionsExt::from_mode(0o000)).expect("seals the entry");
+        seal(&path);
 
         assert_eq!(cache.info().entries, 1);
         assert_eq!(cache.compact().entries, 1);
