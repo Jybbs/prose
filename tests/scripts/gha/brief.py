@@ -1079,3 +1079,15 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
     """
     assert "sdist" not in RELEASE["validate"]["needs"]
     assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
+
+
+@mark.parametrize("command", ["wasm:pack", "wasm:smoke"])
+def test_warm_installs_the_module_tools_for_each_wasm_task(command: str):
+    """
+    Both tasks run the browser smoke tests, even on a fresh module.
+    """
+    rows  = WARM["checks"]["strategy"]["matrix"]["include"]
+    row   = next(row for row in rows if command in row["command"].split())
+    steps = load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
+    step  = next(step for step in steps if step["name"] == "Provision Cargo")
+    assert set(step["with"]["tools"].split()) <= set(row["tools"].split())
