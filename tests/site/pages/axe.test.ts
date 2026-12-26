@@ -175,6 +175,14 @@ const STATES: readonly State[] = [
   }
 ]
 
+// A gray fixed text at 4.44:1 whose right half a passing fixed text covers, on a
+// ground the gray would hold 1.9:1 against.
+const COVERED =
+  '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; left: 0; position: fixed; top: 0">' +
+  'Text that runs under another</p>' +
+  '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; left: 80px; position: fixed; top: 0">' +
+  'Text that covers the first</p>'
+
 let browser: Browser
 let contexts: Record<Scheme, Promise<BrowserContext>>
 
@@ -252,6 +260,18 @@ describe('the pixel fallback', () => {
     try {
       await page.setContent(`<main>${html}</main>`)
       expect((await audit(page, { runOnly: ['color-contrast'] })).length > 0).toBe(fails)
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('reads a fixed text another covers at the ratio its own capture holds', async () => {
+    const page = await (await contexts.light).newPage()
+    try {
+      await page.setContent(`<main>${COVERED}</main>`)
+      const alone = await audit(page, { runOnly: ['color-contrast'], scope: '#under' })
+      expect(alone).toStrictEqual([{ id: 'color-contrast', targets: ['#under at 4.44:1'] }])
+      await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual(alone)
     } finally {
       await page.close()
     }
