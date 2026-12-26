@@ -193,8 +193,9 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
 
 def test_a_tools_row_installs_uv_for_its_summary():
     """
-    Asserts that `provision-cargo` installs uv beside the tools a row names,
-    since the row's summary step runs `gha:brief` through `uv run --script`.
+    Asserts that `provision-cargo` installs the tools a row names and that
+    every row names uv, which runs `gha:brief` in the summary step of each
+    row but the coverage one.
     """
     steps   = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
     install = next(step for step in steps if step["name"] == "Install mise tools")
