@@ -409,9 +409,9 @@ impl Cache {
     }
 
     /// Runs the LRU eviction pass to honor the configured size and
-    /// entry-count caps, and returns what it removed. Every entry's
-    /// metadata is read only where the sizes [`measure`](Self::measure)
-    /// gives put the directory past a cap.
+    /// entry-count caps, and returns what it removed. An entry whose size is
+    /// already known has its metadata read only where the sizes
+    /// [`measure`](Self::measure) gives put the directory past a cap.
     pub fn compact(&self) -> CleanReport {
         let mut report = self.sweep(false).unwrap_or_else(|error| {
             eprintln!("warning: cache eviction: {error}");
@@ -1507,6 +1507,60 @@ mod tests {
         assert_eq!(cache.compact(), CleanReport::default());
         assert!(fs_err::symlink_metadata(placed).is_ok());
         assert!(cache.lookup(&kept).is_some());
+    }
+
+    /// Gives a sized entry a second link, which its inode does not show, so
+    /// that only the metadata an eviction reads refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_sized_entry_given_a_second_link_is_not_evicted() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 0);
+        let shared = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &shared, &entry("x = 1\n"));
+        let path = cache.path_for(&shared);
+        fs_err::hard_link(&path, tmp.path().join("outside")).expect("links the entry");
+
+        assert_eq!(cache.compact(), CleanReport::default());
+        assert!(path.exists());
+    }
+
+    /// Grows an entry once `measure` has read its metadata, so that only an
+    /// eviction reading it again reports the greater size.
+    #[cfg(unix)]
+    #[test]
+    fn an_eviction_reads_measured_metadata_once() {
+        let tmp = TempDir::new().expect("tempdir");
+        let grown = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache_in(&tmp, 0), &grown, &entry("x = 1\n"));
+        let cache = cache_in(&tmp, 0);
+        let bytes = size_of(&cache, &grown).bytes;
+        let mut entries = cache.measure(&Sizes::default()).expect("measures");
+        fs_err::write(cache.path_for(&grown), vec![0; OVER_A_MIB]).expect("grows the entry");
+
+        let mut report = CleanReport::default();
+        cache.evict(&mut entries, &mut report);
+
+        assert_eq!((report.entries, report.bytes), (1, bytes));
+    }
+
+    /// Removes an entry once `measure` has read its metadata, so that the
+    /// eviction's own removal of it fails.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_an_eviction_fails_to_remove_stays_in_the_record() {
+        let tmp = TempDir::new().expect("tempdir");
+        let gone = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache_in(&tmp, 0), &gone, &entry("x = 1\n"));
+        let cache = cache_in(&tmp, 0);
+        let mut entries = cache.measure(&Sizes::default()).expect("measures");
+        fs_err::remove_file(cache.path_for(&gone)).expect("removes the file");
+
+        let mut report = CleanReport::default();
+        cache.evict(&mut entries, &mut report);
+
+        assert_eq!(report, CleanReport::default());
+        assert_eq!(entries.len(), 1);
     }
 
     /// Takes every permission from an entry, which only a pass opening it
