@@ -20,7 +20,7 @@ inputs:
 
   profile:
     default     : release
-    description : Cargo profile of a wheel build, `release` for a published wheel and `wheel` where fat link-time optimization is skipped
+    description : Cargo profile of a wheel build, `release` for a published wheel and `wheel` for a faster one with no link-time optimization, a lower optimization level, and more codegen units
 
   target:
     default     : ''

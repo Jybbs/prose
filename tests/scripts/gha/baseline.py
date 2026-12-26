@@ -49,6 +49,7 @@ def test_rebake_leaves_the_head_a_build_of_its_own(
         (".mise/lib/browsers.bash", "parent", "serves"),
         (".mise/lib/corpus.bash", "parent", "changes the bake itself"),
         (".mise/lib/delta.bash", "parent", "changes the bake itself"),
+        (".mise/tasks/rust/bake", "parent", "changes the bake itself"),
         (None, "none", "no stage was restored")
     ]
 )
@@ -86,6 +87,11 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
     ("baked", "edited", "said"),
     [
         (None, "README.md", "serves"),
+        (None, ".mise/config.toml", "differ in .mise/config.toml"),
+        (None, ".mise/lib/corpus.bash", "differ in .mise/lib/corpus.bash"),
+        (None, "Cargo.lock", "differ in Cargo.lock"),
+        (None, "Cargo.toml", "differ in Cargo.toml"),
+        (None, "crate/Cargo.toml", "differ in crate/Cargo.toml"),
         (None, "crate/src/formatter", "differ in crate/src/formatter"),
         ("0" * 40, "README.md", "cannot be fetched")
     ]
@@ -101,12 +107,17 @@ def test_the_row_compares_an_older_stage_with_its_parent(
     Asserts that the row keeps a stage baked at an earlier commit until a
     file the bake reads differs at the parent, and names why it bakes again.
     """
-    upstream = tmp_path / "upstream"
-    earlier  = git(upstream, "rev-parse", "main")
+    clone, upstream = tmp_path / "clone", tmp_path / "upstream"
+    earlier         = git(upstream, "rev-parse", "main")
+    (upstream / edited).parent.mkdir(exist_ok=True, parents=True)
     with (upstream / edited).open("a", encoding="utf-8") as file:
         file.write("\n")
     git(upstream, "add", edited)
     git(upstream, "commit", "-qm", "edit")
+    # The head carries the parent's file, as a pull request merged with its base does.
+    blob = git(clone, "hash-object", "-w", str(upstream / edited))
+    git(clone, "update-index", "--add", "--cacheinfo", f"100644,{blob},{edited}")
+    git(clone, "commit", "-qm", "merge")
 
     served = delta(
         "gha/baseline",
@@ -117,3 +128,37 @@ def test_the_row_compares_an_older_stage_with_its_parent(
 
     assert served.returncode == 0, served.stderr
     assert said in served.stdout
+
+
+@mark.parametrize(
+    ("baked", "parent", "said"),
+    [
+        (None, "side", "side and HEAD cannot be compared"),
+        ("side", None, "side and {} cannot be compared")
+    ]
+)
+def test_the_row_rebakes_where_git_cannot_compare_two_commits(
+    baked    : str | None,
+    delta    : Callable[..., CompletedProcess],
+    parent   : str | None,
+    said     : str,
+    tmp_path : Path
+):
+    """
+    Asserts that the row bakes again, naming both commits, where `git diff`
+    fails on the pair, as it does on a branch the clone holds only as
+    `origin/side`.
+    """
+    upstream = tmp_path / "upstream"
+    earlier  = git(upstream, "rev-parse", "main")
+    git(upstream, "branch", "side")
+
+    served = delta(
+        "gha/baseline",
+        PARENT   = parent or earlier,
+        RESTORED = f"corpus-stage-3.15.3-{baked or earlier}",
+        STAGE    = str(tmp_path / "stage")
+    )
+
+    assert served.returncode == 0, served.stderr
+    assert said.format(earlier) in served.stdout

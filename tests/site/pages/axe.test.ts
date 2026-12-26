@@ -224,6 +224,25 @@ const OVERLAPPED = [
       'left: 0; line-height: 1.4; margin: 0; position: fixed; text-shadow: 0 36px #f5f5f5; top: 8px">Label</p>' +
       WHITE_TEXT,
     name: 'a fixed text over a text shadow'
+  },
+  {
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#000, #010101); color: #f5f5f5; left: 0; ' +
+      'margin: 0; outline: 60px solid currentColor; position: fixed; top: 0">Label</p>' +
+      WHITE_TEXT,
+    name: 'a fixed text over an outline in its color'
+  },
+  {
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#000, #010101); box-shadow: 0 36px currentColor; ' +
+      'color: #f5f5f5; font-size: 20px; left: 0; line-height: 1.4; margin: 0; position: fixed; ' +
+      'top: 8px">Label</p>' +
+      WHITE_TEXT,
+    name: 'a fixed text over an outer shadow in its color'
   }
 ]
 

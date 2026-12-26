@@ -22,7 +22,10 @@ stale_reason() {
     echo "no stage was restored from the cache"
     return
   }
-  files=$(changed "$parent" HEAD -- "${bake_scripts[@]}")
+  files=$(changed "$parent" HEAD -- "${bake_scripts[@]}") || {
+    echo "$parent and HEAD cannot be compared"
+    return
+  }
   [[ -z "$files" ]] || {
     echo "the pull request changes the bake itself in $files"
     return
@@ -32,7 +35,10 @@ stale_reason() {
     echo "the commit $baked the stage was baked at cannot be fetched"
     return
   }
-  files=$(changed "$baked" "$parent" -- "${bake_inputs[@]}")
+  files=$(changed "$baked" "$parent" -- "${bake_inputs[@]}") || {
+    echo "$baked and $parent cannot be compared"
+    return
+  }
   [[ -z "$files" ]] || echo "$baked and $parent differ in $files"
 }
 

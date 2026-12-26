@@ -1095,7 +1095,9 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
 @mark.parametrize("command", ["wasm:pack", "wasm:smoke"])
 def test_warm_installs_the_module_tools_for_each_wasm_task(command: str):
     """
-    Both tasks run the browser smoke tests, even on a fresh module.
+    Asserts that the warm row running `command` installs every tool the
+    `module` job provisions, so the browser smoke tests both tasks run, even
+    on a fresh module, find them.
     """
     rows  = WARM["checks"]["strategy"]["matrix"]["include"]
     row   = next(row for row in rows if command in row["command"].split())

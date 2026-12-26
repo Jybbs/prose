@@ -25,7 +25,6 @@ interface Ground {
 interface GroundProbe {
   at: number
   batchable: boolean
-  boxes: LineBox[]
   ink: string
   lines: LineBox[]
   opacity: number
@@ -221,18 +220,21 @@ async function underInk({
   return [...colors.values()]
 }
 
-// Decodes one pair of shown and bare captures in the page and returns, for each
-// batched item, the distinct colors the bare capture holds at pixels the drawn
-// capture differs on inside its text line boxes.
+// Decodes the captures in the page and returns, for each batched item, the
+// distinct colors the bare capture holds at pixels the drawn capture differs on
+// inside its text line boxes, or `null` where a partial capture `within` lists
+// for the item differs from the bare one there.
 async function underInkBatch({
   bare,
   groups,
+  partial,
   shown
 }: {
   bare: string
-  groups: LineBox[][]
+  groups: { lines: LineBox[]; within: number[] }[]
+  partial: string[]
   shown: string
-}): Promise<[string, string][][]> {
+}): Promise<([string, string][] | null)[]> {
   const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
   const decode = async (png: string) => {
     const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]))
@@ -240,20 +242,22 @@ async function underInkBatch({
     context.drawImage(bitmap, 0, 0)
     return context.getImageData(0, 0, bitmap.width, bitmap.height)
   }
-  const [ground, drawn] = await Promise.all([decode(bare), decode(shown)])
-  return groups.map(lines => {
+  const [ground, drawn, ...parts] = await Promise.all([bare, shown, ...partial].map(png => decode(png)))
+  const differs = (image: ImageData, at: number): boolean =>
+    ground!.data.subarray(at, at + 3).some((channel, index) => channel !== image.data[at + index])
+  return groups.map(({ lines, within }) => {
     const colors = new Map<string, [string, string]>()
     for (const { height, width, x, y } of lines) {
       const top = Math.max(0, Math.round(y))
       const left = Math.max(0, Math.round(x))
-      const bottom = Math.min(ground.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
-      const right = Math.min(ground.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
+      const bottom = Math.min(ground!.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
+      const right = Math.min(ground!.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
-          const at = (row * ground.width + column) * 4
-          const inked = ground.data.subarray(at, at + 3).some((channel, index) => channel !== drawn.data[at + index])
-          if (!inked) continue
-          const shade = color(ground, at)
+          const at = (row * ground!.width + column) * 4
+          if (within.some(part => differs(parts[part]!, at))) return null
+          if (!differs(drawn!, at)) continue
+          const shade = color(ground!, at)
           colors.set(shade, [shade, shade])
         }
       }
@@ -325,28 +329,9 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           batchable = false
         }
         batchable &&= alpha === 1 && (pinned || !shifted)
-        let boxes: DOMRect[] = []
-        if (pinned && batchable) {
-          range.selectNodeContents(node)
-          const inner = [node, ...node.querySelectorAll('*')]
-          // Text shadows and positioned pseudo-elements can paint outside
-          // every measured box. Reserve the viewport for either one.
-          const spills = inner.some(
-            held =>
-              getComputedStyle(held).textShadow !== 'none' ||
-              ['::before', '::after'].some(part => {
-                const { content, position } = getComputedStyle(held, part)
-                return content !== 'none' && position !== 'static'
-              })
-          )
-          boxes = spills
-            ? [new DOMRect(0, 0, view.width, view.height)]
-            : [range, ...inner].flatMap(held => [...held.getClientRects()])
-        }
         items.push({
           at,
           batchable,
-          boxes: boxes.map(({ height, width, x, y }) => ({ height, width, x, y })),
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
           lines,
           opacity: alpha,
@@ -359,32 +344,15 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
   )
 }
 
-// Splits the elements into groups in which no element's contents come within a
-// pixel of another's, so a pixel that changes inside an element's lines once its
-// group turns transparent is one that element's own text covers.
-function apart(items: GroundProbe[]): GroundProbe[][] {
-  const near = (one: LineBox, other: LineBox): boolean =>
-    one.x < other.x + other.width + 1 &&
-    other.x < one.x + one.width + 1 &&
-    one.y < other.y + other.height + 1 &&
-    other.y < one.y + one.height + 1
-  const groups: GroundProbe[][] = []
-  for (const item of items) {
-    const group = groups.find(held =>
-      held.every(({ boxes }) => !boxes.some(box => item.boxes.some(own => near(own, box))))
-    )
-    if (group) group.push(item)
-    else groups.push([item])
-  }
-  return groups
-}
-
-// Captures one tight clipped band of the frame once as drawn and once with every
-// element in `batch` transparent, returning each item's `Ground`.
+// Captures one tight clipped band of the frame once as drawn, once with every
+// element in `batch` transparent, and once with each of `parts` transparent,
+// returning the `Ground` of each item whose lines every part holding it leaves
+// as the whole batch does.
 async function captureBand(
   page: Page,
   batch: GroundProbe[],
-  { fullPage, height, width }: Frame
+  { fullPage, height, width }: Frame,
+  parts: GroundProbe[][] = []
 ): Promise<Map<number, Ground>> {
   const allBoxes = batch.flatMap(item => item.lines)
   const minX = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
@@ -393,24 +361,42 @@ async function captureBand(
   const maxY = Math.min(height, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
   const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
   const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
-  const indices = batch.map(item => item.at)
-  const shown = (await page.screenshot(options)).toString('base64')
-  await page.evaluate(
-    ({ bare, ground, list }) => {
-      for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.setAttribute(bare, '')
-    },
-    { bare: BARE, ground: GROUND, list: indices }
+  const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
+  const transparent = async (held: GroundProbe[]): Promise<string> => {
+    const toggle = () =>
+      page.evaluate(
+        ({ bare, ground, list }) => {
+          for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.toggleAttribute(bare)
+        },
+        { bare: BARE, ground: GROUND, list: held.map(item => item.at) }
+      )
+    await toggle()
+    const png = await captured()
+    await toggle()
+    return png
+  }
+  const shown = await captured()
+  const bare = await transparent(batch)
+  const partial = await Array.fromAsync(parts, transparent)
+  const groups = batch.map(item => ({
+    lines: item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })),
+    within: parts.flatMap((part, at) => (part.includes(item) ? [at] : []))
+  }))
+  const pixels = await page.evaluate(underInkBatch, { bare, groups, partial, shown })
+  return new Map(
+    batch.flatMap((item, at) => {
+      const held = pixels[at]
+      return held ? [[item.at, { ink: item.ink, opacity: item.opacity, pixels: held }]] : []
+    })
   )
-  const bare = (await page.screenshot(options)).toString('base64')
-  await page.evaluate(
-    ({ bare: marker, ground, list }) => {
-      for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.removeAttribute(marker)
-    },
-    { bare: BARE, ground: GROUND, list: indices }
-  )
-  const groups = batch.map(item => item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })))
-  const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
-  return new Map(batch.map((item, idx) => [item.at, { ink: item.ink, opacity: item.opacity, pixels: pixels[idx]! }]))
+}
+
+// Splits the items on each bit of their position, so any two sit on different
+// sides of at least one split, and returns both sides of every split.
+function sides(items: GroundProbe[]): GroundProbe[][] {
+  return Array.from({ length: Math.ceil(Math.log2(items.length)) }, (_, bit) =>
+    [0, 1].map(side => items.filter((_item, at) => ((at >> bit) & 1) === side))
+  ).flat()
 }
 
 // Runs `axe-core` over the page, or over the elements the Playwright selector
@@ -449,9 +435,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   const grounds = new Map<number, Ground>()
   const pinned = items.filter(item => item.batchable && item.pinned)
   if (pinned.length >= 2) {
-    for (const group of apart(pinned)) {
-      for (const [at, ground] of await captureBand(page, group, view)) grounds.set(at, ground)
-    }
+    for (const [at, ground] of await captureBand(page, pinned, view, sides(pinned))) grounds.set(at, ground)
   }
   const opaque = items.filter(item => item.batchable && !item.pinned)
   if (opaque.length >= 2) {
