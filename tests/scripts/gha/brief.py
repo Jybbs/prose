@@ -152,6 +152,29 @@ def test_a_failed_publish_fails_the_gate_beside_a_published_one(
 
 @mark.parametrize(
     ("workflow", "job", "field"),
+    [
+        ("ci", "check", "task"),
+        ("deploy", "checks", "task"),
+        ("warm", "checks", "command")
+    ]
+)
+def test_a_coverage_row_writes_no_cache_note(workflow: str, job: str, field: str):
+    """
+    Asserts that the coverage row alone turns off the `mbx` cache note.
+    """
+    checks = load(f".github/workflows/{workflow}.yml")["jobs"][job]
+    steps  = {step["name"]: step for step in checks["steps"]}
+    assert [
+        row["name"] for row in checks["strategy"]["matrix"]["include"]
+        if row[field].endswith(":upload")
+    ] == ["☂️ Coverage"]
+    assert steps["Provision Cargo"]["with"]["summary"] == (
+        f"${{{{ !endsWith(matrix.{field}, ':upload') }}}}"
+    )
+
+
+@mark.parametrize(
+    ("workflow", "job", "field"),
     [("ci", "check", "task"), ("warm", "checks", "command")]
 )
 def test_a_rust_coverage_row_installs_the_integration_test_tools(
@@ -170,8 +193,10 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
 
 def test_a_tools_row_installs_uv_for_its_summary():
     """
-    Asserts that `provision-cargo` installs uv beside the tools a row names,
-    since the row's summary step runs `gha:brief` through `uv run --script`.
+    Asserts that `provision-cargo` installs the tools a row names and that
+    every `check` row of `ci.yml` and every `checks` row of `deploy.yml`
+    names uv, which runs `gha:brief` in the summary step of each row but the
+    coverage one.
     """
     steps   = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
     install = next(step for step in steps if step["name"] == "Install mise tools")
@@ -392,14 +417,18 @@ def test_press_and_module_restore_mbx_caches():
 def test_provision_cargo_isolates_warm_and_readonly_keys():
     """
     Asserts that `provision-cargo` isolates `save == 'false'` cache keys
-    from the `warm-` keys `restore-keys` searches and uses `target` mode.
+    from the `warm-` keys `restore-keys` searches, uses `target` mode, and
+    writes the `mbx` cache note unless a caller sets `summary` to `false`.
     """
-    steps = {
-        step["name"]: step
-        for step in load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
+    action = load(".github/actions/provision-cargo/action.yml")
+    steps  = {step["name"]: step for step in action["runs"]["steps"]}
+    mbx    = steps["Restore the mbx cache"]
+    assert action["inputs"]["summary"]["default"] is True
+    assert mbx["env"] == {
+        "NODE_OPTIONS": "${{ inputs.summary == 'false' && "
+                        "'--import=data:text/javascript,"
+                        "delete%20process.env.GITHUB_STEP_SUMMARY' || '' }}"
     }
-    mbx = steps["Restore the mbx cache"]
-    assert "env" not in mbx
     assert mbx["with"]["backend"] == (
         "${{ inputs.shared-key == '' && 'local' || 'github' }}"
     )
@@ -601,7 +630,8 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     """
     Asserts that each matrix row of `ci.yml` and `deploy.yml` runs its task
     with `-c --report-file`, so sibling tasks all report, and that a step
-    after it lists them even once the task failed.
+    after it lists them even once the task failed, except in the coverage
+    row.
     """
     flow  = load(f".github/workflows/{workflow}.yml")
     steps = flow["jobs"]["check" if workflow == "ci" else "checks"]["steps"]
@@ -609,7 +639,7 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     after = steps[steps.index(run) + 1]
     assert run["run"].startswith('mise run -c --report-file "$REPORT" ')
     assert after["run"] == "mise run gha:brief tasks"
-    assert after["if"] == "${{ !cancelled() }}"
+    assert after["if"] == "${{ !cancelled() && !endsWith(matrix.task, ':upload') }}"
     assert run["env"]["REPORT"] == "${{ runner.temp }}/tasks.json"
     assert after["env"] == {
         "REPORT" : "${{ runner.temp }}/tasks.json",

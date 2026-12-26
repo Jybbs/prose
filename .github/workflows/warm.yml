@@ -79,6 +79,7 @@ jobs:
         with:
           save       : ${{ matrix.save }}
           shared-key : ${{ matrix.shared-key }}
+          summary    : ${{ !endsWith(matrix.command, ':upload') }}
           tools      : ${{ matrix.tools }}
 
       - name : Restore the wasm module
