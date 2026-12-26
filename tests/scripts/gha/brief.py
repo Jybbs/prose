@@ -415,13 +415,13 @@ def test_press_and_module_restore_mbx_caches():
 def test_provision_cargo_isolates_warm_and_readonly_keys():
     """
     Asserts that `provision-cargo` isolates `save == 'false'` cache keys
-    from the `warm-` keys `restore-keys` searches and uses `target` mode.
+    from the `warm-` keys `restore-keys` searches, uses `target` mode, and
+    writes the `mbx` cache note unless a caller sets `summary` to `false`.
     """
-    steps = {
-        step["name"]: step
-        for step in load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
-    }
-    mbx = steps["Restore the mbx cache"]
+    action = load(".github/actions/provision-cargo/action.yml")
+    steps  = {step["name"]: step for step in action["runs"]["steps"]}
+    mbx    = steps["Restore the mbx cache"]
+    assert action["inputs"]["summary"]["default"] is True
     assert mbx["env"] == {
         "NODE_OPTIONS": "${{ inputs.summary == 'false' && "
                         "'--import=data:text/javascript,"
