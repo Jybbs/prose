@@ -264,8 +264,9 @@ jobs:
 
       matrix:
         include:
-          - share : 1/2
-          - files : pages/axe.test
+          - files : pages/axe.test pages/popup.test pages/toml-cards.test
+            share : 1/2
+          - files : pages/axe.test pages/search.test
             share : 2/2
 
     steps:
@@ -286,7 +287,8 @@ jobs:
           PROSE_AXE_SHARD        : ${{ matrix.share }}
         run  : |
           mise run site:bake
-          mise run site:sweep ${FILES:+"$FILES"}
+          read -ra files <<< "$FILES"
+          mise run site:sweep "${files[@]}"
 
   fit:
     name            : 🍋 Squeeze

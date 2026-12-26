@@ -49,8 +49,8 @@ jobs:
             tools      : rust mr-boxington
             name       : 📎 Clippy
             shared-key : prose-clippy
-          - command    : mise run rust:build
-            tools      : rust mr-boxington
+          - command    : 'mise run rust:build ::: wasm:pack'
+            tools      : rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen bun node
             name       : 🗜️ Build
             shared-key : prose-debug
           - command    : mise run wasm:smoke

@@ -1,26 +1,49 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Serve a pull request its baked delta baseline, or bake one in place when the restored stage is stale"
 
-bake_scripts=(.mise/lib .mise/tasks/rust/bake)
+bake_scripts=(.mise/lib/{corpus,delta}.bash .mise/tasks/rust/bake)
+bake_inputs=(
+  .mise/config.toml "${bake_scripts[@]}"
+  Cargo.lock Cargo.toml crate/Cargo.toml crate/src
+)
 parent="${PARENT:?}"
 restored="${RESTORED:-}"
 stage="${STAGE:?}"
 tree="$RUNNER_TEMP/parent"
+baked="${restored##*-}"
+
+changed() {
+  git diff --name-only "$@" | paste -sd ' ' -
+}
+
+stale_reason() {
+  local files
+  [[ -n "$restored" ]] || {
+    echo "no stage was restored from the cache"
+    return
+  }
+  files=$(changed "$parent" HEAD -- "${bake_scripts[@]}")
+  [[ -z "$files" ]] || {
+    echo "the pull request changes the bake itself in $files"
+    return
+  }
+  [[ "$baked" != "$parent" ]] || return 0
+  git fetch --depth=1 -q origin "$baked" || {
+    echo "the commit $baked the stage was baked at cannot be fetched"
+    return
+  }
+  files=$(changed "$baked" "$parent" -- "${bake_inputs[@]}")
+  [[ -z "$files" ]] || echo "$baked and $parent differ in $files"
+}
 
 git fetch --depth=1 -q origin "$parent"
 
-if [[ -n "$restored" ]] \
-  && git diff --quiet "$parent" HEAD -- "${bake_scripts[@]}"; then
-  baked="${restored##*-}"
-  if [[ "$baked" == "$parent" ]] \
-    || { git fetch --depth=1 -q origin "$baked" \
-      && git diff --quiet "$baked" "$parent" -- \
-        .mise/config.toml "${bake_scripts[@]}" \
-        Cargo.lock Cargo.toml crate/Cargo.toml crate/src; }; then
-    printf 'the stage baked at %s serves %s\n' "$baked" "$parent"
-    exit 0
-  fi
+reason=$(stale_reason)
+if [[ -z "$reason" ]]; then
+  printf 'the stage baked at %s serves %s\n' "$baked" "$parent"
+  exit 0
 fi
+printf 'rebaking the baseline at %s, since %s\n' "$parent" "$reason"
 rm -rf "$stage"
 
 git worktree add -q "$tree" "$parent"

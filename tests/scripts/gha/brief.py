@@ -126,14 +126,22 @@ def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     assert URL in summary
 
 
-def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+def test_a_published_wheel_keeps_its_optimization_settings():
     """
-    Asserts that a run where neither publishing job succeeded fails at the
-    Publish stage.
+    Asserts that the `release` profile a published wheel builds under
+    keeps fat link-time optimization, its codegen units, and the default
+    optimization level of a release build.
     """
-    code, summary = gate(deploy="skipped", preview="skipped")
-    assert code == 1
-    assert "Publish failed" in summary
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["release"] == {
+        "codegen-units" : 16,
+        "lto"           : "fat",
+        "package"       : {
+            "ruff_python_ast"    : {"codegen-units": 1},
+            "ruff_python_parser" : {"codegen-units": 1}
+        },
+        "panic"         : "abort",
+        "strip"         : "symbols"
+    }
 
 
 @mark.parametrize("result", ["cancelled", "failure"])
@@ -191,6 +199,16 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
     assert {"cargo-nextest", "python", "ruff"} <= set(row["tools"].split())
 
 
+def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run where neither publishing job succeeded fails at the
+    Publish stage.
+    """
+    code, summary = gate(deploy="skipped", preview="skipped")
+    assert code == 1
+    assert "Publish failed" in summary
+
+
 def test_a_tools_row_installs_uv_for_its_summary():
     """
     Asserts that `provision-cargo` installs the tools a row names and that
@@ -222,7 +240,7 @@ def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
     steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
     args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
     assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
-    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] is False
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] == "off"
 
 
 def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
@@ -508,15 +526,20 @@ def test_the_axe_shares_cover_every_page():
     """
     Asserts that the `sweep` rows of `deploy.yml` name each share of the
     built pages once and hand it to the audit, so no page goes unread, and
-    that only the second row narrows the run to the audit, so the first
-    still runs every other browser suite.
+    that every row runs the audit while each other suite `site:sweep` reads
+    runs in one row.
     """
     sweep  = JOBS["sweep"]
     rows   = sweep["strategy"]["matrix"]["include"]
     shares = [row["share"] for row in rows]
+    named  = [row["files"].split() for row in rows]
     audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
+    suites = {
+        f"pages/{path.stem}" for path in (ROOT / "tests/site/pages").glob("*.test.ts")
+    } - {"pages/axe.test", "pages/fit.test"}
     assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
-    assert [row.get("files") for row in rows] == [None, "pages/axe.test"]
+    assert sorted(sum(named, [])) == sorted([*suites, *["pages/axe.test"] * len(rows)])
+    assert all("pages/axe.test" in files for files in named)
     assert audit["env"]["FILES"] == "${{ matrix.files }}"
     assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
 

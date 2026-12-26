@@ -10,6 +10,12 @@ export interface Finding {
   targets: string[]
 }
 
+interface Frame {
+  fullPage: boolean
+  height: number
+  width: number
+}
+
 interface Ground {
   ink: string
   opacity: number
@@ -19,9 +25,11 @@ interface Ground {
 interface GroundProbe {
   at: number
   batchable: boolean
+  boxes: LineBox[]
   ink: string
   lines: LineBox[]
   opacity: number
+  pinned: boolean
 }
 
 type LineBox = Pick<DOMRectReadOnly, 'height' | 'width' | 'x' | 'y'>
@@ -254,13 +262,12 @@ async function underInkBatch({
   })
 }
 
-// Collects document-space text line boxes, computed ink color, ancestor
-// opacity, and batch eligibility for every `[data-ground]` element in one
-// page evaluation.
-function probeGrounds(
-  page: Page,
-  count: number
-): Promise<{ docHeight: number; docWidth: number; items: GroundProbe[] }> {
+// Collects text line boxes, computed ink color, ancestor opacity, and batch
+// eligibility for every `[data-ground]` element in one page evaluation. An
+// element is pinned where it or an ancestor is `position: fixed`, or `sticky`
+// on a scrolled page, and its lines are measured from the viewport, where every
+// other element's are measured from the document.
+function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
     ({ marker, total }) => {
       const measure = new OffscreenCanvas(1, 1).getContext('2d')!
@@ -268,8 +275,9 @@ function probeGrounds(
       const sx = window.scrollX
       const sy = window.scrollY
       const scrolled = sx !== 0 || sy !== 0
-      const docWidth = document.documentElement.scrollWidth
-      const docHeight = document.documentElement.scrollHeight
+      const { scrollHeight, scrollWidth } = document.documentElement
+      const doc = { fullPage: true, height: scrollHeight, width: scrollWidth }
+      const view = { fullPage: false, height: window.innerHeight, width: window.innerWidth }
       const items: GroundProbe[] = []
       for (let at = 0; at < total; at++) {
         const node = document.querySelector(`[${marker}="${at}"]`)
@@ -289,14 +297,14 @@ function probeGrounds(
         })
         let alpha = 1
         let batchable = rects.length > 0
+        let pinned = false
+        let shifted = false
         for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
           const ancestorStyle = getComputedStyle(ancestor)
           alpha *= Number(ancestorStyle.opacity)
-          if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) {
-            batchable = false
-          }
+          if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
           if (ancestor === document.documentElement || ancestor === document.body) continue
-          if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) batchable = false
+          if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
           if (!batchable) continue
           const clips = [ancestorStyle.overflowX, ancestorStyle.overflowY].some(value => value !== 'visible')
           if (!clips) continue
@@ -307,41 +315,66 @@ function probeGrounds(
             batchable = false
           }
         }
-        const lines = rects.map(({ height, width, x, y }) => ({ height, width, x: x + sx, y: y + sy }))
+        const frame = pinned ? view : doc
+        const lines = pinned ? rects : rects.map(box => ({ ...box, x: box.x + sx, y: box.y + sy }))
         if (
-          lines.some(box => box.x < 0 || box.y < 0 || box.x + box.width > docWidth || box.y + box.height > docHeight)
+          lines.some(
+            box => box.x < 0 || box.y < 0 || box.x + box.width > frame.width || box.y + box.height > frame.height
+          )
         ) {
           batchable = false
         }
+        range.selectNodeContents(node)
         items.push({
           at,
-          batchable: batchable && alpha === 1,
+          batchable: batchable && alpha === 1 && (pinned || !shifted),
+          boxes: [...range.getClientRects()].map(({ height, width, x, y }) => ({ height, width, x, y })),
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
           lines,
-          opacity: alpha
+          opacity: alpha,
+          pinned
         })
       }
-      return { docHeight, docWidth, items }
+      return { doc, items, view }
     },
     { marker: GROUND, total: count }
   )
 }
 
-// Captures one tight clipped band of the page once as drawn and once with every
+// Splits the elements into groups in which no element's contents come within a
+// pixel of another's, so a pixel that changes inside an element's lines once its
+// group turns transparent is one that element's own text covers.
+function apart(items: GroundProbe[]): GroundProbe[][] {
+  const near = (one: LineBox, other: LineBox): boolean =>
+    one.x < other.x + other.width + 1 &&
+    other.x < one.x + one.width + 1 &&
+    one.y < other.y + other.height + 1 &&
+    other.y < one.y + one.height + 1
+  const groups: GroundProbe[][] = []
+  for (const item of items) {
+    const group = groups.find(held =>
+      held.every(({ boxes }) => !boxes.some(box => item.boxes.some(own => near(own, box))))
+    )
+    if (group) group.push(item)
+    else groups.push([item])
+  }
+  return groups
+}
+
+// Captures one tight clipped band of the frame once as drawn and once with every
 // element in `batch` transparent, returning each item's `Ground`.
 async function captureBand(
   page: Page,
   batch: GroundProbe[],
-  docWidth: number,
-  docHeight: number
+  { fullPage, height, width }: Frame
 ): Promise<Map<number, Ground>> {
   const allBoxes = batch.flatMap(item => item.lines)
   const minX = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
   const minY = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.y))))
-  const maxX = Math.min(docWidth, Math.ceil(Math.max(...allBoxes.map(box => box.x + box.width))))
-  const maxY = Math.min(docHeight, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
+  const maxX = Math.min(width, Math.ceil(Math.max(...allBoxes.map(box => box.x + box.width))))
+  const maxY = Math.min(height, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
   const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
-  const options = { animations: 'disabled' as const, clip, fullPage: true, scale: 'css' as const }
+  const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
   const indices = batch.map(item => item.at)
   const shown = (await page.screenshot(options)).toString('base64')
   await page.evaluate(
@@ -394,14 +427,20 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   }, options)
   if (unresolved.length === 0) return findings
   await page.addStyleTag({ content: CAPTURE_STYLES })
-  const { docHeight, docWidth, items } = await probeGrounds(page, unresolved.length)
+  const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
-  const opaque = items.filter(item => item.batchable)
+  const pinned = items.filter(item => item.batchable && item.pinned)
+  if (pinned.length >= 2) {
+    for (const group of apart(pinned)) {
+      for (const [at, ground] of await captureBand(page, group, view)) grounds.set(at, ground)
+    }
+  }
+  const opaque = items.filter(item => item.batchable && !item.pinned)
   if (opaque.length >= 2) {
     const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
     const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
     if (maxY - minY <= MAX_FULL_PAGE_HEIGHT) {
-      for (const [at, ground] of await captureBand(page, opaque, docWidth, docHeight)) {
+      for (const [at, ground] of await captureBand(page, opaque, doc)) {
         grounds.set(at, ground)
       }
     } else {
@@ -417,7 +456,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
       }
       for (const batch of tiles.values()) {
         if (batch.length < 2) continue
-        for (const [at, ground] of await captureBand(page, batch, docWidth, docHeight)) {
+        for (const [at, ground] of await captureBand(page, batch, doc)) {
           grounds.set(at, ground)
         }
       }
@@ -463,13 +502,13 @@ export function rendersAccessibly(html: () => string): void {
   )
 }
 
-// Returns the `k/n` share of `pages` that `share`, the value of
-// `PROSE_AXE_SHARD`, names, or every page where the variable is unset, failing
+// Returns the `k/n` share of `items` that `share`, the value of
+// `PROSE_AXE_SHARD`, names, or every item where the variable is unset, failing
 // on a value that names no share.
-export function shardPages(pages: readonly string[], share = '1/1'): string[] {
+export function shardOf<T>(items: readonly T[], share = '1/1'): T[] {
   const [, at, shares] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(share)?.map(Number) ?? []
   if (!at || !shares || at > shares) {
     throw new Error(`PROSE_AXE_SHARD is "${share}", which names no k/n share with k from 1 to n`)
   }
-  return pages.filter((_, index) => index % shares === at - 1)
+  return items.filter((_, index) => index % shares === at - 1)
 }
