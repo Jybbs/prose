@@ -2,7 +2,7 @@
 //! LRU eviction.
 
 use std::{
-    fs::{File, Metadata, TryLockError},
+    fs::{File, TryLockError},
     io::{self, BufWriter, Read, Write},
     path::PathBuf,
     sync::{
@@ -21,7 +21,7 @@ use super::{
     CacheEntry, CacheEntryRef, CacheInfo, CacheKey, CleanReport,
     directory::{Directory, check_directory, named},
     key::{GENERATION_LEN, generation},
-    sizes::{SIZES, Size, Sizes, on_disk},
+    sizes::{SIZES, Size, Sizes, Stat},
 };
 
 const MARKER: &str = ".prose-cache";
@@ -54,8 +54,8 @@ pub struct Cache {
     /// Set once a wait for this generation's lock runs out, after which
     /// the run goes on without the cache.
     blocked: AtomicBool,
-    /// The size of each entry this run's inserts landed, read by the run's
-    /// closing sweep.
+    /// The size of each entry this run's inserts landed, which on Unix the
+    /// run's closing sweep reads.
     pub(super) inserted: Mutex<Sizes>,
     /// The own-output marker keys this run recorded, which
     /// [`close`](Self::close) appends to the generation's ledger.
@@ -183,41 +183,38 @@ impl Cache {
     }
 
     /// Removes the oldest entries until the directory is below its caps,
-    /// where the metadata of every entry puts it past either one. Each
-    /// entry counts [`Size::of`], matching `sizes`, which follows what the
-    /// pass read and removed.
-    fn evict(&self, sizes: &mut Sizes, report: &mut CleanReport) {
-        let mut files: Vec<_> = entries_in(&self.root)
-            .map(|(e, m)| {
-                let bytes = Size::of(&m).bytes;
-                if let Some(size) = entry_key(&e).and_then(|key| sizes.get_mut(&key)) {
-                    size.bytes = bytes;
-                }
-                (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), bytes, e)
-            })
-            .collect();
-        let mut total: u64 = files
-            .iter()
-            .fold(0u64, |acc, (_, bytes, _)| acc.saturating_add(*bytes));
-        let mut count = files.len();
+    /// where the metadata of every entry puts it past either one, leaving in
+    /// `entries` those the directory keeps. The metadata is read here for
+    /// each entry [`measure`](Self::measure) sized without it.
+    fn evict(&self, entries: &mut Vec<Measured>, report: &mut CleanReport) {
+        entries.retain_mut(|entry| {
+            if entry.modified.is_none()
+                && let Ok(stat) = self.root.stat(&entry.name)
+            {
+                entry.modified = Some(stat.modified);
+                entry.size.bytes = stat.bytes();
+            }
+            entry.modified.is_some()
+        });
+        let mut total = occupied(entries);
+        let mut count = entries.len();
         if self.within_caps(total, count) {
             return;
         }
-        files.sort_by_key(|(mtime, _, _)| *mtime);
-        for (_, bytes, entry) in files {
+        entries.sort_by_key(|entry| entry.modified);
+        entries.retain(|entry| {
             if self.below_low_water(total, count) {
-                break;
+                return true;
             }
-            match self.root.remove(&entry) {
-                Ok(()) => {
-                    total = total.saturating_sub(bytes);
-                    count -= 1;
-                    report.record(bytes);
-                    entry_key(&entry).and_then(|key| sizes.remove(&key));
-                }
-                Err(e) => eprintln!("warning: cache eviction: {e}"),
+            if let Err(error) = self.root.remove(&entry.name) {
+                eprintln!("warning: cache eviction: {error}");
+                return true;
             }
-        }
+            total = total.saturating_sub(entry.size.bytes);
+            count -= 1;
+            report.record(entry.size.bytes);
+            false
+        });
     }
 
     fn generations(&self) -> io::Result<impl Iterator<Item = (String, Directory)>> {
@@ -253,11 +250,10 @@ impl Cache {
                 if !recognized(&child) {
                     continue;
                 }
-                if let Ok(file) = dir.file(&child) {
-                    let bytes = on_disk(&file.metadata()?);
+                if let Ok(stat) = dir.stat(&child) {
                     dir.remove(&child)?;
                     if child != SIZES {
-                        report.record(bytes);
+                        report.record(stat.allocated);
                     }
                 }
             }
@@ -311,26 +307,52 @@ impl Cache {
     /// Sizes each entry the directory lists, reading an entry's metadata
     /// only where neither this run's inserts nor `recorded` holds the size
     /// of the file now under its name.
-    fn measure(&self, recorded: &Sizes) -> io::Result<Sizes> {
+    #[cfg(unix)]
+    fn measure(&self, recorded: &Sizes) -> io::Result<Vec<Measured>> {
         let inserted = self.inserted.lock().expect("inserted mutex");
         Ok(self
             .root
-            .stamped()?
+            .listed()?
             .into_iter()
-            .filter_map(|(name, stamp)| {
+            .filter_map(|(name, inode)| {
                 let key = entry_key(&name)?;
-                let known = inserted
-                    .get(&key)
-                    .filter(|size| size.stamp == stamp)
-                    .or_else(|| recorded.get(&key).filter(|size| size.stamp == stamp));
-                let size = match known {
-                    Some(size) => *size,
-                    None => Size {
-                        stamp,
-                        ..Size::of(&self.root.file(&name).ok()?.metadata().ok()?)
-                    },
+                let known = [&*inserted, recorded]
+                    .into_iter()
+                    .filter_map(|sizes| sizes.get(&key))
+                    .find(|size| size.inode == inode);
+                let (size, modified) = match known {
+                    Some(size) => (*size, None),
+                    None => {
+                        let stat = self.root.stat(&name).ok()?;
+                        let bytes = stat.bytes();
+                        (Size { bytes, inode }, Some(stat.modified))
+                    }
                 };
-                Some((key, size))
+                Some(Measured {
+                    key,
+                    modified,
+                    name,
+                    size,
+                })
+            })
+            .collect())
+    }
+
+    /// Sizes each entry from the directory listing alone, which counts a
+    /// file with a second link until an eviction opens it.
+    #[cfg(not(unix))]
+    fn measure(&self) -> io::Result<Vec<Measured>> {
+        Ok(self
+            .root
+            .listed()?
+            .into_iter()
+            .filter(|(name, _)| hex(name, 64))
+            .filter_map(|(name, stat)| {
+                Some(Measured {
+                    modified: None,
+                    name,
+                    size: Size::of(&stat?),
+                })
             })
             .collect())
     }
@@ -362,7 +384,7 @@ impl Cache {
             let mut buf = BufWriter::new(file);
             postcard::to_io(value, &mut buf).map_err(io::Error::other)?;
             buf.flush()?;
-            Ok(Size::of(&buf.get_ref().metadata()?))
+            Ok(Size::of(&Stat::of(buf.get_ref())?))
         })
     }
 
@@ -387,9 +409,9 @@ impl Cache {
     }
 
     /// Runs the LRU eviction pass to honor the configured size and
-    /// entry-count caps, and returns what it removed. Every entry's
-    /// metadata is read only where the recorded sizes put the directory
-    /// past a cap.
+    /// entry-count caps, and returns what it removed. An entry whose size is
+    /// already known has its metadata read only where the sizes
+    /// [`measure`](Self::measure) gives put the directory past a cap.
     pub fn compact(&self) -> CleanReport {
         let mut report = self.sweep(false).unwrap_or_else(|error| {
             eprintln!("warning: cache eviction: {error}");
@@ -401,20 +423,29 @@ impl Cache {
         let Ok(_lock) = self.lock(true) else {
             return report;
         };
+        #[cfg(unix)]
         let recorded = self
             .read::<Sizes>(SIZES)
             .map_or_else(Sizes::default, |(_, sizes)| sizes);
-        let Ok(mut sizes) = self.measure(&recorded) else {
+        let measured = self.measure(
+            #[cfg(unix)]
+            &recorded,
+        );
+        let Ok(mut entries) = measured else {
             return report;
         };
-        let total = sizes
-            .values()
-            .fold(0u64, |acc, size| acc.saturating_add(size.bytes));
-        if !self.within_caps(total, sizes.len()) {
-            self.evict(&mut sizes, &mut report);
+        if !self.within_caps(occupied(&entries), entries.len()) {
+            self.evict(&mut entries, &mut report);
         }
-        if sizes != recorded {
-            let _ = self.write(SIZES, &sizes);
+        #[cfg(unix)]
+        {
+            let sizes: Sizes = entries
+                .iter()
+                .map(|entry| (entry.key, entry.size))
+                .collect();
+            if sizes != recorded {
+                let _ = self.write(SIZES, &sizes);
+            }
         }
         report
     }
@@ -436,13 +467,12 @@ impl Cache {
                     continue;
                 }
             };
-            for (_, m) in entries_in(&dir) {
+            for stat in entries_in(&dir) {
+                let modified = stat.modified;
                 info.entries += 1;
-                info.bytes += on_disk(&m);
-                if let Ok(t) = m.modified() {
-                    info.oldest_mtime = Some(info.oldest_mtime.map_or(t, |o| o.min(t)));
-                    info.newest_mtime = info.newest_mtime.max(Some(t));
-                }
+                info.bytes += stat.allocated;
+                info.oldest_mtime = Some(info.oldest_mtime.map_or(modified, |o| o.min(modified)));
+                info.newest_mtime = info.newest_mtime.max(Some(modified));
             }
         }
         info
@@ -540,6 +570,17 @@ impl Cache {
     }
 }
 
+/// One entry a closing sweep weighs against the caps.
+struct Measured {
+    #[cfg(unix)]
+    key: [u8; 32],
+    /// When the entry was last written or read, `None` until its metadata
+    /// is read.
+    modified: Option<SystemTime>,
+    name: String,
+    size: Size,
+}
+
 /// Takes the lock on `file` and returns the handle holding it, failing
 /// with `TimedOut` where another holder outlasts `wait`.
 ///
@@ -619,20 +660,19 @@ fn cache_root() -> Option<PathBuf> {
 }
 
 /// The key an entry named `name` stores, `None` for any other file.
+#[cfg(unix)]
 fn entry_key(name: &str) -> Option<[u8; 32]> {
     hex(name, 64)
         .then(|| blake3::Hash::from_hex(name).ok())?
         .map(Into::into)
 }
 
-fn entries_in(dir: &Directory) -> impl Iterator<Item = (String, Metadata)> {
-    dir.names().into_iter().flatten().filter_map(|name| {
-        if !hex(&name, 64) {
-            return None;
-        }
-        let metadata = dir.file(&name).ok()?.metadata().ok()?;
-        Some((name, metadata))
-    })
+fn entries_in(dir: &Directory) -> impl Iterator<Item = Stat> {
+    dir.names()
+        .into_iter()
+        .flatten()
+        .filter(|name| hex(name, 64))
+        .filter_map(|name| dir.stat(&name).ok())
 }
 
 fn hex(name: &str, len: usize) -> bool {
@@ -665,6 +705,13 @@ fn sidecar(name: &str) -> bool {
 /// The level `cap` is driven down to once an eviction pass starts.
 fn low_water(cap: u64) -> u64 {
     cap / LOW_WATER_DIVISOR * LOW_WATER_MULTIPLIER
+}
+
+/// The space `entries` take together.
+fn occupied(entries: &[Measured]) -> u64 {
+    entries
+        .iter()
+        .fold(0, |total, entry| total.saturating_add(entry.size.bytes))
 }
 
 /// True where `file`'s recorded mtime is older than
@@ -710,6 +757,11 @@ mod tests {
             .expect("opens the path")
             .set_modified(stale)
             .expect("backdates the path");
+    }
+
+    /// The size of the entry `key` names, from its metadata.
+    fn size_of(cache: &Cache, key: &CacheKey) -> Size {
+        Size::of(&cache.root.stat(key.0.to_hex().as_str()).expect("stats"))
     }
 
     fn cache_in(tmp: &TempDir, max_mib: u32) -> Cache {
@@ -1415,7 +1467,7 @@ mod tests {
             .set_len(OVER_A_MIB as u64)
             .expect("extends sparse entry");
         age(&sparse_path);
-        let expected_bytes = Size::of(&fs_err::metadata(&sparse_path).expect("metadata")).bytes;
+        let expected_bytes = size_of(&cache, &sparse).bytes;
 
         let report = cache.compact();
 
@@ -1423,19 +1475,117 @@ mod tests {
         assert_eq!(report.bytes, expected_bytes);
         assert!(!sparse_path.exists());
         assert!(cache.lookup(&kept).is_some());
-        let (_, sizes) = cache.read::<Sizes>(SIZES).expect("a record");
-        assert_eq!(sizes.len(), 1);
-        assert!(
-            sizes
-                .values()
-                .fold(0u64, |acc, size| acc.saturating_add(size.bytes))
-                <= cache.max_size_bytes
-        );
+        #[cfg(unix)]
+        {
+            let (_, sizes) = cache.read::<Sizes>(SIZES).expect("a record");
+            assert_eq!(sizes.len(), 1);
+            assert!(sizes.values().map(|size| size.bytes).sum::<u64>() <= cache.max_size_bytes);
+        }
+    }
+
+    /// Places something other than an entry under an entry's name, leading
+    /// to or sharing a file past the size cap.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::a_directory(|_: &Path, name: &Path| fs_err::create_dir(name))]
+    #[case::a_second_link(|file: &Path, name: &Path| fs_err::hard_link(file, name))]
+    #[case::a_symbolic_link(|file: &Path, name: &Path| fs_err::os::unix::fs::symlink(file, name))]
+    fn what_is_no_entry_is_neither_counted_nor_evicted(
+        #[case] place: fn(&Path, &Path) -> io::Result<()>,
+    ) {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 1).with_max_entries(1);
+        let kept = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &kept, &entry("x = 1\n"));
+        let before = cache.info();
+        let file = tmp.path().join("outside");
+        fs_err::write(&file, vec![0; OVER_A_MIB]).expect("writes");
+        let placed = cache.path_for(&key(b"y = 2\n", CONFIG_A, rules()));
+        place(&file, &placed).expect("places");
+
+        assert_eq!(cache.info(), before);
+        assert_eq!(cache.compact(), CleanReport::default());
+        assert!(fs_err::symlink_metadata(placed).is_ok());
+        assert!(cache.lookup(&kept).is_some());
+    }
+
+    /// Gives a sized entry a second link, which its inode does not show, so
+    /// that only the metadata an eviction reads refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_sized_entry_given_a_second_link_is_not_evicted() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 0);
+        let shared = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &shared, &entry("x = 1\n"));
+        let path = cache.path_for(&shared);
+        fs_err::hard_link(&path, tmp.path().join("outside")).expect("links the entry");
+
+        assert_eq!(cache.compact(), CleanReport::default());
+        assert!(path.exists());
+    }
+
+    /// Grows an entry once `measure` has read its metadata, so that only an
+    /// eviction reading it again reports the greater size.
+    #[cfg(unix)]
+    #[test]
+    fn an_eviction_reads_measured_metadata_once() {
+        let tmp = TempDir::new().expect("tempdir");
+        let grown = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache_in(&tmp, 0), &grown, &entry("x = 1\n"));
+        let cache = cache_in(&tmp, 0);
+        let bytes = size_of(&cache, &grown).bytes;
+        let mut entries = cache.measure(&Sizes::default()).expect("measures");
+        fs_err::write(cache.path_for(&grown), vec![0; OVER_A_MIB]).expect("grows the entry");
+
+        let mut report = CleanReport::default();
+        cache.evict(&mut entries, &mut report);
+
+        assert_eq!((report.entries, report.bytes), (1, bytes));
+    }
+
+    /// Removes an entry once `measure` has read its metadata, so that the
+    /// eviction's own removal of it fails.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_an_eviction_fails_to_remove_stays_in_the_record() {
+        let tmp = TempDir::new().expect("tempdir");
+        let gone = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache_in(&tmp, 0), &gone, &entry("x = 1\n"));
+        let cache = cache_in(&tmp, 0);
+        let mut entries = cache.measure(&Sizes::default()).expect("measures");
+        fs_err::remove_file(cache.path_for(&gone)).expect("removes the file");
+
+        let mut report = CleanReport::default();
+        cache.evict(&mut entries, &mut report);
+
+        assert_eq!(report, CleanReport::default());
+        assert_eq!(entries.len(), 1);
+    }
+
+    /// Takes every permission from an entry, which only a pass opening it
+    /// needs.
+    #[cfg(unix)]
+    #[test]
+    fn a_report_and_an_eviction_open_no_entry() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 0);
+        let sealed = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &sealed, &entry("x = 1\n"));
+        let path = cache.path_for(&sealed);
+        fs_err::set_permissions(&path, PermissionsExt::from_mode(0o000)).expect("seals the entry");
+
+        assert_eq!(cache.info().entries, 1);
+        assert_eq!(cache.compact().entries, 1);
+        assert!(!path.exists());
     }
 
     /// Records sizes past the size cap for a directory whose measured total
     /// fits it and whose entries number exactly the entry cap, so that a pass
     /// evicting on the recorded total alone removes one.
+    #[cfg(unix)]
     #[test]
     fn compact_saturates_recorded_totals_and_updates_stale_sizes_in_place() {
         let tmp = TempDir::new().expect("tempdir");
@@ -1446,12 +1596,7 @@ mod tests {
         insert(&cache, &second, &entry("b = 2\n"));
         let actual: Sizes = [&first, &second]
             .into_iter()
-            .map(|k| {
-                (
-                    k.0.into(),
-                    Size::of(&fs_err::metadata(cache.path_for(k)).expect("metadata")),
-                )
-            })
+            .map(|k| (k.0.into(), size_of(&cache, k)))
             .collect();
         let inflated: Sizes = actual
             .iter()
@@ -1477,31 +1622,32 @@ mod tests {
         assert_eq!(recorded, actual);
     }
 
+    #[cfg(unix)]
     #[test]
     fn measure_prefers_a_fresh_recorded_entry_over_a_stale_inserted_one() {
         let (_tmp, cache) = cached();
         let shared = key(b"x = 1\n", CONFIG_A, rules());
         insert(&cache, &shared, &entry("x = 1\n"));
-        let current = Size::of(&fs_err::metadata(cache.path_for(&shared)).expect("metadata"));
+        let current = size_of(&cache, &shared);
         let mut recorded = Sizes::default();
         recorded.insert(
             shared.0.into(),
             Size {
                 bytes: 12_345,
-                stamp: current.stamp,
+                inode: current.inode,
             },
         );
         cache.inserted.lock().expect("inserted mutex").insert(
             shared.0.into(),
             Size {
                 bytes: 99_999,
-                stamp: current.stamp.wrapping_add(1),
+                inode: current.inode.wrapping_add(1),
             },
         );
 
         let measured = cache.measure(&recorded).expect("measures");
 
-        assert_eq!(measured[&<[u8; 32]>::from(shared.0)].bytes, 12_345);
+        assert_eq!(occupied(&measured), 12_345);
     }
 
     /// Grows a sized entry in place, which a run never does to a file it
@@ -1592,6 +1738,7 @@ mod tests {
         assert!(cache_in(&tmp, 100).info().entries <= 8);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_damaged_size_record_is_measured_and_written_again() {
         let (_tmp, cache) = cached();
@@ -1618,7 +1765,7 @@ mod tests {
         cache.record_own_output(&key);
         cache.close();
         let names = cache.root.names().expect("names");
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.iter().any(|name| name == SIZES), cfg!(unix));
         assert!(names.iter().all(|name| name == MARKER || recognized(name)));
 
         // The report counts the entry and the ledger.
