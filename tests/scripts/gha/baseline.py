@@ -145,8 +145,8 @@ def test_the_row_rebakes_where_git_cannot_compare_two_commits(
     tmp_path : Path
 ):
     """
-    Asserts that the row bakes again, naming both commits, where `git diff`
-    fails on the pair, as it does on a branch the clone holds only as
+    Asserts that the row bakes again, naming both commits, where comparing
+    the pair fails, as it does on a branch the clone holds only as
     `origin/side`.
     """
     upstream = tmp_path / "upstream"
