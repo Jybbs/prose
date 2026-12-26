@@ -6,7 +6,7 @@ use std::{
     io::{self, BufWriter, Read, Write},
     path::PathBuf,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -15,11 +15,13 @@ use std::{
 };
 
 use rustc_hash::FxHashSet;
+use serde::{Serialize, de::DeserializeOwned};
 
 use super::{
     CacheEntry, CacheEntryRef, CacheInfo, CacheKey, CleanReport,
     directory::{Directory, check_directory, named},
     key::{GENERATION_LEN, generation},
+    sizes::{SIZES, Size, Sizes, on_disk},
 };
 
 const MARKER: &str = ".prose-cache";
@@ -52,9 +54,12 @@ pub struct Cache {
     /// Set once a wait for this generation's lock runs out, after which
     /// the run goes on without the cache.
     blocked: AtomicBool,
-    /// Set by the first [`insert`](Self::insert) to land, read by the
-    /// run's closing sweep.
-    pub(super) inserted: AtomicBool,
+    /// The size of each entry this run's inserts landed, read by the run's
+    /// closing sweep.
+    pub(super) inserted: Mutex<Sizes>,
+    /// The own-output marker keys this run recorded, which
+    /// [`close`](Self::close) appends to the generation's ledger.
+    markers: Mutex<Vec<[u8; 32]>>,
     pub(super) max_entries: usize,
     pub(super) max_size_bytes: u64,
     /// The own-output marker keys, loaded from the generation's ledger
@@ -115,7 +120,8 @@ impl Cache {
         ownership(&root, false, LOCK_WAIT)?;
         Ok(Self {
             blocked: AtomicBool::new(false),
-            inserted: AtomicBool::new(false),
+            inserted: Mutex::default(),
+            markers: Mutex::default(),
             max_entries: usize::MAX,
             max_size_bytes: u64::MAX,
             own_output: OnceLock::new(),
@@ -138,6 +144,35 @@ impl Cache {
         self
     }
 
+    /// Appends every marker this run recorded to the ledger in one write,
+    /// starting a new ledger where they would take it past
+    /// [`LEDGER_LIMIT`].
+    fn append_markers(&self) -> io::Result<()> {
+        let markers = std::mem::take(&mut *self.markers.lock().expect("markers mutex"));
+        if markers.is_empty() {
+            return Ok(());
+        }
+        // Lock a fresh handle to the stable marker. The ledger inode itself
+        // changes during rotation.
+        let _lock = self.lock(true)?;
+        match self.root.append(LEDGER) {
+            Ok(mut file) => {
+                let bytes = markers.as_flattened();
+                let len = file.metadata()?.len();
+                if len.is_multiple_of(32) && len.saturating_add(bytes.len() as u64) <= LEDGER_LIMIT
+                {
+                    return file.write_all(bytes);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let newest = markers.len().saturating_sub(LEDGER_LIMIT as usize / 32);
+        self.root.replace(LEDGER, |mut file| {
+            file.write_all(markers[newest..].as_flattened())
+        })
+    }
+
     /// True where an eviction pass has driven the directory far enough
     /// below its caps to stop. The entry floor holds at one, so a cap
     /// of one still keeps an entry.
@@ -145,6 +180,44 @@ impl Cache {
         let count = u64::try_from(count).unwrap_or(u64::MAX);
         let entries = u64::try_from(self.max_entries).unwrap_or(u64::MAX);
         total <= low_water(self.max_size_bytes) && count <= low_water(entries).max(1)
+    }
+
+    /// Removes the oldest entries until the directory is below its caps,
+    /// where the metadata of every entry puts it past either one. Each
+    /// entry counts [`Size::of`], matching `sizes`, which follows what the
+    /// pass read and removed.
+    fn evict(&self, sizes: &mut Sizes, report: &mut CleanReport) {
+        let mut files: Vec<_> = entries_in(&self.root)
+            .map(|(e, m)| {
+                let bytes = Size::of(&m).bytes;
+                if let Some(size) = entry_key(&e).and_then(|key| sizes.get_mut(&key)) {
+                    size.bytes = bytes;
+                }
+                (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), bytes, e)
+            })
+            .collect();
+        let mut total: u64 = files
+            .iter()
+            .fold(0u64, |acc, (_, bytes, _)| acc.saturating_add(*bytes));
+        let mut count = files.len();
+        if self.within_caps(total, count) {
+            return;
+        }
+        files.sort_by_key(|(mtime, _, _)| *mtime);
+        for (_, bytes, entry) in files {
+            if self.below_low_water(total, count) {
+                break;
+            }
+            match self.root.remove(&entry) {
+                Ok(()) => {
+                    total = total.saturating_sub(bytes);
+                    count -= 1;
+                    report.record(bytes);
+                    entry_key(&entry).and_then(|key| sizes.remove(&key));
+                }
+                Err(e) => eprintln!("warning: cache eviction: {e}"),
+            }
+        }
     }
 
     fn generations(&self) -> io::Result<impl Iterator<Item = (String, Directory)>> {
@@ -183,7 +256,9 @@ impl Cache {
                 if let Ok(file) = dir.file(&child) {
                     let bytes = on_disk(&file.metadata()?);
                     dir.remove(&child)?;
-                    report.record(bytes);
+                    if child != SIZES {
+                        report.record(bytes);
+                    }
                 }
             }
             if !current && dir.names()? == [MARKER] {
@@ -233,19 +308,62 @@ impl Cache {
         })
     }
 
-    fn try_insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) -> io::Result<()> {
+    /// Sizes each entry the directory lists, reading an entry's metadata
+    /// only where neither this run's inserts nor `recorded` holds the size
+    /// of the file now under its name.
+    fn measure(&self, recorded: &Sizes) -> io::Result<Sizes> {
+        let inserted = self.inserted.lock().expect("inserted mutex");
+        Ok(self
+            .root
+            .stamped()?
+            .into_iter()
+            .filter_map(|(name, stamp)| {
+                let key = entry_key(&name)?;
+                let known = inserted
+                    .get(&key)
+                    .filter(|size| size.stamp == stamp)
+                    .or_else(|| recorded.get(&key).filter(|size| size.stamp == stamp));
+                let size = match known {
+                    Some(size) => *size,
+                    None => Size {
+                        stamp,
+                        ..Size::of(&self.root.file(&name).ok()?.metadata().ok()?)
+                    },
+                };
+                Some((key, size))
+            })
+            .collect())
+    }
+
+    /// Decodes the file under `name`, returned beside its open handle.
+    fn read<T: DeserializeOwned>(&self, name: &str) -> Option<(File, T)> {
+        let mut file = self.root.file(name).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        let value = postcard::from_bytes(&bytes).ok()?;
+        Some((file, value))
+    }
+
+    fn try_insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) -> io::Result<Size> {
         let _lock = self.lock(false)?;
-        self.root.replace(key.0.to_hex().as_str(), |file| {
-            let mut buf = BufWriter::new(file);
-            postcard::to_io(value, &mut buf).map_err(io::Error::other)?;
-            buf.flush()
-        })
+        self.write(key.0.to_hex().as_str(), value)
     }
 
     /// True where a directory of `count` entries occupying `total` bytes
     /// sits inside both configured caps.
     fn within_caps(&self, total: u64, count: usize) -> bool {
         total <= self.max_size_bytes && count <= self.max_entries
+    }
+
+    /// Publishes `value` under `name`, returning the size of the file
+    /// written.
+    fn write(&self, name: &str, value: &impl Serialize) -> io::Result<Size> {
+        self.root.replace(name, |file| {
+            let mut buf = BufWriter::new(file);
+            postcard::to_io(value, &mut buf).map_err(io::Error::other)?;
+            buf.flush()?;
+            Ok(Size::of(&buf.get_ref().metadata()?))
+        })
     }
 
     /// Removes recognized entries and sidecars in owned generations,
@@ -258,9 +376,20 @@ impl Cache {
         self.sweep(true)
     }
 
+    /// Ends a run, appending the markers it recorded and then honoring the
+    /// caps where it inserted an entry. A failed ledger write only loses
+    /// advisory markers.
+    pub fn close(&self) {
+        let _ = self.append_markers();
+        if self.inserted() {
+            self.compact();
+        }
+    }
+
     /// Runs the LRU eviction pass to honor the configured size and
-    /// entry-count caps, and returns what it removed. Each entry counts
-    /// the blocks the filesystem allocated to it.
+    /// entry-count caps, and returns what it removed. Every entry's
+    /// metadata is read only where the recorded sizes put the directory
+    /// past a cap.
     pub fn compact(&self) -> CleanReport {
         let mut report = self.sweep(false).unwrap_or_else(|error| {
             eprintln!("warning: cache eviction: {error}");
@@ -272,33 +401,20 @@ impl Cache {
         let Ok(_lock) = self.lock(true) else {
             return report;
         };
-        let mut files: Vec<_> = entries_in(&self.root)
-            .map(|(e, m)| {
-                (
-                    m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    on_disk(&m),
-                    e,
-                )
-            })
-            .collect();
-        let mut total: u64 = files.iter().map(|(_, bytes, _)| *bytes).sum();
-        let mut count = files.len();
-        if self.within_caps(total, count) {
+        let recorded = self
+            .read::<Sizes>(SIZES)
+            .map_or_else(Sizes::default, |(_, sizes)| sizes);
+        let Ok(mut sizes) = self.measure(&recorded) else {
             return report;
+        };
+        let total = sizes
+            .values()
+            .fold(0u64, |acc, size| acc.saturating_add(size.bytes));
+        if !self.within_caps(total, sizes.len()) {
+            self.evict(&mut sizes, &mut report);
         }
-        files.sort_by_key(|(mtime, _, _)| *mtime);
-        for (_, bytes, entry) in files {
-            if self.below_low_water(total, count) {
-                break;
-            }
-            match self.root.remove(&entry) {
-                Ok(()) => {
-                    total = total.saturating_sub(bytes);
-                    count -= 1;
-                    report.record(bytes);
-                }
-                Err(e) => eprintln!("warning: cache eviction: {e}"),
-            }
+        if sizes != recorded {
+            let _ = self.write(SIZES, &sizes);
         }
         report
     }
@@ -335,18 +451,21 @@ impl Cache {
     /// Atomically writes `value` for `key` via a temporary sidecar and
     /// `rename`. Any encode, write, or rename failure drops the insert
     /// silently and the tempfile is removed on drop. The size cap is
-    /// honored by [`compact`](Self::compact). A landed write sets the
-    /// flag [`inserted`](Self::inserted) reads.
+    /// honored by [`compact`](Self::compact), which reads a landed write's
+    /// size back from this run.
     pub fn insert(&self, key: &CacheKey, value: &CacheEntryRef<'_>) {
-        if self.try_insert(key, value).is_ok() {
-            self.inserted.store(true, Ordering::Relaxed);
+        if let Ok(size) = self.try_insert(key, value) {
+            self.inserted
+                .lock()
+                .expect("inserted mutex")
+                .insert(key.0.into(), size);
         }
     }
 
     /// True once a write has landed in this run.
     #[must_use]
     pub fn inserted(&self) -> bool {
-        self.inserted.load(Ordering::Relaxed)
+        !self.inserted.lock().expect("inserted mutex").is_empty()
     }
 
     /// Returns the entry stored at `key` if present and well-formed,
@@ -354,10 +473,7 @@ impl Cache {
     /// [`MTIME_GRANULARITY`].
     pub fn lookup(&self, key: &CacheKey) -> Option<CacheEntry> {
         let _lock = self.lock(false).ok()?;
-        let mut file = self.root.file(key.0.to_hex().as_str()).ok()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).ok()?;
-        let entry: CacheEntry = postcard::from_bytes(&bytes).ok()?;
+        let (file, entry) = self.read(key.0.to_hex().as_str())?;
         let now = SystemTime::now();
         if stale(&file, now) {
             let _ = file.set_modified(now);
@@ -386,7 +502,8 @@ impl Cache {
     }
 
     /// True where `key` names bytes a write-back run of this generation
-    /// landed as its own output, read from the ledger on first probe.
+    /// landed as its own output, read on first probe from the ledger and
+    /// the markers this run has yet to append to it.
     pub fn owns_output(&self, key: &CacheKey) -> bool {
         self.own_output
             .get_or_init(|| {
@@ -396,7 +513,14 @@ impl Cache {
                 {
                     let _ = file.read_to_end(&mut bytes);
                 }
-                bytes.as_chunks::<32>().0.iter().copied().collect()
+                let markers = self.markers.lock().expect("markers mutex");
+                bytes
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .chain(&*markers)
+                    .copied()
+                    .collect()
             })
             .contains(key.0.as_bytes())
     }
@@ -406,27 +530,13 @@ impl Cache {
         self.root.path.join(key.0.to_hex().as_str())
     }
 
-    /// A failed ledger write only loses an advisory marker.
+    /// Marks `key` as this run's own output, which reaches the ledger as
+    /// the run [`close`](Self::close)s.
     pub fn record_own_output(&self, key: &CacheKey) {
-        let _ = self.append_marker(key);
-    }
-
-    fn append_marker(&self, key: &CacheKey) -> io::Result<()> {
-        // Lock a fresh handle to the stable marker for each worker. The
-        // ledger inode itself changes during rotation.
-        let _lock = self.lock(true)?;
-        let bytes = key.0.as_bytes();
-        match self.root.append(LEDGER) {
-            Ok(mut file) => {
-                let len = file.metadata()?.len();
-                if len < LEDGER_LIMIT && len.is_multiple_of(32) {
-                    return file.write_all(bytes);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        self.root.replace(LEDGER, |mut file| file.write_all(bytes))
+        self.markers
+            .lock()
+            .expect("markers mutex")
+            .push(key.0.into());
     }
 }
 
@@ -508,6 +618,13 @@ fn cache_root() -> Option<PathBuf> {
         .or_else(|| dirs::cache_dir().map(|d| d.join("prose")))
 }
 
+/// The key an entry named `name` stores, `None` for any other file.
+fn entry_key(name: &str) -> Option<[u8; 32]> {
+    hex(name, 64)
+        .then(|| blake3::Hash::from_hex(name).ok())?
+        .map(Into::into)
+}
+
 fn entries_in(dir: &Directory) -> impl Iterator<Item = (String, Metadata)> {
     dir.names().into_iter().flatten().filter_map(|name| {
         if !hex(&name, 64) {
@@ -550,20 +667,6 @@ fn low_water(cap: u64) -> u64 {
     cap / LOW_WATER_DIVISOR * LOW_WATER_MULTIPLIER
 }
 
-/// The space one entry occupies, in the whole blocks the filesystem
-/// allocated to it.
-#[cfg(unix)]
-fn on_disk(metadata: &Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-
-    metadata.blocks() * 512
-}
-
-#[cfg(not(unix))]
-fn on_disk(metadata: &Metadata) -> u64 {
-    metadata.len().next_multiple_of(4096)
-}
-
 /// True where `file`'s recorded mtime is older than
 /// [`MTIME_GRANULARITY`], or where the metadata read fails.
 fn stale(file: &File, now: SystemTime) -> bool {
@@ -592,6 +695,12 @@ mod tests {
         testing::{format_diagnostic, range},
         unstable::UnstableRewrite,
     };
+
+    /// A length past a one-MiB cap.
+    const OVER_A_MIB: usize = 2 * 1024 * 1024;
+
+    /// The markers one full ledger holds.
+    const SLOTS: usize = LEDGER_LIMIT as usize / 32;
 
     /// Backdates the file or directory at `path` past the sweep's grace
     /// window.
@@ -705,6 +814,7 @@ mod tests {
         let orphan = cache.root.path.join(".prose-0123456789abcdef.tmp");
         fs_err::write(&orphan, b"partial").expect("orphan");
         cache.record_own_output(&key(b"data", CONFIG_A, rules()));
+        cache.close();
         assert_eq!(cache.info().entries, 1);
         assert_eq!(cache.compact().entries, 1);
         assert_eq!(cache.clean().expect("clean").entries, 2);
@@ -949,6 +1059,7 @@ mod tests {
         }
         insert(&cache, &key, &entry("output"));
         cache.record_own_output(&key);
+        cache.close();
         assert!(!cache.inserted());
         assert!(cache.lookup(&key).is_none());
         assert!(!cache.owns_output(&key));
@@ -960,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn ledger_rotation_keeps_all_concurrent_workers_on_the_new_file() {
+    fn ledger_rotation_keeps_all_concurrent_runs_on_the_new_file() {
         use rayon::prelude::*;
         let (_tmp, cache) = cached();
         let ledger = cache.root.path.join(LEDGER);
@@ -969,7 +1080,11 @@ mod tests {
         let keys: Vec<_> = (0..128_u32)
             .map(|i| key(&i.to_le_bytes(), CONFIG_A, rules()))
             .collect();
-        keys.par_iter().for_each(|k| cache.record_own_output(k));
+        keys.par_chunks(16).for_each(|marked| {
+            let run = Cache::in_store(cache.store.path.clone());
+            marked.par_iter().for_each(|k| run.record_own_output(k));
+            run.close();
+        });
         assert_eq!(old.metadata().expect("metadata").len(), LEDGER_LIMIT);
         assert_eq!(fs_err::metadata(&ledger).expect("new file").len(), 128 * 32);
         assert!(keys.iter().all(|k| cache.owns_output(k)));
@@ -980,7 +1095,7 @@ mod tests {
         let (_tmp, cache) = cached();
         let file = cache.root.path.join(LEDGER);
         fs_err::write(&file, "previous").expect("previous");
-        let result = cache.root.replace(LEDGER, |mut tmp| {
+        let result: io::Result<()> = cache.root.replace(LEDGER, |mut tmp| {
             tmp.write_all(b"partial")?;
             Err(io::Error::other("interrupted"))
         });
@@ -1121,6 +1236,7 @@ mod tests {
         let (_tmp, cache) = cached();
         let key = key(b"x = 1\n", CONFIG_A, rules());
         cache.record_own_output(&key);
+        cache.close();
 
         assert_eq!(cache.info().entries, 0);
         assert_eq!(cache.compact(), CleanReport::default());
@@ -1266,13 +1382,291 @@ mod tests {
         let marked = key(b"y = 1\n", CONFIG_A, rules());
         let unmarked = key(b"z = 2\n", CONFIG_A, rules());
         cache.record_own_output(&marked);
+        cache.close();
 
-        let reopened = Cache {
-            inserted: std::sync::atomic::AtomicBool::new(false),
-            ..cache_in(&tmp, 100)
-        };
+        let reopened = cache_in(&tmp, 100);
 
         assert!(reopened.owns_output(&marked));
         assert!(!reopened.owns_output(&unmarked));
+    }
+
+    #[test]
+    fn owns_output_sees_markers_recorded_before_close() {
+        let (_tmp, cache) = cached();
+        let marked = key(b"y = 1\n", CONFIG_A, rules());
+        let unmarked = key(b"z = 2\n", CONFIG_A, rules());
+        cache.record_own_output(&marked);
+
+        assert!(!cache.root.path.join(LEDGER).exists());
+        assert!(cache.owns_output(&marked));
+        assert!(!cache.owns_output(&unmarked));
+    }
+
+    #[test]
+    fn compact_evicts_a_sparse_entry_by_size_of_and_leaves_sizes_within_cap() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 1);
+        let kept = key(b"kept\n", CONFIG_A, rules());
+        let sparse = key(b"sparse\n", CONFIG_A, rules());
+        insert(&cache, &kept, &entry("kept\n"));
+        let sparse_path = cache.path_for(&sparse);
+        fs_err::File::create(&sparse_path)
+            .expect("creates sparse entry")
+            .set_len(OVER_A_MIB as u64)
+            .expect("extends sparse entry");
+        age(&sparse_path);
+        let expected_bytes = Size::of(&fs_err::metadata(&sparse_path).expect("metadata")).bytes;
+
+        let report = cache.compact();
+
+        assert_eq!(report.entries, 1);
+        assert_eq!(report.bytes, expected_bytes);
+        assert!(!sparse_path.exists());
+        assert!(cache.lookup(&kept).is_some());
+        let (_, sizes) = cache.read::<Sizes>(SIZES).expect("a record");
+        assert_eq!(sizes.len(), 1);
+        assert!(
+            sizes
+                .values()
+                .fold(0u64, |acc, size| acc.saturating_add(size.bytes))
+                <= cache.max_size_bytes
+        );
+    }
+
+    /// Records sizes past the size cap for a directory whose measured total
+    /// fits it and whose entries number exactly the entry cap, so that a pass
+    /// evicting on the recorded total alone removes one.
+    #[test]
+    fn compact_saturates_recorded_totals_and_updates_stale_sizes_in_place() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cache = cache_in(&tmp, 1);
+        let first = key(b"a = 1\n", CONFIG_A, rules());
+        let second = key(b"b = 2\n", CONFIG_A, rules());
+        insert(&cache, &first, &entry("a = 1\n"));
+        insert(&cache, &second, &entry("b = 2\n"));
+        let actual: Sizes = [&first, &second]
+            .into_iter()
+            .map(|k| {
+                (
+                    k.0.into(),
+                    Size::of(&fs_err::metadata(cache.path_for(k)).expect("metadata")),
+                )
+            })
+            .collect();
+        let inflated: Sizes = actual
+            .iter()
+            .map(|(&k, &size)| {
+                (
+                    k,
+                    Size {
+                        bytes: u64::MAX,
+                        ..size
+                    },
+                )
+            })
+            .collect();
+        cache
+            .write(SIZES, &inflated)
+            .expect("writes inflated sizes");
+
+        let reopened = cache_in(&tmp, 1).with_max_entries(2);
+        let report = reopened.compact();
+
+        assert_eq!(report, CleanReport::default());
+        let (_, recorded) = reopened.read::<Sizes>(SIZES).expect("a record");
+        assert_eq!(recorded, actual);
+    }
+
+    #[test]
+    fn measure_prefers_a_fresh_recorded_entry_over_a_stale_inserted_one() {
+        let (_tmp, cache) = cached();
+        let shared = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &shared, &entry("x = 1\n"));
+        let current = Size::of(&fs_err::metadata(cache.path_for(&shared)).expect("metadata"));
+        let mut recorded = Sizes::default();
+        recorded.insert(
+            shared.0.into(),
+            Size {
+                bytes: 12_345,
+                stamp: current.stamp,
+            },
+        );
+        cache.inserted.lock().expect("inserted mutex").insert(
+            shared.0.into(),
+            Size {
+                bytes: 99_999,
+                stamp: current.stamp.wrapping_add(1),
+            },
+        );
+
+        let measured = cache.measure(&recorded).expect("measures");
+
+        assert_eq!(measured[&<[u8; 32]>::from(shared.0)].bytes, 12_345);
+    }
+
+    /// Grows a sized entry in place, which a run never does to a file it
+    /// publishes, so that only a pass reading its metadata again finds the
+    /// directory past its cap.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::this_run_inserted(false)]
+    #[case::an_earlier_run_recorded(true)]
+    fn a_pass_within_both_caps_reads_no_sized_entry(#[case] recorded: bool) {
+        let tmp = TempDir::new().expect("tempdir");
+        let first = cache_in(&tmp, 1);
+        let sized = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&first, &sized, &entry("x = 1\n"));
+        let closing = if recorded {
+            first.close();
+            cache_in(&tmp, 1)
+        } else {
+            first
+        };
+        fs_err::write(closing.path_for(&sized), vec![0; OVER_A_MIB]).expect("grows the entry");
+        insert(
+            &closing,
+            &key(b"y = 2\n", CONFIG_A, rules()),
+            &entry("y = 2\n"),
+        );
+
+        closing.close();
+
+        assert_eq!(closing.info().entries, 2);
+    }
+
+    /// Has another process leave an entry past the size cap without closing
+    /// its run, then asserts the next run to close evicts for it.
+    #[rstest]
+    #[case::a_new_entry(b"z = 3\n")]
+    #[case::one_over_an_entry_an_earlier_run_recorded(b"x = 1\n")]
+    #[case::one_over_an_entry_this_run_inserted(b"y = 2\n")]
+    fn a_closing_run_counts_what_another_process_wrote(#[case] source: &[u8]) {
+        let tmp = TempDir::new().expect("tempdir");
+        let earlier = cache_in(&tmp, 1);
+        insert(
+            &earlier,
+            &key(b"x = 1\n", CONFIG_A, rules()),
+            &entry("x = 1\n"),
+        );
+        earlier.close();
+        let closing = cache_in(&tmp, 1);
+        insert(
+            &closing,
+            &key(b"y = 2\n", CONFIG_A, rules()),
+            &entry("y = 2\n"),
+        );
+        insert(
+            &cache_in(&tmp, 1),
+            &key(source, CONFIG_A, rules()),
+            &entry(&"z".repeat(OVER_A_MIB)),
+        );
+        assert!(closing.info().bytes > closing.max_size_bytes);
+
+        closing.close();
+
+        assert!(closing.info().bytes <= closing.max_size_bytes);
+    }
+
+    #[test]
+    fn runs_closing_at_once_hold_the_entry_cap() {
+        let tmp = TempDir::new().expect("tempdir");
+        let start = Barrier::new(4);
+        std::thread::scope(|scope| {
+            for run in 0..4_u32 {
+                let (tmp, start) = (&tmp, &start);
+                scope.spawn(move || {
+                    let cache = cache_in(tmp, 100).with_max_entries(8);
+                    start.wait();
+                    for slot in 0..8_u32 {
+                        let source = format!("x = {run}{slot}\n");
+                        insert(
+                            &cache,
+                            &key(source.as_bytes(), CONFIG_A, rules()),
+                            &entry(&source),
+                        );
+                    }
+                    cache.close();
+                });
+            }
+        });
+        assert!(cache_in(&tmp, 100).info().entries <= 8);
+    }
+
+    #[test]
+    fn a_damaged_size_record_is_measured_and_written_again() {
+        let (_tmp, cache) = cached();
+        insert(
+            &cache,
+            &key(b"x = 1\n", CONFIG_A, rules()),
+            &entry("x = 1\n"),
+        );
+        let record = cache.root.path.join(SIZES);
+        fs_err::write(&record, [0xff; 9]).expect("damages the record");
+
+        cache.close();
+
+        let (_, sizes) = cache.read::<Sizes>(SIZES).expect("a record");
+        assert_eq!(sizes.len(), 1);
+        assert!(sizes.values().map(|size| size.bytes).sum::<u64>() >= cache.info().bytes);
+    }
+
+    #[test]
+    fn a_closed_run_leaves_only_names_a_sweep_removes() {
+        let (_tmp, cache) = cached();
+        let key = key(b"x = 1\n", CONFIG_A, rules());
+        insert(&cache, &key, &entry("x = 1\n"));
+        cache.record_own_output(&key);
+        cache.close();
+        let names = cache.root.names().expect("names");
+        assert_eq!(names.len(), 4);
+        assert!(names.iter().all(|name| name == MARKER || recognized(name)));
+
+        // The report counts the entry and the ledger.
+        assert_eq!(cache.clean().expect("cleans").entries, 2);
+
+        assert_eq!(cache.root.names().expect("names"), [MARKER]);
+    }
+
+    #[test]
+    fn markers_take_no_lock_until_the_run_closes() {
+        let (_tmp, cache) = cached();
+        let ledger = cache.root.path.join(LEDGER);
+        let holder = ownership(&cache.root, true, LOCK_WAIT).expect("holds the lock");
+        for n in 0..3_u32 {
+            cache.record_own_output(&key(&n.to_le_bytes(), CONFIG_A, rules()));
+        }
+        assert!(!ledger.exists());
+        drop(holder);
+
+        cache.close();
+
+        assert_eq!(fs_err::metadata(&ledger).expect("ledger").len(), 3 * 32);
+    }
+
+    /// Closes a run of `recorded` markers over a ledger of `held` bytes,
+    /// where `SLOTS` markers fill one.
+    #[rstest]
+    #[case::the_last_free_slots((SLOTS - 2) * 32, 2, SLOTS)]
+    #[case::one_past_the_last_slot((SLOTS - 1) * 32, 2, 2)]
+    #[case::a_torn_ledger(33, 2, 2)]
+    #[case::more_than_one_ledger_holds(0, SLOTS + 1, SLOTS)]
+    fn a_batch_lands_whole_or_starts_a_new_ledger(
+        #[case] held: usize,
+        #[case] recorded: usize,
+        #[case] slots: usize,
+    ) {
+        let (_tmp, cache) = cached();
+        let ledger = cache.root.path.join(LEDGER);
+        fs_err::write(&ledger, vec![0; held]).expect("fills the ledger");
+        let keys: Vec<_> = (0..recorded)
+            .map(|n| key(&n.to_le_bytes(), CONFIG_A, rules()))
+            .collect();
+        keys.iter().for_each(|key| cache.record_own_output(key));
+
+        cache.close();
+
+        let bytes = fs_err::read(&ledger).expect("ledger");
+        assert_eq!(bytes.len(), slots * 32);
+        assert!(bytes.ends_with(keys[recorded - 1].0.as_bytes()));
     }
 }

@@ -58,7 +58,7 @@ prose format --no-cache src/
 
 ## `prose cache clean`
 
-`prose cache clean` removes keyed files, the `own-output` ledger, and temporary files named `.prose-<16 lowercase hex digits>.tmp` in owned generations. It prints the number of files removed and the bytes freed.
+`prose cache clean` removes keyed files, the `own-output` ledger, and temporary files named `.prose-<16 lowercase hex digits>.tmp` in owned generations. It prints the number of files removed and the bytes freed, with both figures leaving out `.prose-0000000000000000.tmp`, which holds the entry sizes that [**LRU Eviction**](/architecture/cache#lru-eviction) totals.
 
 ```bash
 $ prose cache clean

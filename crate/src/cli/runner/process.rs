@@ -575,7 +575,7 @@ mod tests {
         cache::{Cache, RewriteKind},
         config::Config,
         pipeline::{Pipeline, Sharing},
-        rules::RuleId,
+        rules::{RuleId, align_equals::AlignEquals},
         testing::{
             GroupSentinelRule, breaks_parse, never_settles, notebook_index, parse, prefix_rule,
             range, stepping, toggling,
@@ -584,7 +584,18 @@ mod tests {
 
     #[test]
     fn a_marked_output_the_next_run_rewrites_proves_the_defect() {
-        let [first, second] = landed_twice(|| Resolved::over(endless()), "x = 1\n", Pass::Rewrite);
+        let pipeline = || {
+            Pipeline::from_rules(vec![
+                Box::new(AlignEquals::from_config(&Config::default())),
+                Box::new(never_settles("widener")),
+            ])
+            .sharing(Sharing::Never)
+        };
+        let [first, second] = landed_twice(
+            || Resolved::over(pipeline()),
+            "x = 1\nzz = 2\n",
+            Pass::Rewrite,
+        );
 
         assert_matches!(
             &first,
@@ -592,16 +603,19 @@ mod tests {
                 rewrite: Rewrite::Changed(kind),
                 unstable: Some(report),
                 ..
-            } if kind.written() == "yyyyyyyyy = 1\n" && report.first == kind.written(),
-            "the run whose every trip edits marks its output and reports it",
+            } if kind.written() == "yyyyyyyyy = 1\nzz       = 2\n"
+                && report.first == kind.written()
+                && report.rules == [AlignEquals::SLUG, RuleId::from("widener")],
+            "the unmarked run falls back to the full selection and marks its output on close",
         );
         assert_matches!(
             &second,
             FileOutcome::Done {
                 unstable: Some(report),
                 ..
-            } if report.rules == [RuleId::from("widener")]
-                && report.first == "yyyyyyyyyyyyyyyyy = 1\n",
+            } if report.rules == [AlignEquals::SLUG]
+                && report.first == "yyyyyyyyyyyyyyyyy = 1\nzz               = 2\n",
+            "the marked run narrows through `marked_report` to the rule editing the marked bytes",
         );
     }
 
@@ -637,7 +651,9 @@ mod tests {
                 resolver,
                 verbose: false,
             };
-            process_path(&path, PySourceType::Python, &setup, pass)
+            let outcome = process_path(&path, PySourceType::Python, &setup, pass);
+            setup.close_cache(pass);
+            outcome
         };
         let first = run(first);
         [first, run(then)]
