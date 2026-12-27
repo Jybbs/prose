@@ -24,7 +24,8 @@ interface Ground {
 
 interface GroundProbe {
   at: number
-  batchable: boolean
+  banded: boolean
+  bounded: boolean
   ink: string
   lines: LineBox[]
   opacity: number
@@ -295,20 +296,66 @@ async function underInkBatch({
 }
 
 // Collects text line boxes, computed ink color, ancestor opacity, reach, and
-// batch eligibility for every `[data-ground]` element in one page evaluation.
+// capture eligibility for every `[data-ground]` element in one page evaluation.
 // An element is pinned where it or an ancestor is `position: fixed`, or
 // `sticky` on a scrolled page, and its lines are measured from the viewport,
-// where every other element's are measured from the document. The reach bounds
-// the paint hiding the element drops, its own and that of each descendant
-// sharing its paint, each box and text grown by the shadows, filter, outline,
-// stroke, and underline offset drawn around it. An unpinned element whose
-// descendant sharing its paint, or itself, draws a positioned `::before` or
-// `::after` has no reach the probe can bound, and is read alone.
+// where every other element's are measured from the document. An element is
+// banded where a band capture over its whole line boxes reads it. The reach
+// bounds the paint hiding the element drops, its own and that of each
+// descendant sharing its paint, each box and text grown by the shadows, filter,
+// outline, stroke, and underline offset drawn around it, stretched by every
+// transform, `scale`, and `zoom` from the element up to the root. An element is
+// unbounded where it or a descendant sharing its paint draws a positioned
+// `::before` or `::after`, or draws past its box under a perspective or a
+// preserved 3D space, since no reach the probe measures holds that paint.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
     ({ marker, read, total }) => {
       const measure = new OffscreenCanvas(1, 1).getContext('2d')!
       const range = document.createRange()
+      const stretches = new Map<Element, number>()
+      // Reads the factor a computed `zoom` or `scale` component names, a
+      // percentage as its share of 100.
+      const ratio = (value: string): number => Math.abs(Number.parseFloat(value)) / (value.endsWith('%') ? 100 : 1)
+      // Gives the largest factor `matrix` stretches a length by on screen, the
+      // top singular value of the rows mapping a point to the screen's x and y,
+      // or `Infinity` for a perspective matrix.
+      const largest = ({ m11, m12, m14, m21, m22, m24, m31, m32, m34, m44 }: DOMMatrixReadOnly): number => {
+        if (m14 !== 0 || m24 !== 0 || m34 !== 0 || m44 !== 1) return Infinity
+        const across = m11 ** 2 + m21 ** 2 + m31 ** 2
+        const down = m12 ** 2 + m22 ** 2 + m32 ** 2
+        const mixed = m11 * m12 + m21 * m22 + m31 * m32
+        return Math.sqrt((across + down) / 2 + Math.hypot((across - down) / 2, mixed))
+      }
+      // Bounds the factor the `transform`, `scale`, and `zoom` an element sets
+      // stretch a length inside it by, or `Infinity` where it sets a
+      // perspective or preserves a 3D space for its children.
+      const ownStretch = (element: Element): number => {
+        const { perspective, scale, transform, transformStyle, zoom } = getComputedStyle(element)
+        if (perspective !== 'none' || transformStyle === 'preserve-3d') return Infinity
+        const scaled = scale === 'none' ? 1 : Math.max(...scale.split(' ').slice(0, 2).map(ratio))
+        return ratio(zoom) * scaled * (transform === 'none' ? 1 : largest(new DOMMatrixReadOnly(transform)))
+      }
+      // Bounds the factor a length an element sets grows by on screen, the
+      // product of each `ownStretch` from the element up to the root. An SVG
+      // element takes the matrix `getScreenCTM` gives in place of its SVG
+      // ancestors, since that matrix holds each `viewBox` and SVG transform.
+      const stretchOf = (element: Element | null): number => {
+        if (!element) return 1
+        const known = stretches.get(element)
+        if (known !== undefined) return known
+        let stretch: number
+        if (element instanceof SVGGraphicsElement) {
+          let outer: SVGElement = element
+          while (outer.ownerSVGElement) outer = outer.ownerSVGElement
+          const screen = element.getScreenCTM() ?? new DOMMatrixReadOnly()
+          stretch = largest(screen) * ownStretch(outer) * stretchOf(outer.parentElement)
+        } else {
+          stretch = ownStretch(element) * stretchOf(element.parentElement)
+        }
+        stretches.set(element, stretch)
+        return stretch
+      }
       const textRects = (element: Element): DOMRect[] =>
         [...element.childNodes]
           .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
@@ -338,7 +385,12 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             style.outlineStyle === 'none' ? '' : `${style.outlineWidth} ${style.outlineOffset}`,
             element instanceof SVGElement ? style.strokeWidth : ''
           ]
-          const by = extent(drawn.join(' '))
+          const past = extent(drawn.join(' '))
+          const by = past === 0 ? 0 : past * stretchOf(element)
+          if (!Number.isFinite(by)) {
+            bounded = false
+            continue
+          }
           for (const box of [element.getBoundingClientRect(), ...textRects(element)]) {
             bottom = Math.max(bottom, box.bottom + by)
             left = Math.min(left, box.left - by)
@@ -372,7 +424,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         const rects = textRects(node).map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
         const reach = reachOf(node)
         let alpha = 1
-        let batchable = rects.length > 0
+        let banded = rects.length > 0
         let pinned = false
         let shifted = false
         for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
@@ -381,14 +433,14 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
           if (ancestor === document.documentElement || ancestor === document.body) continue
           if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
-          if (!batchable) continue
+          if (!banded) continue
           const clips = [ancestorStyle.overflowX, ancestorStyle.overflowY].some(value => value !== 'visible')
           if (!clips) continue
           const box = ancestor.getBoundingClientRect()
           if (
             rects.some(r => r.x < box.left || r.y < box.top || r.x + r.width > box.right || r.y + r.height > box.bottom)
           ) {
-            batchable = false
+            banded = false
           }
         }
         const frame = pinned ? view : doc
@@ -399,12 +451,13 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             box => box.x < 0 || box.y < 0 || box.x + box.width > frame.width || box.y + box.height > frame.height
           )
         ) {
-          batchable = false
+          banded = false
         }
-        batchable &&= alpha === 1 && (pinned || (!shifted && reach.bounded))
+        banded &&= alpha === 1 && (pinned || !shifted)
         items.push({
           at,
-          batchable,
+          banded,
+          bounded: reach.bounded,
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
           lines,
           opacity: alpha,
@@ -564,12 +617,13 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   await page.addStyleTag({ content: captureStyles })
   const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
-  const pinned = items.filter(item => item.batchable && item.pinned)
+  const banded = items.filter(item => item.banded)
+  const pinned = banded.filter(item => item.pinned)
   if (pinned.length >= 2) {
     const alone = pinned.map(item => [item])
     for (const [at, ground] of await captureBand(page, alone, view)) grounds.set(at, ground)
   }
-  const opaque = items.filter(item => item.batchable && !item.pinned)
+  const opaque = banded.filter(item => item.bounded && !item.pinned)
   if (opaque.length >= 2) {
     const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
     const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
@@ -591,6 +645,10 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
         for (const [at, ground] of await captureBatch(page, batch, doc)) grounds.set(at, ground)
       }
     }
+  }
+  for (const item of banded.filter(({ at }) => !grounds.has(at))) {
+    const frame = item.pinned ? view : doc
+    for (const [at, ground] of await captureBand(page, [[item]], frame)) grounds.set(at, ground)
   }
   const failed: string[] = []
   for (const [at, target] of unresolved.entries()) {

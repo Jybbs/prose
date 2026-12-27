@@ -198,6 +198,16 @@ const COVERED =
   'left: 0; position: fixed; top: 0">Text that runs under another</p>' +
   '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
   'left: 80px; position: fixed; top: 0">Text that covers the first</p>'
+// A black text running 10px past the right border of its 30px element onto a
+// #333 ground, whose line box a passing text meets, the two read in one batch.
+const OVERFLOWING =
+  '<div style="background: #333; height: 120px; left: 40px; position: absolute; top: 0; width: 8px"></div>' +
+  '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; left: 0; ' +
+  'margin: 0; position: absolute; top: 0; white-space: nowrap; width: 30px">Text that runs past its box' +
+  '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+  '<rect fill="#000" height="8" width="8" x="40"/></svg></p>' +
+  '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 55px; margin: 0; ' +
+  'position: absolute; top: 0">Text over the end of the first</p>'
 // Texts the audit reads alone and in a batch with others, each failing at a
 // ratio that a capture hiding every text of the batch, or line boxes measured
 // off the pixels of their capture, would miss.
@@ -372,6 +382,33 @@ const BATCHED = [
       '<span style="background: linear-gradient(#fff, #fefefe); box-shadow: 0 -48px #fff; color: #555; ' +
       'left: 48px; position: absolute; text-shadow: 0 -48px #888; top: 48px">Tx</span></p>',
     name: 'a text under the shadows of a nested text below its line'
+  },
+  {
+    // The text above with the nested text 80px below and stretched 4 times
+    // down from its top, each shadow 24px up drawing 96px up on screen.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 0; white-space: nowrap; width: 48px; word-spacing: 60px">Text that runs' +
+      '<span style="background: linear-gradient(#fff, #fefefe); box-shadow: 0 -24px #fff; color: #555; ' +
+      'left: 48px; position: absolute; text-shadow: 0 -24px #888; top: 80px; transform: scaleY(4); ' +
+      'transform-origin: 0 0">Tx</span></p>',
+    name: 'a text under the shadows of a scaled nested text below its line'
+  },
+  {
+    // The overflowing text, read alone from its whole line where an empty
+    // positioned `::before` leaves its reach unbounded.
+    expected: '#under at 1.66:1',
+    html: `<style>#under::before { content: ""; position: absolute }</style>${OVERFLOWING}`,
+    name: 'a text past its element drawing a positioned pseudo-element'
+  },
+  {
+    // The overflowing text, left the one text of its batch where the passing
+    // text beside it draws an empty positioned `::before`.
+    expected: '#under at 1.66:1',
+    html: `<style>#under + p::before { content: ""; position: absolute }</style>${OVERFLOWING}`,
+    name: 'a text past its element beside one drawing a positioned pseudo-element'
   }
 ]
 // The rows between two pairs of texts, each text's line box meeting its
@@ -383,16 +420,6 @@ const crossing = (top: number): string =>
   `position: absolute; top: ${top}px">Text that runs under another</p>` +
   '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 80px; margin: 0; ' +
   `position: absolute; top: ${top}px">Text that covers the first</p>`
-// A black text running 10px past the right border of its 30px element onto a
-// #333 ground, whose line box a passing text meets, the two read in one batch.
-const OVERFLOWING =
-  '<div style="background: #333; height: 120px; left: 40px; position: absolute; top: 0; width: 8px"></div>' +
-  '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; left: 0; ' +
-  'margin: 0; position: absolute; top: 0; white-space: nowrap; width: 30px">Text that runs past its box' +
-  '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
-  '<rect fill="#000" height="8" width="8" x="40"/></svg></p>' +
-  '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 55px; margin: 0; ' +
-  'position: absolute; top: 0">Text over the end of the first</p>'
 
 let browser: Browser
 let contexts: Record<Scheme, Promise<BrowserContext>>
