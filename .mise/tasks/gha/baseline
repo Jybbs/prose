@@ -1,10 +1,12 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Serve a pull request its baked delta baseline, or bake one in place when the restored stage is stale"
 
+source "$MISE_PROJECT_ROOT/.mise/lib/delta.bash"
+
 bake_code=(.mise/lib/{corpus,delta}.bash .mise/tasks/rust/bake corpus/src/bin/record.rs)
 bake_inputs=(
   .mise/config.toml "${bake_code[@]}"
-  Cargo.lock Cargo.toml crate/Cargo.toml crate/src
+  Cargo.lock Cargo.toml {corpus,crate,unify}/Cargo.toml crate/src
 )
 parent="${PARENT:?}"
 restored="${RESTORED:-}"
@@ -14,6 +16,27 @@ baked="${restored##*-}"
 
 changed() {
   git diff --name-only "$@" | paste -sd ' ' -
+}
+
+incomplete_reason() {
+  local dir="$stage/.git" file width
+  local records=(baseline) trees=(pristine)
+  for width in $(delta_widths); do
+    records+=("base-$width.ndjson")
+    trees+=("base-$width")
+  done
+  for file in "${records[@]}" "${trees[@]}"; do
+    [[ -s "$dir/$file" ]] || {
+      echo "the restored stage lacks a nonempty $file"
+      return
+    }
+  done
+  for file in "${trees[@]}"; do
+    [[ $(git --git-dir="$dir" cat-file -t "$(< "$dir/$file")") == tree ]] || {
+      echo "the restored stage lacks the tree named by $file"
+      return
+    }
+  done
 }
 
 stale_reason() {
@@ -45,6 +68,9 @@ stale_reason() {
 git fetch --depth=1 -q origin "$parent"
 
 reason=$(stale_reason)
+if [[ -z "$reason" ]]; then
+  reason=$(incomplete_reason)
+fi
 if [[ -z "$reason" ]]; then
   printf 'the stage baked at %s serves %s\n' "$baked" "$parent"
   exit 0

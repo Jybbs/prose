@@ -5,8 +5,23 @@ Pins that the baseline `gha:baseline` bakes in place and the head
 
 from collections.abc import Callable
 from pathlib         import Path
-from pytest          import mark
+from pytest          import fixture, mark
 from subprocess      import CompletedProcess, run
+
+
+@fixture
+def cached_stage(delta: Callable[..., CompletedProcess], tmp_path: Path) -> Path:
+    """
+    Bakes the upstream formatter's stage before either tree changes.
+    """
+    stage = tmp_path / "stage"
+    baked = delta(
+        "rust/bake",
+        PROSE_DELTA_BASELINE = str(tmp_path / "upstream"),
+        PROSE_DELTA_STAGE    = str(stage)
+    )
+    assert baked.returncode == 0, baked.stderr
+    return stage
 
 
 def git(root: Path, *args: str, stdin: str | None = None) -> str:
@@ -55,11 +70,12 @@ def test_rebake_leaves_the_head_a_build_of_its_own(
     ]
 )
 def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
-    delta    : Callable[..., CompletedProcess],
-    edited   : str | None,
-    said     : str,
-    stage    : str,
-    tmp_path : Path
+    cached_stage : Path,
+    delta        : Callable[..., CompletedProcess],
+    edited       : str | None,
+    said         : str,
+    stage        : str,
+    tmp_path     : Path
 ):
     """
     Asserts that the row keeps a stage where the head changes a library the
@@ -77,7 +93,7 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
         "gha/baseline",
         PARENT   = parent,
         RESTORED = f"corpus-stage-3.15.3-{parent}" if stage == "parent" else "",
-        STAGE    = str(tmp_path / "stage")
+        STAGE    = str(cached_stage)
     )
 
     assert served.returncode == 0, served.stderr
@@ -92,18 +108,21 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
         (None, ".mise/lib/corpus.bash", "differ in .mise/lib/corpus.bash"),
         (None, "Cargo.lock", "differ in Cargo.lock"),
         (None, "Cargo.toml", "differ in Cargo.toml"),
+        (None, "corpus/Cargo.toml", "differ in corpus/Cargo.toml"),
         (None, "corpus/src/bin/record.rs", "differ in corpus/src/bin/record.rs"),
         (None, "crate/Cargo.toml", "differ in crate/Cargo.toml"),
         (None, "crate/src/formatter", "differ in crate/src/formatter"),
+        (None, "unify/Cargo.toml", "differ in unify/Cargo.toml"),
         ("0" * 40, "README.md", "cannot be fetched")
     ]
 )
 def test_the_row_compares_an_older_stage_with_its_parent(
-    baked    : str | None,
-    delta    : Callable[..., CompletedProcess],
-    edited   : str,
-    said     : str,
-    tmp_path : Path
+    baked        : str | None,
+    cached_stage : Path,
+    delta        : Callable[..., CompletedProcess],
+    edited       : str,
+    said         : str,
+    tmp_path     : Path
 ):
     """
     Asserts that the row keeps a stage baked at an earlier commit until a
@@ -125,11 +144,49 @@ def test_the_row_compares_an_older_stage_with_its_parent(
         "gha/baseline",
         PARENT   = git(upstream, "rev-parse", "main"),
         RESTORED = f"corpus-stage-3.15.3-{baked or earlier}",
-        STAGE    = str(tmp_path / "stage")
+        STAGE    = str(cached_stage)
     )
 
     assert served.returncode == 0, served.stderr
     assert said in served.stdout
+
+
+@mark.parametrize(
+    ("file", "content"),
+    [
+        ("baseline", ""),
+        ("pristine", "0" * 40),
+        ("base-88", "0" * 40),
+        ("base-88.ndjson", "")
+    ]
+)
+def test_the_row_rebakes_an_incomplete_cache_hit(
+    cached_stage : Path,
+    content      : str,
+    delta        : Callable[..., CompletedProcess],
+    file         : str,
+    tmp_path     : Path
+):
+    """
+    Checks that a matching key with an empty record or a missing tree leads
+    to a fresh stage that the head can use.
+    """
+    parent = git(tmp_path / "clone", "rev-parse", "main")
+    (cached_stage / ".git" / file).write_text(content, encoding="utf-8")
+    served = delta(
+        "gha/baseline",
+        PARENT   = parent,
+        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        STAGE    = str(cached_stage)
+    )
+
+    assert served.returncode == 0, served.stderr
+    assert f"rebaking the baseline at {parent}" in served.stdout
+    missing = "the tree named by" if content else "a nonempty"
+    assert f"the restored stage lacks {missing} {file}" in served.stdout
+    reported = delta("rust/delta", PROSE_DELTA_STAGE=str(cached_stage))
+    assert reported.returncode == 0, reported.stderr
+    assert "module.py" in reported.stdout.splitlines()
 
 
 @mark.parametrize(
