@@ -33,6 +33,8 @@ interface GroundProbe {
 
 type LineBox = Pick<DOMRectReadOnly, 'height' | 'width' | 'x' | 'y'>
 
+type PixelBox = Record<'bottom' | 'left' | 'right' | 'top', number>
+
 interface Reach {
   runOnly?: string[]
   scope?: string
@@ -104,6 +106,10 @@ async function groundOf(element: Locator): Promise<Ground> {
   const { ink, lines, opacity } = await element.evaluate((node, marker) => {
     const style = getComputedStyle(node)
     const frame = node.getBoundingClientRect()
+    // Playwright's `enclosingIntRect` starts an element capture at the pixel
+    // `Math.floor` gives for each edge plus 0.001, which the lines start from.
+    const left = Math.floor(frame.x + 0.001)
+    const top = Math.floor(frame.y + 0.001)
     const range = document.createRange()
     const measure = new OffscreenCanvas(1, 1).getContext('2d')!
     const texts = [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
@@ -126,8 +132,8 @@ async function groundOf(element: Locator): Promise<Ground> {
         return [...range.getClientRects()].map(({ height, width, x, y }) => ({
           height: height * above,
           width,
-          x: x - frame.x,
-          y: y - frame.y
+          x: x - left,
+          y: y - top
         }))
       })
     }
@@ -223,8 +229,9 @@ async function underInk({
 // Decodes the captures in the page and returns, for each batched item, the
 // distinct colors the bare capture `hidden` names holds at the pixels the drawn
 // capture differs on inside the item's text line boxes. An item returns `null`
-// where such a pixel also lies in a line box of another item the same bare
-// capture hides, since the ink of either text may have changed it.
+// where one of its line boxes shares a pixel with a line box of another item the
+// same bare capture hides, since the ink of the other text may lie under its
+// own there, whether or not hiding both changed the pixel.
 async function underInkBatch({
   bare,
   groups,
@@ -254,22 +261,19 @@ async function underInkBatch({
     }))
   )
   const together = Map.groupBy(boxes.flat(), box => groups[box.at]!.hidden)
+  const overlap = (one: PixelBox, other: PixelBox): boolean =>
+    Math.max(one.left, other.left) < Math.min(one.right, other.right) &&
+    Math.max(one.top, other.top) < Math.min(one.bottom, other.bottom)
   return groups.map(({ hidden }, at) => {
     const ground = grounds[hidden]!
     const neighbors = together.get(hidden)!.filter(box => box.at !== at)
+    if (boxes[at]!.some(box => neighbors.some(other => overlap(box, other)))) return null
     const colors = new Map<string, [string, string]>()
     for (const { bottom, left, right, top } of boxes[at]!) {
-      const beside = neighbors.filter(
-        box => box.left < right && left < box.right && box.top < bottom && top < box.bottom
-      )
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
           const pixel = (row * ground.width + column) * 4
           if (!inked(ground, pixel)) continue
-          const contested = beside.some(
-            box => box.left <= column && column < box.right && box.top <= row && row < box.bottom
-          )
-          if (contested) return null
           const shade = color(ground, pixel)
           colors.set(shade, [shade, shade])
         }
@@ -359,7 +363,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
 
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
-// the `Ground` of each item no other item of its part shares an inked pixel
+// the `Ground` of each item no other item of its part shares a line box pixel
 // with.
 async function captureBand(
   page: Page,

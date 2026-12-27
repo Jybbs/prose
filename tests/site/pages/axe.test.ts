@@ -195,8 +195,9 @@ const COVERED =
   'left: 0; position: fixed; top: 0">Text that runs under another</p>' +
   '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
   'left: 80px; position: fixed; top: 0">Text that covers the first</p>'
-// Texts the audit reads in a batch with others, each failing at a ratio that
-// one capture hiding every text of the batch misses.
+// Texts the audit reads alone and in a batch with others, each failing at a
+// ratio that a capture hiding every text of the batch, or line boxes measured
+// off the pixels of their capture, would miss.
 const BATCHED = [
   {
     // Two white shadows at 40% over a black one, either alone restoring the
@@ -223,6 +224,20 @@ const BATCHED = [
       '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 400px; ' +
       'position: fixed; top: 0">Text apart from the first</p>',
     name: 'a fixed text whose line box opens inside a pixel'
+  },
+  {
+    // A black text from an element opening 0.75px into its first pixel column,
+    // whose line box ends 0.25px into the one column of a #333 ground.
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="background: #333; height: 120px; left: 40px; position: fixed; top: 0; width: 1px"></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; ' +
+      'left: 0.75px; margin: 0; position: fixed; text-align: right; top: 0; width: 39.5px">Text' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<rect fill="#000" height="8" width="42"/></svg></p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 400px; ' +
+      'position: fixed; top: 0">Text apart from the first</p>',
+    name: 'a fixed text whose element opens inside a pixel'
   },
   { expected: '#under at 4.44:1', html: COVERED, name: 'a fixed text another covers' },
   {
@@ -296,6 +311,24 @@ const BATCHED = [
       '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 40.4px; margin: 0; ' +
       'position: absolute; top: 0">\u2588 beside the first</p>',
     name: 'a text ending inside the pixel column the next text inks'
+  },
+  {
+    // A black text whose line box meets that of a passing white text over a
+    // black ground. Its ink covers a #333 mark of the white text, a pixel that
+    // hiding both texts leaves black.
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 40px; position: absolute; top: 0; ' +
+      'width: 100px"></div>' +
+      '<p style="background: linear-gradient(transparent, transparent); color: #fff; left: 40px; ' +
+      'letter-spacing: 40px; margin: 0; position: absolute; top: 0">&nbsp;T' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<rect fill="#333" height="6" width="8" y="2"/></svg></p>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; left: 0; ' +
+      'letter-spacing: 10px; margin: 0; position: absolute; top: 0">Text' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<rect fill="#000" height="6" width="8" x="40" y="2"/></svg></p>',
+    name: 'a text covering the ink of another on a ground its own color'
   }
 ]
 
