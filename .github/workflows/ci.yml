@@ -125,6 +125,7 @@ jobs:
         with:
           save       : *no-save
           shared-key : ${{ matrix.shared-key }}
+          summary    : ${{ !endsWith(matrix.task, ':upload') }}
           tools      : ${{ matrix.tools }}
 
       - name : Restore the wasm module
@@ -145,7 +146,7 @@ jobs:
         env:
           REPORT : ${{ runner.temp }}/tasks.json
           ROW    : ${{ matrix.name }}
-        if   : ${{ !cancelled() }}
+        if   : ${{ !cancelled() && !endsWith(matrix.task, ':upload') }}
         run  : mise run gha:brief tasks
 
   corpus:

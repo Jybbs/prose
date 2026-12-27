@@ -10,6 +10,10 @@ inputs:
     default     : true
     description : When `false` the caches restore from warm keys and write under an isolated non-warm key so a push to `main` never overwrites `warm.yml` or `module.yml` entries.
 
+  summary:
+    default     : true
+    description : When `false` the `mbx` cache restores and saves without writing its note to the job summary.
+
   tools:
     required    : true
     description : Space-separated project tools for this job. Include uv for a row running gha:brief.
@@ -48,6 +52,7 @@ runs:
       shell : bash
 
     - name : Restore the mbx cache
+      env  : { NODE_OPTIONS: "${{ inputs.summary == 'false' && '--import=data:text/javascript,delete%20process.env.GITHUB_STEP_SUMMARY' || '' }}" }
       if   : ${{ contains(inputs.tools, 'mr-boxington') }}
       uses : jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
       with:
