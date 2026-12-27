@@ -13,7 +13,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::{
     diagnostics::{Diagnostic, Severity},
-    source::{Refusal, Source, Target},
+    source::{BUFFER_NAME, Refusal, Source, Target},
 };
 
 /// The `code` a refused buffer's diagnostic carries.
@@ -58,6 +58,12 @@ pub(super) fn refusal_to_lsp(
         source: Some("prose".to_owned()),
         ..LspDiagnostic::default()
     }
+}
+
+/// Returns the name the document at `uri` reads under, its path where
+/// `uri` names a file and the `<source>` buffer name where it names none.
+pub(super) fn name_of(uri: &Uri) -> String {
+    to_path(uri).map_or_else(|| BUFFER_NAME.to_owned(), |path| path.display().to_string())
 }
 
 /// Returns the parse mode the document at `uri` reads in, a stub for a
@@ -197,6 +203,14 @@ mod tests {
         #[case] expected: PySourceType,
     ) {
         assert_eq!(source_type_of(&uri(document)), expected);
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::a_file_document("file:///pkg/__init__.py", "/pkg/__init__.py")]
+    #[case::a_scheme_naming_no_file("untitled:Untitled-1", "<source>")]
+    fn name_of_reads_the_document_path(#[case] document: &str, #[case] expected: &str) {
+        assert_eq!(name_of(&uri(document)), expected);
     }
 
     #[test]

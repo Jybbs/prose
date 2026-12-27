@@ -10,6 +10,7 @@ use ruff_python_literal::format::{
 use crate::{
     primitives::effect::value_is_effectful,
     rules::prefer_fstring::{
+        evaluates_in_order,
         field::{Placement, field_text},
         literal::{Template, escape_braces},
     },
@@ -25,11 +26,12 @@ struct Argument<'src> {
 }
 
 /// The call's arguments in source order, positional before keyword,
-/// holding the auto-numbering cursor and whether any field has named
-/// an explicit index.
+/// holding the auto-numbering cursor, whether any field has named an
+/// explicit index, and the index of the argument each field has read.
 struct Arguments<'src> {
     auto: usize,
     manual: bool,
+    reads: Vec<usize>,
     slots: Vec<Argument<'src>>,
 }
 
@@ -59,13 +61,16 @@ impl<'src> Arguments<'src> {
         (!slots.is_empty()).then_some(Self {
             auto: 0,
             manual: false,
+            reads: Vec::new(),
             slots,
         })
     }
 
-    /// True when every argument is read by at least one field.
-    fn every_slot_read(&self) -> bool {
-        self.slots.iter().all(|slot| slot.reads > 0)
+    /// True when every argument is read by at least one field and the
+    /// fields evaluate the arguments in the call's order.
+    fn read_whole_in_order(&self) -> bool {
+        let values: Vec<&Expr> = self.slots.iter().map(|slot| slot.value).collect();
+        self.slots.iter().all(|slot| slot.reads > 0) && evaluates_in_order(&values, &self.reads)
     }
 
     /// The argument `field` names, counting the read. `None` covers a
@@ -95,6 +100,7 @@ impl<'src> Arguments<'src> {
             return None;
         }
         slot.reads += 1;
+        self.reads.push(index);
         Some(slot)
     }
 }
@@ -148,7 +154,9 @@ pub(super) fn rewritten(source: &Source, call: &ExprCall) -> Option<String> {
             }
         }
     }
-    arguments.every_slot_read().then(|| template.wrap(&body))
+    arguments
+        .read_whole_in_order()
+        .then(|| template.wrap(&body))
 }
 
 /// The value text and trailing accessors the field named `field_name`

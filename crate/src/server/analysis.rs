@@ -1,11 +1,10 @@
 //! Runs the pipeline over a tracked buffer, bridging prose's engine to the
 //! editor protocol.
 
-use lsp_types::{Diagnostic as LspDiagnostic, TextEdit};
-use ruff_python_ast::PySourceType;
+use lsp_types::{Diagnostic as LspDiagnostic, TextEdit, Uri};
 use ruff_source_file::PositionEncoding;
 
-use super::conversion::{full_document_range, refusal_to_lsp, to_lsp};
+use super::conversion::{full_document_range, name_of, refusal_to_lsp, source_type_of, to_lsp};
 use crate::{
     config::Config,
     pipeline::{Pipeline, Trips},
@@ -47,19 +46,19 @@ impl Settled {
     }
 }
 
-/// Lints and format-checks the buffer, read in `source_type`'s mode,
-/// against `config`, mapping each finding to a protocol diagnostic in the
+/// Lints and format-checks the buffer of the document at `uri` against
+/// `config`, mapping each finding to a protocol diagnostic in the
 /// buffer's own coordinates. A buffer that does not parse yields
 /// nothing, clearing any stale findings, and one holding syntax its
 /// target rejects yields that refusal alone as an error.
 pub(super) fn diagnostics(
     text: &str,
-    source_type: PySourceType,
+    uri: &Uri,
     encoding: PositionEncoding,
     config: &Config,
 ) -> Vec<LspDiagnostic> {
     let pipeline = Pipeline::with_defaults(config);
-    let Ok(source) = pipeline.read(text, source_type) else {
+    let Some(source) = read(&pipeline, text, uri) else {
         return Vec::new();
     };
     if let Some(refusal) = pipeline.refusal(&source) {
@@ -77,23 +76,26 @@ pub(super) fn diagnostics(
         .collect()
 }
 
-/// Formats the buffer, read in `source_type`'s mode, against `config`,
+/// Formats the buffer of the document at `uri` against `config`,
 /// returning one whole-document edit alongside the rewrite held for a
 /// later settle check. A buffer that is already formatted, does not
 /// parse, or holds syntax its target rejects yields neither.
 pub(super) fn format_buffer(
     original: &str,
-    source_type: PySourceType,
+    uri: &Uri,
     encoding: PositionEncoding,
     config: &Config,
 ) -> Formatted {
-    formatted(
-        original,
-        source_type,
-        encoding,
-        Pipeline::with_defaults(config),
-    )
-    .unwrap_or_default()
+    formatted(original, uri, encoding, Pipeline::with_defaults(config)).unwrap_or_default()
+}
+
+/// Reads `text` under the path of the document at `uri` and in the parse
+/// mode that path implies, the name a rule reads matching the one a run
+/// over the file on disk reads. `None` where `text` does not parse.
+fn read(pipeline: &Pipeline, text: &str, uri: &Uri) -> Option<Source> {
+    pipeline
+        .read_named(text, &name_of(uri), source_type_of(uri))
+        .ok()
 }
 
 /// Returns the edit and held rewrite for a buffer the pipeline
@@ -103,14 +105,12 @@ pub(super) fn format_buffer(
 /// rejected, or the run leaves the text unchanged and settled.
 fn formatted(
     original: &str,
-    source_type: PySourceType,
+    uri: &Uri,
     encoding: PositionEncoding,
     pipeline: Pipeline,
 ) -> Option<Formatted> {
-    let source = pipeline
-        .read(original, source_type)
-        .ok()
-        .filter(|source| pipeline.refusal(source).is_none())?;
+    let source =
+        read(&pipeline, original, uri).filter(|source| pipeline.refusal(source).is_none())?;
     let range = full_document_range(&source, encoding);
     let (settled, _, trips) = pipeline.run(source).ok()?;
     let edits = settled.changed_from(original).map(|new_text| {
@@ -138,14 +138,77 @@ mod tests {
     use ruff_python_ast::PythonVersion;
 
     use super::*;
-    use crate::testing::{BARE_IMPORT_LINT, never_settles, parse, stepping, toggling};
+    use crate::{
+        server::uri,
+        testing::{BARE_IMPORT_LINT, never_settles, parse, stepping, toggling},
+    };
+
+    /// A package export and a binding of the module's own, the shape a
+    /// package `__init__` holds its unread import in.
+    const EXPORT: &str = "from .api import Widget\n\nvalue = 1\n";
+
+    /// A plain module document.
+    fn module() -> Uri {
+        uri("file:///pkg/module.py")
+    }
+
+    /// The buffer `format_buffer` leaves for `text` at `document`.
+    fn formatted_text(text: &str, document: &str) -> String {
+        format_buffer(
+            text,
+            &uri(document),
+            PositionEncoding::Utf16,
+            &Config::default(),
+        )
+        .edits
+        .and_then(|edits| edits.into_iter().next())
+        .map_or_else(|| text.to_owned(), |edit| edit.new_text)
+    }
+
+    #[rstest]
+    #[case::a_package_init("file:///pkg/__init__.py")]
+    #[case::a_package_init_stub("file:///pkg/__init__.pyi")]
+    fn a_package_init_document_keeps_its_export_and_reports_it(#[case] document: &str) {
+        let published = diagnostics(
+            EXPORT,
+            &uri(document),
+            PositionEncoding::Utf16,
+            &Config::default(),
+        );
+
+        let pruned: Vec<_> = published
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == Some(NumberOrString::String("prune-inert-imports".to_owned()))
+            })
+            .collect();
+        assert_matches!(
+            pruned.as_slice(),
+            [LspDiagnostic {
+                severity: Some(DiagnosticSeverity::WARNING),
+                ..
+            }]
+        );
+        assert!(pruned[0].message.starts_with("`Widget` is imported"));
+        assert_eq!(pruned[0].range.start, Position::new(0, 17));
+        assert_eq!(pruned[0].range.end, Position::new(0, 23));
+        assert_eq!(formatted_text(EXPORT, document), EXPORT);
+    }
+
+    #[test]
+    fn a_module_document_drops_its_unread_import() {
+        assert_eq!(
+            formatted_text(EXPORT, "file:///pkg/module.py"),
+            "value = 1\n"
+        );
+    }
 
     #[test]
     fn diagnostics_are_empty_for_clean_source() {
         assert!(
             diagnostics(
                 "x = 1\n",
-                PySourceType::Python,
+                &module(),
                 PositionEncoding::Utf16,
                 &Config::default()
             )
@@ -158,7 +221,7 @@ mod tests {
         assert!(
             diagnostics(
                 "def foo(",
-                PySourceType::Python,
+                &module(),
                 PositionEncoding::Utf16,
                 &Config::default()
             )
@@ -167,10 +230,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case::a_stub(PySourceType::Stub, 1)]
-    #[case::a_module(PySourceType::Python, 0)]
+    #[case::a_stub("file:///pkg/a.pyi", 1)]
+    #[case::a_module("file:///pkg/a.py", 0)]
     fn diagnostics_read_a_buffer_in_its_document_mode(
-        #[case] source_type: PySourceType,
+        #[case] document: &str,
         #[case] refused: usize,
     ) {
         let config = Config {
@@ -180,7 +243,7 @@ mod tests {
 
         let published = diagnostics(
             "def f(x: (y := 1)) -> None: ...\n",
-            source_type,
+            &uri(document),
             PositionEncoding::Utf16,
             &config,
         );
@@ -201,7 +264,7 @@ mod tests {
 
         let published = diagnostics(
             "lazy import os\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &config,
         );
@@ -222,7 +285,7 @@ mod tests {
     fn diagnostics_surface_a_lint_finding_as_a_warning() {
         let published = diagnostics(
             BARE_IMPORT_LINT,
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );
@@ -237,7 +300,7 @@ mod tests {
     fn diagnostics_surface_format_drift_as_information() {
         let published = diagnostics(
             "alpha = 1\nb = 22\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );
@@ -252,7 +315,7 @@ mod tests {
     fn format_buffer_holds_the_settle_report_for_a_settled_rewrite() {
         let formatted = format_buffer(
             "alpha = 1\nb = 22\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );
@@ -269,7 +332,7 @@ mod tests {
     fn format_buffer_replaces_the_whole_document() {
         let edits = format_buffer(
             "alpha = 1\nb = 22\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         )
@@ -318,13 +381,8 @@ mod tests {
 
     #[test]
     fn a_run_landing_back_on_the_buffer_holds_it_for_the_settle_check() {
-        let formatted = formatted(
-            "x = 1\n",
-            PySourceType::Python,
-            PositionEncoding::Utf16,
-            toggling(),
-        )
-        .expect("a run still editing is held");
+        let formatted = formatted("x = 1\n", &module(), PositionEncoding::Utf16, toggling())
+            .expect("a run still editing is held");
 
         assert!(formatted.edits.is_none());
         let settled = formatted.settled.expect("the rewrite is held");
@@ -335,7 +393,7 @@ mod tests {
     fn format_buffer_yields_no_edits_for_a_refused_buffer() {
         let formatted = format_buffer(
             "alpha = 1\nb = 22\n\n\ndef f():\n    lazy import os\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );
@@ -347,7 +405,7 @@ mod tests {
     fn format_buffer_yields_no_edits_for_formatted_source() {
         let formatted = format_buffer(
             "x = 1\n",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );
@@ -359,7 +417,7 @@ mod tests {
     fn format_buffer_yields_no_edits_for_unparseable_source() {
         let formatted = format_buffer(
             "def foo(",
-            PySourceType::Python,
+            &module(),
             PositionEncoding::Utf16,
             &Config::default(),
         );

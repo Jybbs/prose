@@ -113,7 +113,7 @@ fn comprehension_plan<'a>(
     if elements.iter().any(|element| element.is_starred_expr()) {
         return None;
     }
-    match copy_iter(generators, elements) {
+    match copy_iter(ctor, generators, elements) {
         Some(iter) => collapse_plan(ctor, iter),
         None => wrapper.map(|inner| Plan::Rewrap { ctor, inner }),
     }
@@ -124,9 +124,15 @@ fn constructor_of(call: &ExprCall) -> Option<Constructor> {
     Constructor::from_name(call.func.as_name_expr()?.id.as_str())
 }
 
-/// The iterable a copying comprehension walks, or `None` where the
-/// comprehension filters, transforms, chains, or runs async.
-fn copy_iter<'a>(generators: &'a [Comprehension], elements: &[&Expr]) -> Option<&'a Expr> {
+/// The iterable a comprehension building `ctor` copies, or `None` where
+/// the comprehension filters, transforms, chains, or runs async. A dict
+/// built by unpacking pairs copies only an iterable `dict()` walks the
+/// same way, per [`walks_as_pairs`].
+fn copy_iter<'a>(
+    ctor: Constructor,
+    generators: &'a [Comprehension],
+    elements: &[&Expr],
+) -> Option<&'a Expr> {
     let [generator] = generators else {
         return None;
     };
@@ -143,7 +149,26 @@ fn copy_iter<'a>(generators: &'a [Comprehension], elements: &[&Expr]) -> Option<
                     .all(|(target, element)| same(element, target))
         }),
     };
-    copies.then_some(&generator.iter)
+    (copies && (ctor != Constructor::Dict || walks_as_pairs(&generator.iter)))
+        .then_some(&generator.iter)
+}
+
+/// True where `iter` is a list, set, or tuple display or comprehension,
+/// or a generator, none of which builds a mapping. `dict()` copies a
+/// mapping's entries whereas a comprehension unpacks each of its keys,
+/// and over any other iterable `dict()` unpacks each member as the
+/// comprehension does, raising `ValueError` for a member that does not
+/// hold two values.
+fn walks_as_pairs(iter: &Expr) -> bool {
+    matches!(
+        iter,
+        Expr::Generator(_)
+            | Expr::List(_)
+            | Expr::ListComp(_)
+            | Expr::Set(_)
+            | Expr::SetComp(_)
+            | Expr::Tuple(_)
+    )
 }
 
 /// The rewrite `dict`'s sole argument earns.
@@ -206,7 +231,7 @@ fn pair_comprehension_plan<'a>(
     elt: &'a Expr,
 ) -> Option<Plan<'a>> {
     let pair = pair(elt)?;
-    match copy_iter(generators, &[elt]) {
+    match copy_iter(Constructor::Dict, generators, &[elt]) {
         Some(iter) => collapse_plan(Constructor::Dict, iter),
         None => Some(Plan::Pairs {
             inner,

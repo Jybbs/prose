@@ -1,7 +1,7 @@
 ---
-source: crate/tests/integration.rs
+source: crate/../tests/rust/integration.rs
 expression: snapshot
-input_file: crate/tests/fixtures/simplify_comprehensions/dict_comprehension_within_dict_call/input.py
+input_file: tests/rust/fixtures/simplify_comprehensions/dict_comprehension_within_dict_call/input.py
 ---
-def index(rows):
-    return dict(rows)
+def index(lines):
+    return dict([line.split("=") for line in lines])

@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "Pair Unpacking Over a Name Keeps Its Comprehension"
+
+description = '''
+`{key: value for key, value in rows}` unpacks each member of `rows` into a key and a value, whereas `dict(rows)` copies the entries of a mapping `rows` whole. With `rows = {"ab": 7}` the comprehension builds `{"a": "b"}` and `dict(rows)` builds `{"ab": 7}`, and with `rows = {"a": 7}` only the comprehension raises `ValueError`. **The bare comprehension stays as written, and each `dict()` call around the same unpacking becomes that comprehension**, since a plain name may hold a mapping.
+'''

@@ -1,9 +1,10 @@
 //! Converts printf-style `%` interpolation and `str.format()` calls to
 //! f-strings, holding every template whose two forms would not render
-//! alike, every value a replacement field cannot carry, every construct
-//! carrying a comment, and every rewrite whose rows run past the budget
-//! once every rewrite on them lands and `strip-stranded-padding` clears
-//! their padding.
+//! alike, every template that would reorder, repeat, or drop an
+//! effectful value, every value a replacement field cannot carry, every
+//! construct carrying a comment, and every rewrite whose rows run past
+//! the budget once every rewrite on them lands and
+//! `strip-stranded-padding` clears their padding.
 
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{AnyNodeRef, Expr, PythonVersion};
@@ -13,6 +14,7 @@ use crate::{
     config::Config,
     primitives::{
         edit::{narrowed_replacement, padded, singleton_groups},
+        effect::value_is_effectful,
         fracture::outermost,
         inline::rows_within,
         padding::Stranding,
@@ -122,6 +124,20 @@ impl PreferFstring {
     }
 }
 
+/// True where the f-string evaluates `values` in the order the original
+/// expression does, or where none of them is effectful. `values` lists
+/// the values in the original's evaluation order, and `reads` gives the
+/// index of the value each replacement field reads, in field order. A
+/// value read again after its first read keeps the place of that first
+/// read.
+fn evaluates_in_order(values: &[&Expr], reads: &[usize]) -> bool {
+    let mut reached = 0;
+    reads.iter().all(|&index| {
+        reached += usize::from(index == reached);
+        index < reached
+    }) || !values.iter().any(|value| value_is_effectful(value))
+}
+
 impl Rule for PreferFstring {
     fn apply(&self, source: &Source) -> Vec<Vec<Edit>> {
         let rewrites = self.rewrites(source);
@@ -225,6 +241,42 @@ mod tests {
     fn a_target_below_the_floor_holds_every_template(#[case] version: Option<PythonVersion>) {
         let source = parse("x = \"%s\" % (a,)\n");
         assert!(rule(version).apply(&source).is_empty());
+    }
+
+    #[rstest]
+    #[case::a_call_reordering_its_arguments("x = \"{1}{0}\".format(next(it), next(it))\n")]
+    #[case::a_mapping_read_out_of_order(
+        "x = \"%(b)s%(a)s\" % {\"a\": next(it), \"b\": next(it)}\n"
+    )]
+    #[case::a_call_reading_an_effectful_argument_twice("x = \"{0}{0}\".format(next(it))\n")]
+    #[case::a_call_dropping_an_effectful_argument("x = \"{0}\".format(a, next(it))\n")]
+    fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
+        assert_eq!(run(src), src);
+    }
+
+    #[rstest]
+    #[case::a_call_in_order("x = \"{}={}\".format(key, value)\n", "x = f\"{key}={value}\"\n")]
+    #[case::a_mapping_in_order(
+        "x = \"%(k)s=%(v)s\" % {\"k\": key, \"v\": value}\n",
+        "x = f\"{key}={value}\"\n"
+    )]
+    #[case::a_call_reordering_inert_arguments(
+        "x = \"{1}{0}\".format(key, value)\n",
+        "x = f\"{value}{key}\"\n"
+    )]
+    #[case::a_mapping_reordering_inert_entries(
+        "x = \"%(b)s%(a)s\" % {\"a\": key, \"b\": value}\n",
+        "x = f\"{value}{key}\"\n"
+    )]
+    #[case::effects_in_order_past_a_repeated_inert_read(
+        "x = \"{0}{1}{0}{2}\".format(key, next(it), next(it))\n",
+        "x = f\"{key}{next(it)}{key}{next(it)}\"\n"
+    )]
+    fn a_template_keeping_every_effect_in_place_converts(
+        #[case] src: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(run(src), expected);
     }
 
     #[test]

@@ -3,8 +3,11 @@
 //! input unchanged. `set([x for x in xs])` reaches `set(xs)`, `dict()`
 //! reaches `{}`, and `tuple([1])` reaches `(1,)`. An empty sequence
 //! reaches `set()` rather than a brace form, because `{}` names an empty
-//! dict. A constructor name the module binds itself leaves every call to
-//! it alone. The walk reads expressions in source order, so an enclosing
+//! dict. A dict comprehension unpacking pairs collapses only over a
+//! list, set, or tuple display or comprehension, or a generator, none
+//! of which `dict()` copies as a mapping. A constructor name the module
+//! binds itself leaves every call to it alone. The walk reads
+//! expressions in source order, so an enclosing
 //! rewrite is recorded first and a nested candidate whose edits
 //! overlap it is dropped.
 

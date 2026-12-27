@@ -23,7 +23,7 @@ The `%` operator has semantics a replacement field does not reproduce, so these 
 3. A `%c`, because it maps an ordinal.
 4. A width or precision on `%s`, since the width renders `None` where `{:8}` raises and the precision cuts the rendered text where `{:.3}` measures the value itself.
 
-An argument no field reads keeps the whole call as written, because removing it would remove its evaluation. An argument two fields read keeps the call whenever evaluating it runs code, since the call evaluates it once where the fields would evaluate it twice.
+An argument no field reads keeps the whole call as written, because removing it would remove its evaluation. An argument two fields read keeps the call whenever evaluating it runs code, since the call evaluates it once where the fields would evaluate it twice. Fields reading their values out of the order the call or the mapping evaluates them keep the template too whenever any of those values runs code, so `"{1}{0}".format(next(it), next(it))` and `"%(b)s%(a)s" % {"a": next(it), "b": next(it)}` stay as written, because the f-string would evaluate the second `next(it)` first.
 
 <Fixture rule="prefer_fstring" case="a_repeated_effectful_argument_holds" />
 
