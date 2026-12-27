@@ -50,6 +50,7 @@ def test_rebake_leaves_the_head_a_build_of_its_own(
         (".mise/lib/corpus.bash", "parent", "changes the bake itself"),
         (".mise/lib/delta.bash", "parent", "changes the bake itself"),
         (".mise/tasks/rust/bake", "parent", "changes the bake itself"),
+        ("corpus/src/bin/record.rs", "parent", "changes the bake itself"),
         (None, "none", "no stage was restored")
     ]
 )
@@ -91,6 +92,7 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
         (None, ".mise/lib/corpus.bash", "differ in .mise/lib/corpus.bash"),
         (None, "Cargo.lock", "differ in Cargo.lock"),
         (None, "Cargo.toml", "differ in Cargo.toml"),
+        (None, "corpus/src/bin/record.rs", "differ in corpus/src/bin/record.rs"),
         (None, "crate/Cargo.toml", "differ in crate/Cargo.toml"),
         (None, "crate/src/formatter", "differ in crate/src/formatter"),
         ("0" * 40, "README.md", "cannot be fetched")

@@ -188,9 +188,16 @@ const shadowOver = (color: string, left: number): string =>
   `box-shadow: -${left}px 36px currentColor; color: ${color}; font-size: 20px; left: ${left}px; ` +
   'line-height: 1.4; margin: 0; position: fixed; top: 8px">Label</p>'
 
-// Fixed texts the audit reads in one capture of the viewport, each failing at
-// a ratio that capture misses without the text's own.
-const PINNED = [
+// A gray fixed text at 4.44:1 whose right side a passing fixed text covers, on
+// a ground the gray would hold 1.9:1 against.
+const COVERED =
+  '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; ' +
+  'left: 0; position: fixed; top: 0">Text that runs under another</p>' +
+  '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
+  'left: 80px; position: fixed; top: 0">Text that covers the first</p>'
+// Texts the audit reads in a batch with others, each failing at a ratio that
+// one capture hiding every text of the batch misses.
+const BATCHED = [
   {
     // Two white shadows at 40% over a black one, either alone restoring the
     // #666 ground the text holds 5.74:1 against and both together lightening it.
@@ -217,18 +224,7 @@ const PINNED = [
       'position: fixed; top: 0">Text apart from the first</p>',
     name: 'a fixed text whose line box opens inside a pixel'
   },
-  {
-    // A gray fixed text at 4.44:1 whose right side a passing fixed text covers,
-    // on a ground the gray would hold 1.9:1 against, which one capture hiding
-    // both texts also hides.
-    expected: '#under at 4.44:1',
-    html:
-      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; ' +
-      'left: 0; position: fixed; top: 0">Text that runs under another</p>' +
-      '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
-      'left: 80px; position: fixed; top: 0">Text that covers the first</p>',
-    name: 'a fixed text another covers'
-  },
+  { expected: '#under at 4.44:1', html: COVERED, name: 'a fixed text another covers' },
   {
     expected: '#under at 1.09:1',
     html:
@@ -289,6 +285,17 @@ const PINNED = [
       'top: 8px">Label</p>' +
       WHITE_TEXT,
     name: 'a fixed text over an outer shadow in its color'
+  },
+  {
+    // A black text that changes no pixel of its black ground, whose line box
+    // ends 0.4px into the pixel column the first glyph of a passing text inks.
+    expected: '#under at 0.00:1',
+    html:
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; text-align: right; top: 0; width: 40.4px">Text</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 40.4px; margin: 0; ' +
+      'position: absolute; top: 0">\u2588 beside the first</p>',
+    name: 'a text ending inside the pixel column the next text inks'
   }
 ]
 
@@ -374,7 +381,7 @@ describe('the pixel fallback', () => {
     }
   })
 
-  it.concurrent.for(shardOf(PINNED, SHARE))(
+  it.concurrent.for(shardOf(BATCHED, SHARE))(
     'reads $name at the ratio its own capture holds',
     async ({ expected, html }, { expect }) => {
       const page = await (await contexts.light).newPage()
@@ -388,4 +395,21 @@ describe('the pixel fallback', () => {
       }
     }
   )
+
+  it('reads two fixed texts from one capture as drawn and one hiding each', async () => {
+    const page = await (await contexts.light).newPage()
+    try {
+      await page.setContent(`<main>${COVERED}</main>`)
+      const capture = page.screenshot.bind(page)
+      let captures = 0
+      page.screenshot = options => {
+        captures++
+        return capture(options)
+      }
+      await audit(page, { runOnly: ['color-contrast'] })
+      expect(captures).toBe(3)
+    } finally {
+      await page.close()
+    }
+  })
 })

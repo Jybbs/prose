@@ -221,18 +221,17 @@ async function underInk({
 }
 
 // Decodes the captures in the page and returns, for each batched item, the
-// distinct colors the bare capture holds at pixels the drawn capture differs on
-// inside its text line boxes, or `null` where a partial capture `within` lists
-// for the item differs from the bare one there.
+// distinct colors the bare capture `hidden` names holds at the pixels the drawn
+// capture differs on inside the item's text line boxes. An item returns `null`
+// where such a pixel also lies in a line box of another item the same bare
+// capture hides, since the ink of either text may have changed it.
 async function underInkBatch({
   bare,
   groups,
-  partial,
   shown
 }: {
-  bare: string
-  groups: { lines: LineBox[]; within: number[] }[]
-  partial: string[]
+  bare: string[]
+  groups: { hidden: number; lines: LineBox[] }[]
   shown: string
 }): Promise<([string, string][] | null)[]> {
   const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
@@ -242,20 +241,36 @@ async function underInkBatch({
     context.drawImage(bitmap, 0, 0)
     return context.getImageData(0, 0, bitmap.width, bitmap.height)
   }
-  const [ground, drawn, ...parts] = await Promise.all([decode(bare), decode(shown), ...partial.map(decode)])
-  const differs = (image: ImageData, at: number): boolean =>
-    ground.data.subarray(at, at + 3).some((channel, index) => channel !== image.data[at + index])
-  return groups.map(({ lines, within }) => {
+  const [drawn, ...grounds] = await Promise.all([decode(shown), ...bare.map(decode)])
+  const inked = (ground: ImageData, pixel: number): boolean =>
+    ground.data.subarray(pixel, pixel + 3).some((channel, index) => channel !== drawn.data[pixel + index])
+  const boxes = groups.map(({ lines }, at) =>
+    lines.map(({ height, width, x, y }) => ({
+      at,
+      bottom: Math.min(drawn.height, Math.ceil(y + height)),
+      left: Math.max(0, Math.floor(x)),
+      right: Math.min(drawn.width, Math.ceil(x + width)),
+      top: Math.max(0, Math.floor(y))
+    }))
+  )
+  const together = Map.groupBy(boxes.flat(), box => groups[box.at]!.hidden)
+  return groups.map(({ hidden }, at) => {
+    const ground = grounds[hidden]!
+    const neighbors = together.get(hidden)!.filter(box => box.at !== at)
     const colors = new Map<string, [string, string]>()
-    for (const { height, width, x, y } of lines) {
-      const bottom = Math.min(ground.height, Math.ceil(y + height))
-      const right = Math.min(ground.width, Math.ceil(x + width))
-      for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
-        for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
-          const at = (row * ground.width + column) * 4
-          if (within.some(part => differs(parts[part]!, at))) return null
-          if (!differs(drawn, at)) continue
-          const shade = color(ground, at)
+    for (const { bottom, left, right, top } of boxes[at]!) {
+      const beside = neighbors.filter(
+        box => box.left < right && left < box.right && box.top < bottom && top < box.bottom
+      )
+      for (let row = top; row < bottom; row++) {
+        for (let column = left; column < right; column++) {
+          const pixel = (row * ground.width + column) * 4
+          if (!inked(ground, pixel)) continue
+          const contested = beside.some(
+            box => box.left <= column && column < box.right && box.top <= row && row < box.bottom
+          )
+          if (contested) return null
+          const shade = color(ground, pixel)
           colors.set(shade, [shade, shade])
         }
       }
@@ -342,16 +357,16 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
   )
 }
 
-// Captures one tight clipped band of the frame once as drawn, once with every
-// element in `batch` transparent, and once with each of `parts` transparent,
-// returning the `Ground` of each item whose lines every part holding it leaves
-// as the whole batch does.
+// Captures one tight clipped band of the frame once as drawn and once for each
+// of `parts` with the text of every element in the part transparent, returning
+// the `Ground` of each item no other item of its part shares an inked pixel
+// with.
 async function captureBand(
   page: Page,
-  batch: GroundProbe[],
-  { fullPage, height, width }: Frame,
-  parts: GroundProbe[][] = []
+  parts: GroundProbe[][],
+  { fullPage, height, width }: Frame
 ): Promise<Map<number, Ground>> {
+  const batch = parts.flat()
   const allBoxes = batch.flatMap(item => item.lines)
   const minX = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
   const minY = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.y))))
@@ -374,13 +389,11 @@ async function captureBand(
     return png
   }
   const shown = await captured()
-  const bare = await transparent(batch)
-  const partial = await Array.fromAsync(parts, transparent)
-  const groups = batch.map(item => ({
-    lines: item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })),
-    within: parts.flatMap((part, at) => (part.includes(item) ? [at] : []))
-  }))
-  const pixels = await page.evaluate(underInkBatch, { bare, groups, partial, shown })
+  const bare = await Array.fromAsync(parts, transparent)
+  const groups = parts.flatMap((part, hidden) =>
+    part.map(item => ({ hidden, lines: item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })) }))
+  )
+  const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
   return new Map(
     batch.flatMap((item, at) => {
       const held = pixels[at]
@@ -426,14 +439,14 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   const pinned = items.filter(item => item.batchable && item.pinned)
   if (pinned.length >= 2) {
     const alone = pinned.map(item => [item])
-    for (const [at, ground] of await captureBand(page, pinned, view, alone)) grounds.set(at, ground)
+    for (const [at, ground] of await captureBand(page, alone, view)) grounds.set(at, ground)
   }
   const opaque = items.filter(item => item.batchable && !item.pinned)
   if (opaque.length >= 2) {
     const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
     const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
     if (maxY - minY <= MAX_FULL_PAGE_HEIGHT) {
-      for (const [at, ground] of await captureBand(page, opaque, doc)) {
+      for (const [at, ground] of await captureBand(page, [opaque], doc)) {
         grounds.set(at, ground)
       }
     } else {
@@ -449,7 +462,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
       }
       for (const batch of tiles.values()) {
         if (batch.length < 2) continue
-        for (const [at, ground] of await captureBand(page, batch, doc)) {
+        for (const [at, ground] of await captureBand(page, [batch], doc)) {
           grounds.set(at, ground)
         }
       }

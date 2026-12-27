@@ -1,9 +1,9 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE description = "Serve a pull request its baked delta baseline, or bake one in place when the restored stage is stale"
 
-bake_scripts=(.mise/lib/{corpus,delta}.bash .mise/tasks/rust/bake)
+bake_code=(.mise/lib/{corpus,delta}.bash .mise/tasks/rust/bake corpus/src/bin/record.rs)
 bake_inputs=(
-  .mise/config.toml "${bake_scripts[@]}"
+  .mise/config.toml "${bake_code[@]}"
   Cargo.lock Cargo.toml crate/Cargo.toml crate/src
 )
 parent="${PARENT:?}"
@@ -22,7 +22,7 @@ stale_reason() {
     echo "no stage was restored from the cache"
     return
   }
-  files=$(changed "$parent" HEAD -- "${bake_scripts[@]}") || {
+  files=$(changed "$parent" HEAD -- "${bake_code[@]}") || {
     echo "$parent and HEAD cannot be compared"
     return
   }
