@@ -331,6 +331,16 @@ const BATCHED = [
     name: 'a text covering the ink of another on a ground its own color'
   }
 ]
+// A black text running 10px past the right border of its 30px element onto a
+// #333 ground, whose line box a passing text meets, the two read in one batch.
+const OVERFLOWING =
+  '<div style="background: #333; height: 120px; left: 40px; position: absolute; top: 0; width: 8px"></div>' +
+  '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; left: 0; ' +
+  'margin: 0; position: absolute; top: 0; white-space: nowrap; width: 30px">Text that runs past its box' +
+  '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+  '<rect fill="#000" height="8" width="8" x="40"/></svg></p>' +
+  '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 55px; margin: 0; ' +
+  'position: absolute; top: 0">Text over the end of the first</p>'
 
 let browser: Browser
 let contexts: Record<Scheme, Promise<BrowserContext>>
@@ -428,6 +438,18 @@ describe('the pixel fallback', () => {
       }
     }
   )
+
+  it('reads a batched text past its element from a capture of its whole line', async () => {
+    const page = await (await contexts.light).newPage()
+    try {
+      await page.setContent(`<main>${OVERFLOWING}</main>`)
+      await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual([
+        { id: 'color-contrast', targets: ['#under at 1.66:1'] }
+      ])
+    } finally {
+      await page.close()
+    }
+  })
 
   it('reads two fixed texts from one capture as drawn and one hiding each', async () => {
     const page = await (await contexts.light).newPage()

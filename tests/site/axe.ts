@@ -107,9 +107,10 @@ async function groundOf(element: Locator): Promise<Ground> {
     const style = getComputedStyle(node)
     const frame = node.getBoundingClientRect()
     // Playwright's `enclosingIntRect` starts an element capture at the pixel
-    // `Math.floor` gives for each edge plus 0.001, which the lines start from.
-    const left = Math.floor(frame.x + 0.001)
-    const top = Math.floor(frame.y + 0.001)
+    // `Math.floor` gives for each edge in document coordinates plus 0.001, and
+    // the lines start from that pixel with the page's scroll offset taken off.
+    const left = Math.floor(frame.x + scrollX + 0.001) - scrollX
+    const top = Math.floor(frame.y + scrollY + 0.001) - scrollY
     const range = document.createRange()
     const measure = new OffscreenCanvas(1, 1).getContext('2d')!
     const texts = [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
@@ -406,6 +407,18 @@ async function captureBand(
   )
 }
 
+// Reads `batch` from one band capture hiding every text in it, then reads each
+// text whose line boxes share a pixel with another's from a band capture hiding
+// it alone, so every text is read over its whole line boxes, past its element's
+// border included.
+async function captureBatch(page: Page, batch: GroundProbe[], frame: Frame): Promise<Map<number, Ground>> {
+  const grounds = await captureBand(page, [batch], frame)
+  const crossed = batch.filter(item => !grounds.has(item.at))
+  if (crossed.length === 0) return grounds
+  const parts = crossed.map(item => [item])
+  return new Map([...grounds, ...(await captureBand(page, parts, frame))])
+}
+
 // Runs `axe-core` over the page, or over the elements the Playwright selector
 // `scope` matches, limited to the rules `runOnly` names where it names any. A
 // text whose contrast `axe-core` leaves unresolved, a glyph `aria-hidden` hides
@@ -450,9 +463,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
     const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
     if (maxY - minY <= MAX_FULL_PAGE_HEIGHT) {
-      for (const [at, ground] of await captureBand(page, [opaque], doc)) {
-        grounds.set(at, ground)
-      }
+      for (const [at, ground] of await captureBatch(page, opaque, doc)) grounds.set(at, ground)
     } else {
       const tiles = new Map<number, GroundProbe[]>()
       for (const item of opaque) {
@@ -466,9 +477,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
       }
       for (const batch of tiles.values()) {
         if (batch.length < 2) continue
-        for (const [at, ground] of await captureBand(page, [batch], doc)) {
-          grounds.set(at, ground)
-        }
+        for (const [at, ground] of await captureBatch(page, batch, doc)) grounds.set(at, ground)
       }
     }
   }
