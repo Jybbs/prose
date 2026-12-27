@@ -7,9 +7,8 @@ use tempfile::tempdir;
 
 use crate::{
     ALIGNS, CHECK_JSON, COLLAPSING_DICT, LINT_ONLY, TWO_CODE_CELLS, UNALIGNED, assert_stderr_has,
-    assert_stdout_has, fixture, project, prose, prose_isolated, prose_with_cache, rewrite_fixture,
-    run_fixture, sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by,
-    write_pyproject,
+    assert_stdout_has, fixture, prose, prose_isolated, prose_with_cache, run_fixture,
+    sibling_projects, stderr_utf8, stdout_utf8, summary_line, warmed_by, write_pyproject,
 };
 
 /// How long a run waiting on a held lock may take before the test kills it.
@@ -502,6 +501,8 @@ fn a_warm_rewrite_that_stores_no_entry_is_still_marked() {
 #[cfg(unix)]
 #[test]
 fn a_run_after_a_killed_one_formats_the_rest_and_holds_the_entry_cap() {
+    use crate::{project, rewrite_fixture};
+
     let source = format!("{UNALIGNED}y = 3\n");
     let (_, formatted) = rewrite_fixture("m.py", &source, &["format"]);
     let dir = project("[tool.prose.cache]\nmax-entries = 2\n");

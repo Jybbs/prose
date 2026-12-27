@@ -9,7 +9,18 @@ use std::{
 };
 
 #[cfg(unix)]
-use rustix::fs::{self, AtFlags, Mode, OFlags};
+use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
+
+use super::sizes::Stat;
+
+/// What a listing carries beside a child's name, which is its inode.
+#[cfg(unix)]
+pub(super) type Listed = u64;
+
+/// What a listing carries beside a child's name, which is its metadata
+/// where it is a regular file.
+#[cfg(not(unix))]
+pub(super) type Listed = Option<Stat>;
 
 /// What a cache file is opened to do.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -79,12 +90,12 @@ impl Directory {
     }
 
     pub(super) fn names(&self) -> io::Result<Vec<String>> {
-        Ok(self.stamped()?.into_iter().map(|(name, _)| name).collect())
+        Ok(self.listed()?.into_iter().map(|(name, _)| name).collect())
     }
 
-    /// Lists each child's name beside the [`stamp`] the listing itself
-    /// carries, opening no child.
-    pub(super) fn stamped(&self) -> io::Result<Vec<(String, u64)>> {
+    /// Lists each child's name beside what the listing itself carries,
+    /// opening no child.
+    pub(super) fn listed(&self) -> io::Result<Vec<(String, Listed)>> {
         #[cfg(unix)]
         {
             let mut children = Vec::new();
@@ -104,10 +115,22 @@ impl Directory {
                 .map(|entry| {
                     let entry = entry?;
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    Ok((name, stamp(&entry.metadata()?)))
+                    let meta = entry.metadata()?;
+                    let regular = meta.is_file() && !linked(&meta);
+                    Ok((name, regular.then(|| meta.try_into()).transpose()?))
                 })
                 .collect()
         }
+    }
+
+    /// Reads the metadata of the file under `name`, failing where it is
+    /// not a regular file with a single link. On Unix the read opens no
+    /// file.
+    pub(super) fn stat(&self, name: &str) -> io::Result<Stat> {
+        #[cfg(unix)]
+        return regular(fs::statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW)?);
+        #[cfg(not(unix))]
+        Stat::of(&self.file(name)?)
     }
 
     pub(super) fn file(&self, name: &str) -> io::Result<File> {
@@ -163,9 +186,14 @@ impl Directory {
                 .open(self.path.join(name))
                 .map_err(|error| named(&self.path.join(name), error))?
         };
-        let meta = file.metadata()?;
-        if !meta.is_file() || linked(&meta) {
-            return Err(io::Error::other("expected a regular cache file"));
+        #[cfg(unix)]
+        regular(fs::fstat(&file)?)?;
+        #[cfg(not(unix))]
+        {
+            let meta = file.metadata()?;
+            if !meta.is_file() || linked(&meta) {
+                return Err(io::Error::other("expected a regular cache file"));
+            }
         }
         #[cfg(windows)]
         if winapi_util::file::information(&file)?.number_of_links() != 1 {
@@ -243,14 +271,9 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC)
     .union(OFlags::NOFOLLOW);
 
+/// True where `meta` is a symbolic link's or, on Windows, any other
+/// reparse point's.
 fn linked(meta: &Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.is_file() && meta.nlink() != 1 {
-            return true;
-        }
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -279,14 +302,15 @@ pub(super) fn named(path: &Path, error: impl Into<io::Error>) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
-/// The number that tells a file apart from one renamed over it, which a
-/// directory listing carries beside the name. It is the inode on Unix and
-/// the length elsewhere.
-pub(super) fn stamp(meta: &Metadata) -> u64 {
-    #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::ino(meta);
-    #[cfg(not(unix))]
-    meta.len()
+/// Converts the metadata of a regular file with a single link, failing
+/// for any other.
+#[cfg(unix)]
+fn regular(stat: fs::Stat) -> io::Result<Stat> {
+    if FileType::from_raw_mode(stat.st_mode).is_file() && stat.st_nlink == 1 {
+        Ok(stat.into())
+    } else {
+        Err(io::Error::other("expected a regular cache file"))
+    }
 }
 
 /// A fresh sidecar name for a write that lands at `name`.
@@ -298,6 +322,15 @@ fn temporary(name: &str) -> String {
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    use std::time::{Duration, SystemTime};
+
+    #[cfg(unix)]
+    use rstest::rstest;
+
+    #[cfg(unix)]
+    use crate::cache::sizes::Size;
 
     #[test]
     fn a_failed_operation_names_the_path() {
@@ -312,6 +345,30 @@ mod tests {
             let path = tmp.path().join(name).display().to_string();
             assert!(error.to_string().contains(&path), "{error}");
         }
+    }
+
+    /// Dates a file on either side of 1970, where a time is a negative
+    /// count of seconds beside a positive count of nanoseconds.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::after_1970(SystemTime::UNIX_EPOCH + Duration::from_millis(1_500))]
+    #[case::before_1970(SystemTime::UNIX_EPOCH - Duration::from_millis(1_500))]
+    fn a_stat_gives_what_an_open_file_does(#[case] modified: SystemTime) {
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = tempfile::tempdir().expect("temporary directory");
+        let dir = Directory::open(tmp.path().to_owned()).expect("cache");
+        let mut file = dir.create("entry").expect("creates");
+        file.write_all(&[0; 5_000]).expect("writes");
+        file.set_modified(modified).expect("dates");
+
+        let stat = dir.stat("entry").expect("stats");
+
+        let meta = file.metadata().expect("metadata");
+        assert_eq!(stat.modified, modified);
+        assert_eq!(stat.allocated, meta.blocks() * 512);
+        assert_eq!(stat.bytes(), stat.allocated.max(8_192));
+        assert_eq!(Size::of(&stat).inode, meta.ino());
     }
 
     #[test]
