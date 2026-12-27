@@ -7,9 +7,8 @@
 //! list, set, or tuple display or comprehension, or a generator, none
 //! of which `dict()` copies as a mapping. A constructor name the module
 //! binds itself leaves every call to it alone. The walk reads
-//! expressions in source order, so an enclosing
-//! rewrite is recorded first and a nested candidate whose edits
-//! overlap it is dropped.
+//! expressions in source order, so an enclosing rewrite is recorded
+//! first and a nested candidate whose edits overlap it is dropped.
 
 use ruff_diagnostics::Edit;
 use ruff_text_size::{Ranged, TextRange};
@@ -73,4 +72,44 @@ impl Rule for SimplifyComprehensions {
 /// True when `range` shares at least one byte with a recorded range.
 fn overlaps(claimed: &[TextRange], range: TextRange) -> bool {
     claimed.iter().any(|held| held.ordering(range).is_eq())
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+    use crate::testing::{applied_text, parse};
+
+    #[rstest]
+    #[case::a_repeated_name("{x: x for x, x in [(1, 2)]}")]
+    #[case::a_nested_target("{k: (a, b) for k, (a, b) in [(1, [2, 3])]}")]
+    #[case::an_attribute("{obj.k: v for obj.k, v in [(1, 2)]}")]
+    #[case::a_mapping_literal("{k: v for k, v in {\"ab\": 7}}")]
+    #[case::a_mapping_call("{k: v for k, v in get_rows()}")]
+    fn unpacking_that_changes_the_result_stays(#[case] expression: &str) {
+        let source = parse(&format!("x = {expression}\n"));
+        assert!(SimplifyComprehensions.apply(&source).is_empty());
+    }
+
+    #[rstest]
+    #[case("[(k, v) for k, v in rows]")]
+    #[case("{(k, v) for k, v in rows}")]
+    #[case("dict = custom\nx = dict([(k, v) for k, v in rows])")]
+    fn collecting_pairs_keeps_the_unpacking(#[case] expression: &str) {
+        let source = parse(&format!("{expression}\n"));
+        assert!(SimplifyComprehensions.apply(&source).is_empty());
+    }
+
+    #[rstest]
+    #[case::a_literal("dict([(1, \"one\")])", "{1: \"one\"}")]
+    #[case::a_repeated_name("dict((x, x) for x, x in [(1, 2)])", "{x: x for x, x in [(1, 2)]}")]
+    fn a_dict_call_keeps_the_values_each_pair_supplies(
+        #[case] expression: &str,
+        #[case] expected: &str,
+    ) {
+        let source = parse(&format!("x = {expression}\n"));
+        let edits = SimplifyComprehensions.apply(&source).concat();
+        assert_eq!(applied_text(&source, edits), format!("x = {expected}\n"));
+    }
 }

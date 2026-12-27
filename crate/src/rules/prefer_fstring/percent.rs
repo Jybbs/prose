@@ -8,7 +8,6 @@ use ruff_python_stdlib::identifiers::is_identifier;
 use rustc_hash::FxHashMap;
 
 use crate::{
-    primitives::effect::value_is_effectful,
     rules::prefer_fstring::{
         evaluates_in_order,
         field::{Placement, field_text},
@@ -78,26 +77,17 @@ fn bind<'src>(
 }
 
 /// Binds each spec to the entry its mapping key names, `None` unless
-/// the keys and the entries pair one to one under identifier-shaped
-/// string keys. A key two specs read declines an effectful value, and
-/// specs reading effectful entries out of the dict's order decline.
+/// every entry has a distinct identifier key and the fields preserve
+/// evaluation order.
 fn bind_dict<'src>(
     source: &'src Source,
     specs: &[&CFormatSpec],
     dict: &ExprDict,
 ) -> Option<Vec<Cow<'src, str>>> {
     let mut entries: FxHashMap<&str, usize> = FxHashMap::default();
-    for (index, DictItem { key, value }) in dict.items.iter().enumerate() {
+    for (index, DictItem { key, .. }) in dict.items.iter().enumerate() {
         let name = key.as_ref()?.as_string_literal_expr()?.value.to_str();
-        let reads = specs
-            .iter()
-            .filter(|spec| spec.mapping_key.as_deref() == Some(name))
-            .count();
-        if !is_identifier(name)
-            || reads == 0
-            || (reads > 1 && value_is_effectful(value))
-            || entries.insert(name, index).is_some()
-        {
+        if !is_identifier(name) || entries.insert(name, index).is_some() {
             return None;
         }
     }

@@ -8,27 +8,27 @@ use ruff_python_literal::format::{
 };
 
 use crate::{
-    primitives::effect::value_is_effectful,
     rules::prefer_fstring::{
         evaluates_in_order,
         field::{Placement, field_text},
         literal::{Template, escape_braces},
+        simple,
     },
     source::Source,
 };
 
-/// One argument the call passes, alongside how many fields have read
-/// it.
+/// One argument the call passes.
 struct Argument<'src> {
     name: Option<&'src str>,
-    reads: usize,
     value: &'src Expr,
 }
 
 /// The call's arguments in source order, positional before keyword,
-/// holding the auto-numbering cursor, whether any field has named an
+/// holding whether any field has read an attribute or an index off its
+/// argument, the auto-numbering cursor, whether any field has named an
 /// explicit index, and the index of the argument each field has read.
 struct Arguments<'src> {
+    accessed: bool,
     auto: usize,
     manual: bool,
     reads: Vec<usize>,
@@ -43,22 +43,16 @@ impl<'src> Arguments<'src> {
             .arguments
             .args
             .iter()
-            .map(|value| {
-                Some(Argument {
-                    name: None,
-                    reads: 0,
-                    value,
-                })
-            })
+            .map(|value| Some(Argument { name: None, value }))
             .chain(call.arguments.keywords.iter().map(|keyword| {
                 Some(Argument {
                     name: Some(keyword.arg.as_ref()?.as_str()),
-                    reads: 0,
                     value: &keyword.value,
                 })
             }))
             .collect::<Option<Vec<_>>>()?;
         (!slots.is_empty()).then_some(Self {
+            accessed: false,
             auto: 0,
             manual: false,
             reads: Vec::new(),
@@ -70,15 +64,16 @@ impl<'src> Arguments<'src> {
     /// fields evaluate the arguments in the call's order.
     fn read_whole_in_order(&self) -> bool {
         let values: Vec<&Expr> = self.slots.iter().map(|slot| slot.value).collect();
-        self.slots.iter().all(|slot| slot.reads > 0) && evaluates_in_order(&values, &self.reads)
+        evaluates_in_order(&values, &self.reads)
     }
 
-    /// The argument `field` names, counting the read. `None` covers a
+    /// The argument `field` names, recording the read. `None` covers a
     /// field naming no argument, a numbered field reaching a keyword
-    /// argument, and a template mixing automatic numbering with
-    /// explicit indices, which `str.format` rejects.
-    fn slot(&mut self, field: &FieldType) -> Option<&Argument<'src>> {
-        let index = match field {
+    /// argument, a template mixing automatic numbering with explicit
+    /// indices, which `str.format` rejects, and an argument past an
+    /// earlier field's lookup that is no name or literal.
+    fn slot(&mut self, field: &FieldName) -> Option<&Argument<'src>> {
+        let index = match &field.field_type {
             FieldType::Auto => {
                 self.auto += 1;
                 self.auto - 1
@@ -95,11 +90,16 @@ impl<'src> Arguments<'src> {
         if self.manual && self.auto > 0 {
             return None;
         }
-        let slot = self.slots.get_mut(index)?;
-        if slot.name.is_some() && matches!(field, FieldType::Auto | FieldType::Index(_)) {
+        let slot = self.slots.get(index)?;
+        if slot.name.is_some() && matches!(field.field_type, FieldType::Auto | FieldType::Index(_))
+        {
             return None;
         }
-        slot.reads += 1;
+        // `str.format` evaluates every argument before any field's lookup.
+        if self.accessed && !simple(slot.value) {
+            return None;
+        }
+        self.accessed |= !field.parts.is_empty();
         self.reads.push(index);
         Some(slot)
     }
@@ -160,18 +160,14 @@ pub(super) fn rewritten(source: &Source, call: &ExprCall) -> Option<String> {
 }
 
 /// The value text and trailing accessors the field named `field_name`
-/// renders, `None` wherever the rewrite would not render alike. A
-/// string index and a repeated effectful argument both decline.
+/// renders, `None` wherever the rewrite would not render alike.
 fn rendered<'src>(
     source: &'src Source,
     arguments: &mut Arguments,
     field_name: &str,
 ) -> Option<Cow<'src, str>> {
     let field = FieldName::parse(field_name).ok()?;
-    let slot = arguments.slot(&field.field_type)?;
-    if slot.reads > 1 && value_is_effectful(slot.value) {
-        return None;
-    }
+    let slot = arguments.slot(&field)?;
     if field.parts.is_empty() {
         return field_text(source, slot.value, Placement::Whole);
     }

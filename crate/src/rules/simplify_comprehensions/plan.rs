@@ -2,7 +2,6 @@
 
 use ruff_python_ast::{
     Comprehension, Expr, ExprCall, ExprGenerator, ExprListComp, ExprSetComp, ExprTuple, Keyword,
-    comparable::ComparableExpr,
 };
 
 use super::constructor::Constructor;
@@ -127,7 +126,9 @@ fn constructor_of(call: &ExprCall) -> Option<Constructor> {
 /// The iterable a comprehension building `ctor` copies, or `None` where
 /// the comprehension filters, transforms, chains, or runs async. A dict
 /// built by unpacking pairs copies only an iterable `dict()` walks the
-/// same way, per [`walks_as_pairs`].
+/// same way, per [`walks_as_pairs`], and only under two distinct plain
+/// names, because a repeated name keeps the second value, a nested
+/// target unpacks again, and an attribute target can run a setter.
 fn copy_iter<'a>(
     ctor: Constructor,
     generators: &'a [Comprehension],
@@ -139,18 +140,22 @@ fn copy_iter<'a>(
     if generator.is_async || !generator.ifs.is_empty() {
         return None;
     }
-    let copies = match elements {
-        [element] => same(element, &generator.target),
-        _ => sequence_elts(&generator.target).is_some_and(|targets| {
-            targets.len() == elements.len()
-                && targets
-                    .iter()
-                    .zip(elements)
-                    .all(|(target, element)| same(element, target))
-        }),
+    let copies = match (ctor, elements) {
+        (Constructor::Dict, [Expr::Name(key), Expr::Name(value)]) => {
+            let [Expr::Name(first), Expr::Name(second)] = sequence_elts(&generator.target)? else {
+                return None;
+            };
+            key.id != value.id
+                && key.id == first.id
+                && value.id == second.id
+                && walks_as_pairs(&generator.iter)
+        }
+        (Constructor::List | Constructor::Set, [Expr::Name(element)]) => {
+            element.id == generator.target.as_name_expr()?.id
+        }
+        _ => false,
     };
-    (copies && (ctor != Constructor::Dict || walks_as_pairs(&generator.iter)))
-        .then_some(&generator.iter)
+    copies.then_some(&generator.iter)
 }
 
 /// True where `iter` is a list, set, or tuple display or comprehension,
@@ -231,19 +236,16 @@ fn pair_comprehension_plan<'a>(
     elt: &'a Expr,
 ) -> Option<Plan<'a>> {
     let pair = pair(elt)?;
-    match copy_iter(Constructor::Dict, generators, &[elt]) {
+    let [key, value] = &pair.elts[..] else {
+        return None;
+    };
+    match copy_iter(Constructor::Dict, generators, &[key, value]) {
         Some(iter) => collapse_plan(Constructor::Dict, iter),
         None => Some(Plan::Pairs {
             inner,
             pairs: vec![pair],
         }),
     }
-}
-
-/// True when two expressions have the same shape, the test comparing a
-/// comprehension's element against its target.
-fn same(a: &Expr, b: &Expr) -> bool {
-    ComparableExpr::from(a) == ComparableExpr::from(b)
 }
 
 /// The rewrite `set`'s sole argument earns. An empty sequence reaches

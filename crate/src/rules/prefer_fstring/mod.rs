@@ -7,14 +7,13 @@
 //! `strip-stranded-padding` clears their padding.
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::{AnyNodeRef, Expr, PythonVersion};
+use ruff_python_ast::{AnyNodeRef, Expr, PythonVersion, helpers::any_over_expr};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
     config::Config,
     primitives::{
         edit::{narrowed_replacement, padded, singleton_groups},
-        effect::value_is_effectful,
         fracture::outermost,
         inline::rows_within,
         padding::Stranding,
@@ -124,18 +123,45 @@ impl PreferFstring {
     }
 }
 
-/// True where the f-string evaluates `values` in the order the original
-/// expression does, or where none of them is effectful. `values` lists
-/// the values in the original's evaluation order, and `reads` gives the
-/// index of the value each replacement field reads, in field order. A
-/// value read again after its first read keeps the place of that first
-/// read.
+/// True where the f-string evaluates `values` as the original does,
+/// `reads` giving the index of the value each field reads. Values read
+/// once each in order always pass. Otherwise every value is still read,
+/// only a [`simple`] one repeats, only a wholly simple set trades
+/// places, and a walrus anywhere declines, because it can rebind a name
+/// another field reads.
 fn evaluates_in_order(values: &[&Expr], reads: &[usize]) -> bool {
-    let mut reached = 0;
-    reads.iter().all(|&index| {
-        reached += usize::from(index == reached);
-        index < reached
-    }) || !values.iter().any(|value| value_is_effectful(value))
+    if reads.iter().copied().eq(0..values.len()) {
+        return true;
+    }
+    if values
+        .iter()
+        .any(|value| any_over_expr(value, Expr::is_named_expr))
+    {
+        return false;
+    }
+    let reorder = values.iter().all(|value| simple(value));
+    let mut seen = vec![false; values.len()];
+    let mut next = 0;
+    for &index in reads {
+        if seen[index] {
+            if !simple(values[index]) {
+                return false;
+            }
+        } else {
+            if !reorder && index != next {
+                return false;
+            }
+            seen[index] = true;
+            next += 1;
+        }
+    }
+    next == values.len()
+}
+
+/// True for a name or a literal, whose evaluation runs no call,
+/// operator, or attribute lookup.
+fn simple(value: &Expr) -> bool {
+    value.is_name_expr() || value.as_literal_expr().is_some()
 }
 
 impl Rule for PreferFstring {
@@ -250,6 +276,21 @@ mod tests {
     )]
     #[case::a_call_reading_an_effectful_argument_twice("x = \"{0}{0}\".format(next(it))\n")]
     #[case::a_call_dropping_an_effectful_argument("x = \"{0}\".format(a, next(it))\n")]
+    #[case::a_call_repeating_a_property("x = \"{0}{0}\".format(obj.value)\n")]
+    #[case::a_getter_before_a_call("x = \"{0.value}{1}\".format(obj, next(it))\n")]
+    #[case::an_index_before_a_call("x = \"{0[0]}{1}\".format(obj, next(it))\n")]
+    #[case::a_call_reordering_keywords("x = \"{b}{a}\".format(a=next(it), b=next(it))\n")]
+    #[case::a_mapping_repeating_a_lookup("x = \"%(a)s%(a)s\" % {\"a\": obj[0]}\n")]
+    #[case::a_mapping_omitting_a_call("x = \"%(a)s\" % {\"a\": key, \"b\": next(it)}\n")]
+    #[case::a_mapping_reordering_operators(
+        "x = \"%(b)s%(a)s\" % {\"a\": obj + 1, \"b\": obj + 2}\n"
+    )]
+    #[case::a_call_repeating_a_nested_binding("x = \"{0}{0}\".format([(n := n + 1)])\n")]
+    #[case::a_call_reading_a_name_before_its_walrus("x = \"{1}{0}\".format(n, (n := 2))\n")]
+    #[case::a_call_rereading_a_name_past_its_walrus("x = \"{0}{1}{0}\".format(n, (n := 2))\n")]
+    #[case::a_mapping_reading_a_name_before_its_walrus(
+        "x = \"%(b)s%(a)s\" % {\"a\": n, \"b\": (n := 2)}\n"
+    )]
     fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
         assert_eq!(run(src), src);
     }
@@ -271,6 +312,10 @@ mod tests {
     #[case::effects_in_order_past_a_repeated_inert_read(
         "x = \"{0}{1}{0}{2}\".format(key, next(it), next(it))\n",
         "x = f\"{key}{next(it)}{key}{next(it)}\"\n"
+    )]
+    #[case::a_walrus_read_once_in_order(
+        "x = \"{}{}\".format(n, (n := 2))\n",
+        "x = f\"{n}{(n := 2)}\"\n"
     )]
     fn a_template_keeping_every_effect_in_place_converts(
         #[case] src: &str,
