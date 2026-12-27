@@ -29,6 +29,7 @@ interface GroundProbe {
   lines: LineBox[]
   opacity: number
   pinned: boolean
+  reach: LineBox
 }
 
 type LineBox = Pick<DOMRectReadOnly, 'height' | 'width' | 'x' | 'y'>
@@ -55,6 +56,8 @@ const HIDDEN_PAINT = {
 }
 const KEPT = 'data-ground-kept'
 const MAX_FULL_PAGE_HEIGHT = 16_000
+// Marks every element whose contrast `axe-core` read, resolved or not.
+const READ = 'data-ground-read'
 const TILE_HEIGHT = 12_000
 const UNDER = 'data-ground-under'
 // The `incomplete` reasons `axe-core` 4.14 gives for a lone character or a glyph
@@ -80,8 +83,8 @@ const rgb = converter('rgb')
 // SC 1.4.3 Contrast (Minimum), https://www.w3.org/TR/WCAG22/#contrast-minimum
 const textFloor = Object.fromEntries(LEVELS).text
 // Drops the paint of each bare element and its descendants, stopping at a
-// descendant the audit reads on its own that is not bare itself.
-const captureStyles = `@scope ([${BARE}]) to ([${GROUND}]:not([${BARE}])) {
+// descendant whose contrast `axe-core` read that is not bare itself.
+const captureStyles = `@scope ([${BARE}]) to ([${READ}]:not([${BARE}])) {
   :scope, * {
     ${Object.entries(HIDDEN_PAINT)
       .map(([name, value]) => `${name}: ${value} !important;`)
@@ -238,16 +241,16 @@ async function underInk({
 // Decodes the captures in the page and returns, for each batched item, the
 // distinct colors the bare capture `hidden` names holds at the pixels the drawn
 // capture differs on inside the item's text line boxes. An item returns `null`
-// where one of its line boxes shares a pixel with a line box of another item the
-// same bare capture hides, since the ink of the other text may lie under its
-// own there, whether or not hiding both changed the pixel.
+// where one of its line boxes shares a pixel with the reach of another item the
+// same bare capture hides, since the paint hiding the other text drops may lie
+// under its own ink there, whether or not hiding both changed the pixel.
 async function underInkBatch({
   bare,
   groups,
   shown
 }: {
   bare: string[]
-  groups: { hidden: number; lines: LineBox[] }[]
+  groups: { hidden: number; lines: LineBox[]; reach: LineBox }[]
   shown: string
 }): Promise<([string, string][] | null)[]> {
   const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
@@ -260,23 +263,22 @@ async function underInkBatch({
   const [drawn, ...grounds] = await Promise.all([decode(shown), ...bare.map(decode)])
   const inked = (ground: ImageData, pixel: number): boolean =>
     ground.data.subarray(pixel, pixel + 3).some((channel, index) => channel !== drawn.data[pixel + index])
-  const boxes = groups.map(({ lines }, at) =>
-    lines.map(({ height, width, x, y }) => ({
-      at,
-      bottom: Math.min(drawn.height, Math.ceil(y + height)),
-      left: Math.max(0, Math.floor(x)),
-      right: Math.min(drawn.width, Math.ceil(x + width)),
-      top: Math.max(0, Math.floor(y))
-    }))
-  )
-  const together = Map.groupBy(boxes.flat(), box => groups[box.at]!.hidden)
+  const pixelBox = ({ height, width, x, y }: LineBox): PixelBox => ({
+    bottom: Math.min(drawn.height, Math.ceil(y + height)),
+    left: Math.max(0, Math.floor(x)),
+    right: Math.min(drawn.width, Math.ceil(x + width)),
+    top: Math.max(0, Math.floor(y))
+  })
+  const boxes = groups.map(({ lines }) => lines.map(pixelBox))
+  const reaches = groups.map(({ reach }) => pixelBox(reach))
+  const together = Map.groupBy(groups.keys(), at => groups[at]!.hidden)
   const overlap = (one: PixelBox, other: PixelBox): boolean =>
     Math.max(one.left, other.left) < Math.min(one.right, other.right) &&
     Math.max(one.top, other.top) < Math.min(one.bottom, other.bottom)
   return groups.map(({ hidden }, at) => {
     const ground = grounds[hidden]!
-    const neighbors = together.get(hidden)!.filter(box => box.at !== at)
-    if (boxes[at]!.some(box => neighbors.some(other => overlap(box, other)))) return null
+    const neighbors = together.get(hidden)!.filter(other => other !== at)
+    if (boxes[at]!.some(box => neighbors.some(other => overlap(box, reaches[other]!)))) return null
     const colors = new Map<string, [string, string]>()
     for (const { bottom, left, right, top } of boxes[at]!) {
       for (let row = top; row < bottom; row++) {
@@ -292,16 +294,64 @@ async function underInkBatch({
   })
 }
 
-// Collects text line boxes, computed ink color, ancestor opacity, and batch
-// eligibility for every `[data-ground]` element in one page evaluation. An
-// element is pinned where it or an ancestor is `position: fixed`, or `sticky`
-// on a scrolled page, and its lines are measured from the viewport, where every
-// other element's are measured from the document.
+// Collects text line boxes, computed ink color, ancestor opacity, reach, and
+// batch eligibility for every `[data-ground]` element in one page evaluation.
+// An element is pinned where it or an ancestor is `position: fixed`, or
+// `sticky` on a scrolled page, and its lines are measured from the viewport,
+// where every other element's are measured from the document. The reach bounds
+// the paint hiding the element drops, its own and that of each descendant
+// sharing its paint, each box and text grown by the shadows, filter, outline,
+// stroke, and underline offset drawn around it. An unpinned element whose
+// descendant sharing its paint, or itself, draws a positioned `::before` or
+// `::after` has no reach the probe can bound, and is read alone.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
-    ({ marker, total }) => {
+    ({ marker, read, total }) => {
       const measure = new OffscreenCanvas(1, 1).getContext('2d')!
       const range = document.createRange()
+      const textRects = (element: Element): DOMRect[] =>
+        [...element.childNodes]
+          .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
+          .flatMap(text => {
+            range.selectNodeContents(text)
+            return [...range.getClientRects()]
+          })
+      // Sums every length a computed value names, an upper bound on how far
+      // each shadow, filter, outline, or offset it sets draws past its box.
+      const extent = (value: string): number =>
+        (value.match(/-?[\d.]+px/g) ?? []).reduce((sum, length) => sum + Math.abs(Number.parseFloat(length)), 0)
+      const reachOf = (node: Element): { box: LineBox; bounded: boolean } => {
+        let [bottom, left, right, top] = [-Infinity, Infinity, -Infinity, Infinity]
+        let bounded = true
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT, {
+          acceptNode: inner =>
+            (inner as Element).hasAttribute(read) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+        })
+        for (let inner: Node | null = node; inner; inner = walker.nextNode()) {
+          const element = inner as Element
+          const style = getComputedStyle(element)
+          const drawn = [
+            style.boxShadow,
+            style.filter,
+            style.textShadow,
+            style.textUnderlineOffset,
+            style.outlineStyle === 'none' ? '' : `${style.outlineWidth} ${style.outlineOffset}`,
+            element instanceof SVGElement ? style.strokeWidth : ''
+          ]
+          const by = extent(drawn.join(' '))
+          for (const box of [element.getBoundingClientRect(), ...textRects(element)]) {
+            bottom = Math.max(bottom, box.bottom + by)
+            left = Math.min(left, box.left - by)
+            right = Math.max(right, box.right + by)
+            top = Math.min(top, box.top - by)
+          }
+          for (const pseudo of ['::before', '::after']) {
+            const { content, position } = getComputedStyle(element, pseudo)
+            if (!['none', 'normal'].includes(content) && position !== 'static') bounded = false
+          }
+        }
+        return { bounded, box: { height: bottom - top, width: right - left, x: left, y: top } }
+      }
       const sx = window.scrollX
       const sy = window.scrollY
       const scrolled = sx !== 0 || sy !== 0
@@ -313,18 +363,14 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         const node = document.querySelector(`[${marker}="${at}"]`)
         if (!node) continue
         const style = getComputedStyle(node)
-        const texts = [...node.childNodes].filter(
-          child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()
-        )
+        const first = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
         measure.font = style.font
         const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
-          texts[0]?.textContent ?? ''
+          first?.textContent ?? ''
         )
         const above = ascent / (ascent + descent)
-        const rects = texts.flatMap(text => {
-          range.selectNodeContents(text)
-          return [...range.getClientRects()].map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
-        })
+        const rects = textRects(node).map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
+        const reach = reachOf(node)
         let alpha = 1
         let batchable = rects.length > 0
         let pinned = false
@@ -346,7 +392,8 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           }
         }
         const frame = pinned ? view : doc
-        const lines = pinned ? rects : rects.map(box => ({ ...box, x: box.x + sx, y: box.y + sy }))
+        const place = (box: LineBox): LineBox => (pinned ? box : { ...box, x: box.x + sx, y: box.y + sy })
+        const lines = rects.map(place)
         if (
           lines.some(
             box => box.x < 0 || box.y < 0 || box.x + box.width > frame.width || box.y + box.height > frame.height
@@ -354,19 +401,20 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         ) {
           batchable = false
         }
-        batchable &&= alpha === 1 && (pinned || !shifted)
+        batchable &&= alpha === 1 && (pinned || (!shifted && reach.bounded))
         items.push({
           at,
           batchable,
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
           lines,
           opacity: alpha,
-          pinned
+          pinned,
+          reach: place(reach.box)
         })
       }
       return { doc, items, view }
     },
-    { marker: GROUND, total: count }
+    { marker: GROUND, read: READ, total: count }
   )
 }
 
@@ -374,11 +422,11 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
 // holds, or draws them again where it does not.
 function setBare(page: Page, hide: boolean, list: number[]): Promise<void> {
   const paint = Object.keys(HIDDEN_PAINT)
-  return page.evaluate(toggleBare, { bare: BARE, ground: GROUND, hide, kept: KEPT, list, paint })
+  return page.evaluate(toggleBare, { bare: BARE, ground: GROUND, hide, kept: KEPT, list, paint, read: READ })
 }
 
 // Marks each element `[ground]` numbers in `list` bare where `hide` holds, first
-// pinning on every other `[ground]` element inside one of them the `paint` it
+// pinning on every other `[read]` element inside one of them the `paint` it
 // computes while drawn, which it would otherwise inherit from its bare ancestor
 // as dropped. Where `hide` does not hold, lifts the marks and the pins.
 function toggleBare({
@@ -387,7 +435,8 @@ function toggleBare({
   hide,
   kept,
   list,
-  paint
+  paint,
+  read
 }: {
   bare: string
   ground: string
@@ -395,6 +444,7 @@ function toggleBare({
   kept: string
   list: number[]
   paint: string[]
+  read: string
 }): void {
   const held = list.map(at => document.querySelector(`[${ground}="${at}"]`)).filter(node => node !== null)
   if (!hide) {
@@ -403,7 +453,7 @@ function toggleBare({
     document.querySelector(`style#${kept}`)?.remove()
     return
   }
-  const inner = new Set(held.flatMap(node => [...node.querySelectorAll(`[${ground}]`)]))
+  const inner = new Set(held.flatMap(node => [...node.querySelectorAll(`[${read}]`)]))
   const rules = [...inner]
     .filter(node => !held.includes(node))
     .map((node, at) => {
@@ -421,8 +471,8 @@ function toggleBare({
 
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
-// the `Ground` of each item no other item of its part shares a line box pixel
-// with.
+// the `Ground` of each item whose line boxes share no pixel with the reach of
+// another item of its part.
 async function captureBand(
   page: Page,
   parts: GroundProbe[][],
@@ -446,8 +496,9 @@ async function captureBand(
   }
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
+  const shift = (box: LineBox): LineBox => ({ ...box, x: box.x - minX, y: box.y - minY })
   const groups = parts.flatMap((part, hidden) =>
-    part.map(item => ({ hidden, lines: item.lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY })) }))
+    part.map(item => ({ hidden, lines: item.lines.map(shift), reach: shift(item.reach) }))
   )
   const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
   return new Map(
@@ -459,9 +510,9 @@ async function captureBand(
 }
 
 // Reads `batch` from one band capture hiding every text in it, then reads each
-// text whose line boxes share a pixel with another's, one at a time, from a band
-// over its own line boxes hiding it alone, so every text is read over its whole
-// line boxes, past its element's border included.
+// text whose line boxes share a pixel with the reach of another, one at a time,
+// from a band over its own line boxes hiding it alone, so every text is read
+// over its whole line boxes, past its element's border included.
 async function captureBatch(page: Page, batch: GroundProbe[], frame: Frame): Promise<Map<number, Ground>> {
   const grounds = await captureBand(page, [batch], frame)
   for (const crossed of batch.filter(item => !grounds.has(item.at))) {
@@ -481,6 +532,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     glyphs: GLYPH_REASONS,
     marker: GROUND,
     only: runOnly ? { runOnly } : {},
+    read: READ,
     reasons: GROUND_REASONS
   }
   const { findings, unresolved } = await page.locator(scope).evaluateAll(async (nodes, settings) => {
@@ -489,12 +541,17 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     const targets = (results: axe.NodeResult[]) => results.map(node => node.target.join(' '))
     const decoration = (node: axe.NodeResult, reason: string) =>
       settings.glyphs.includes(reason) && Boolean(node.element?.closest('[aria-hidden="true"]'))
-    const grounds = (run.incomplete.find(result => result.id === 'color-contrast')?.nodes ?? []).filter(node =>
+    const contrast = (results: axe.Result[]) => results.find(result => result.id === 'color-contrast')?.nodes ?? []
+    const grounds = contrast(run.incomplete).filter(node =>
       node.any.some(({ data }) => settings.reasons.includes(data?.messageKey) && !decoration(node, data.messageKey))
     )
-    document.querySelectorAll(`[${settings.marker}]`).forEach(stale => {
+    document.querySelectorAll(`[${settings.marker}], [${settings.read}]`).forEach(stale => {
       stale.removeAttribute(settings.marker)
+      stale.removeAttribute(settings.read)
     })
+    for (const node of [run.incomplete, run.passes, run.violations].flatMap(contrast)) {
+      node.element?.setAttribute(settings.read, '')
+    }
     grounds.forEach((node, at) => {
       node.element?.setAttribute(settings.marker, String(at))
     })

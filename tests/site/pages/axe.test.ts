@@ -20,6 +20,9 @@ interface State {
 const KICKER_BUTTON = 'button:has(> .kicker)'
 const SHARE = process.env.PROSE_AXE_SHARD
 const AUDITED = shardOf(PAGES, SHARE)
+// The pixel fallback cases outside a table, each run in the one share
+// `PROSE_AXE_SHARD` assigns it.
+const SOLO = new Set(shardOf(['covered', 'crossing', 'overflowing'], SHARE))
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
 // Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
@@ -342,6 +345,33 @@ const BATCHED = [
       '<span style="background: linear-gradient(#fff, #fefefe); color: #555; left: 80px; ' +
       'padding: 0 4px; position: absolute; top: 0">Text</span></p>',
     name: 'a text whose line crosses a nested text read on its own'
+  },
+  {
+    // The text above with a nested #555 text `axe-core` passes at 7.46:1 on a
+    // solid white ground, beside a passing text the batch hides with it.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 0; white-space: nowrap; width: 48px">Text that runs past its box' +
+      '<span style="background: #fff; color: #555; left: 80px; padding: 0 4px; position: absolute; ' +
+      'top: 0">Text</span></p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 80px">Text apart from both</p>',
+    name: 'a text whose line crosses a nested text axe-core passes'
+  },
+  {
+    // A black text on black whose words stand 60px apart, and a nested text
+    // 48px below casting a white box shadow and a #888 text shadow into the
+    // gap, where hiding both texts leaves white under the black text's line.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 0; white-space: nowrap; width: 48px; word-spacing: 60px">Text that runs' +
+      '<span style="background: linear-gradient(#fff, #fefefe); box-shadow: 0 -48px #fff; color: #555; ' +
+      'left: 48px; position: absolute; text-shadow: 0 -48px #888; top: 48px">Tx</span></p>',
+    name: 'a text under the shadows of a nested text below its line'
   }
 ]
 // The rows between two pairs of texts, each text's line box meeting its
@@ -461,19 +491,22 @@ describe('the pixel fallback', () => {
     }
   )
 
-  it('reads a batched text past its element from a capture of its whole line', async () => {
-    const page = await (await contexts.light).newPage()
-    try {
-      await page.setContent(`<main>${OVERFLOWING}</main>`)
-      await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual([
-        { id: 'color-contrast', targets: ['#under at 1.66:1'] }
-      ])
-    } finally {
-      await page.close()
+  it.runIf(SOLO.has('overflowing'))(
+    'reads a batched text past its element from a capture of its whole line',
+    async () => {
+      const page = await (await contexts.light).newPage()
+      try {
+        await page.setContent(`<main>${OVERFLOWING}</main>`)
+        await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual([
+          { id: 'color-contrast', targets: ['#under at 1.66:1'] }
+        ])
+      } finally {
+        await page.close()
+      }
     }
-  })
+  )
 
-  it('reads each crossed text from two captures of its own line', async () => {
+  it.runIf(SOLO.has('crossing'))('reads each crossed text from two captures of its own line', async () => {
     const page = await (await contexts.light).newPage()
     try {
       await page.setContent(`<main>${crossing(0)}${crossing(PAIR_GAP)}</main>`)
@@ -490,7 +523,7 @@ describe('the pixel fallback', () => {
     }
   })
 
-  it('reads two fixed texts from one capture as drawn and one hiding each', async () => {
+  it.runIf(SOLO.has('covered'))('reads two fixed texts from one capture as drawn and one hiding each', async () => {
     const page = await (await contexts.light).newPage()
     try {
       await page.setContent(`<main>${COVERED}</main>`)
