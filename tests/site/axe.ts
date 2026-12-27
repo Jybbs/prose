@@ -242,22 +242,22 @@ async function underInkBatch({
     context.drawImage(bitmap, 0, 0)
     return context.getImageData(0, 0, bitmap.width, bitmap.height)
   }
-  const [ground, drawn, ...parts] = await Promise.all([bare, shown, ...partial].map(png => decode(png)))
+  const [ground, drawn, ...parts] = await Promise.all([decode(bare), decode(shown), ...partial.map(decode)])
   const differs = (image: ImageData, at: number): boolean =>
-    ground!.data.subarray(at, at + 3).some((channel, index) => channel !== image.data[at + index])
+    ground.data.subarray(at, at + 3).some((channel, index) => channel !== image.data[at + index])
   return groups.map(({ lines, within }) => {
     const colors = new Map<string, [string, string]>()
     for (const { height, width, x, y } of lines) {
       const top = Math.max(0, Math.round(y))
       const left = Math.max(0, Math.round(x))
-      const bottom = Math.min(ground!.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
-      const right = Math.min(ground!.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
+      const bottom = Math.min(ground.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
+      const right = Math.min(ground.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
-          const at = (row * ground!.width + column) * 4
+          const at = (row * ground.width + column) * 4
           if (within.some(part => differs(parts[part]!, at))) return null
-          if (!differs(drawn!, at)) continue
-          const shade = color(ground!, at)
+          if (!differs(drawn, at)) continue
+          const shade = color(ground, at)
           colors.set(shade, [shade, shade])
         }
       }
