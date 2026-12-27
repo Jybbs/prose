@@ -60,6 +60,27 @@ const MAX_FULL_PAGE_HEIGHT = 16_000
 // Marks every element whose contrast `axe-core` read, resolved or not.
 const READ = 'data-ground-read'
 const TILE_HEIGHT = 12_000
+// The computed `display` values of a box CSS Transforms 1 names transformable,
+// https://www.w3.org/TR/css-transforms-1/#transformable-element, each
+// block-level, atomic inline-level, or a table part.
+const TRANSFORMABLE = [
+  'block',
+  'flex',
+  'flow-root',
+  'grid',
+  'inline-block',
+  'inline-flex',
+  'inline-grid',
+  'inline-table',
+  'list-item',
+  'table',
+  'table-caption',
+  'table-cell',
+  'table-footer-group',
+  'table-header-group',
+  'table-row',
+  'table-row-group'
+]
 const UNDER = 'data-ground-under'
 // The `incomplete` reasons `axe-core` 4.14 gives for a lone character or a glyph
 // outside the Basic Multilingual Plane, which reads as decoration where
@@ -304,19 +325,22 @@ async function underInkBatch({
 // bounds the paint hiding the element drops, its own and that of each
 // descendant sharing its paint, each box and text grown by the shadows, filter,
 // outline, stroke, and underline offset drawn around it, stretched by every
-// transform, `scale`, and `zoom` from the element up to the root. An element is
-// unbounded where it or a descendant sharing its paint draws a positioned
-// `::before` or `::after`, or draws past its box under a perspective or a
-// preserved 3D space, since no reach the probe measures holds that paint.
+// `transform`, `rotate`, `scale`, and `zoom` from the element up to the root.
+// An element is unbounded where it or a descendant sharing its paint draws a
+// positioned `::before` or `::after`, or draws past its box under a
+// perspective or a preserved 3D space, since no reach the probe measures holds
+// that paint.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
-    ({ marker, read, total }) => {
+    ({ marker, read, total, transformable }) => {
       const measure = new OffscreenCanvas(1, 1).getContext('2d')!
       const range = document.createRange()
       const stretches = new Map<Element, number>()
+      // The axis each computed `rotate` keyword, or its absence, names.
+      const axes: Record<string, string> = { '': '0, 0, 1', x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
       // Reads the factor a computed `zoom` or `scale` component names, a
       // percentage as its share of 100.
-      const ratio = (value: string): number => Math.abs(Number.parseFloat(value)) / (value.endsWith('%') ? 100 : 1)
+      const ratio = (value: string): number => Number.parseFloat(value) / (value.endsWith('%') ? 100 : 1)
       // Gives the largest factor `matrix` stretches a length by on screen, the
       // top singular value of the rows mapping a point to the screen's x and y,
       // or `Infinity` for a perspective matrix.
@@ -327,14 +351,26 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         const mixed = m11 * m12 + m21 * m22 + m31 * m32
         return Math.sqrt((across + down) / 2 + Math.hypot((across - down) / 2, mixed))
       }
-      // Bounds the factor the `transform`, `scale`, and `zoom` an element sets
-      // stretch a length inside it by, or `Infinity` where it sets a
-      // perspective or preserves a 3D space for its children.
+      // Bounds the factor the `zoom`, `rotate`, `scale`, and `transform` an
+      // element sets stretch a length inside it by, the last three composed
+      // into one matrix in the order CSS Transforms 2 multiplies them, or
+      // `Infinity` where it sets a perspective or preserves a 3D space for its
+      // children. A box whose `display` is not in `transformable` takes no
+      // factor below 1 from the matrix, since the three leave a non-replaced
+      // inline box, or one `display: contents` drops, its own size.
       const ownStretch = (element: Element): number => {
-        const { perspective, scale, transform, transformStyle, zoom } = getComputedStyle(element)
+        const { display, perspective, rotate, scale, transform, transformStyle, zoom } = getComputedStyle(element)
         if (perspective !== 'none' || transformStyle === 'preserve-3d') return Infinity
-        const scaled = scale === 'none' ? 1 : Math.max(...scale.split(' ').slice(0, 2).map(ratio))
-        return ratio(zoom) * scaled * (transform === 'none' ? 1 : largest(new DOMMatrixReadOnly(transform)))
+        const turn = rotate.split(' ')
+        const angle = turn.pop()
+        const [x = '1', y = x, z = '1'] = scale.split(' ')
+        const composed = [
+          rotate === 'none' ? '' : `rotate3d(${axes[turn.join()] ?? turn.join(', ')}, ${angle})`,
+          scale === 'none' ? '' : `scale3d(${[x, y, z].map(ratio).join(', ')})`,
+          transform === 'none' ? '' : transform
+        ].filter(part => part !== '')
+        const stretch = composed.length === 0 ? 1 : largest(new DOMMatrixReadOnly(composed.join(' ')))
+        return ratio(zoom) * (transformable.includes(display) ? stretch : Math.max(1, stretch))
       }
       // Bounds the factor a length an element sets grows by on screen, the
       // product of each `ownStretch` from the element up to the root. An SVG
@@ -467,7 +503,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       }
       return { doc, items, view }
     },
-    { marker: GROUND, read: READ, total: count }
+    { marker: GROUND, read: READ, total: count, transformable: TRANSFORMABLE }
   )
 }
 

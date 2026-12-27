@@ -190,6 +190,23 @@ const shadowOver = (color: string, left: number): string =>
   `<p style="-webkit-text-fill-color: #f5f5f5; background: linear-gradient(#000, #010101); ` +
   `box-shadow: -${left}px 36px currentColor; color: ${color}; font-size: 20px; left: ${left}px; ` +
   'line-height: 1.4; margin: 0; position: fixed; top: 8px">Label</p>'
+// Sets a black text on black whose words stand 60px apart, holding a nested
+// text `top` pixels below its line that casts a white box shadow and a #888
+// text shadow `up` pixels up into the gap, the nested text taking the extra
+// declarations `style` lists and sitting inside a span `wrapper` styles.
+const shadowsFrom = (top: number, up: number, style = '', wrapper?: string): string => {
+  const nested =
+    '<span style="background: linear-gradient(#fff, #fefefe); ' +
+    `box-shadow: 0 -${up}px #fff; color: #555; left: 48px; position: absolute; ` +
+    `text-shadow: 0 -${up}px #888; top: ${top}px${style}">Tx</span>`
+  return (
+    '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+    '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+    'position: absolute; top: 0; white-space: nowrap; width: 48px; word-spacing: 60px">Text that runs' +
+    (wrapper ? `<span style="${wrapper}">${nested}</span>` : nested) +
+    '</p>'
+  )
+}
 
 // A gray fixed text at 4.44:1 whose right side a passing fixed text covers, on
 // a ground the gray would hold 1.9:1 against.
@@ -375,26 +392,36 @@ const BATCHED = [
     // 48px below casting a white box shadow and a #888 text shadow into the
     // gap, a shadow that hiding both texts drops from the black text's line.
     expected: '#under at 0.00:1',
-    html:
-      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
-      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
-      'position: absolute; top: 0; white-space: nowrap; width: 48px; word-spacing: 60px">Text that runs' +
-      '<span style="background: linear-gradient(#fff, #fefefe); box-shadow: 0 -48px #fff; color: #555; ' +
-      'left: 48px; position: absolute; text-shadow: 0 -48px #888; top: 48px">Tx</span></p>',
+    html: shadowsFrom(48, 48),
     name: 'a text under the shadows of a nested text below its line'
+  },
+  {
+    // The text above with the nested text inside an inline span whose
+    // `scale` leaves its non-replaced box, and the shadows in it, unscaled.
+    expected: '#under at 0.00:1',
+    html: shadowsFrom(48, 48, '', 'scale: .25'),
+    name: 'a text under the shadows of a nested text in a scaled inline span'
+  },
+  {
+    // The text above with the nested text inside a span `display: contents`
+    // drops, whose `scale` leaves the shadows unscaled.
+    expected: '#under at 0.00:1',
+    html: shadowsFrom(48, 48, '', 'display: contents; scale: .25'),
+    name: 'a text under the shadows of a nested text in a scaled span with no box'
   },
   {
     // The text above with the nested text 80px below and stretched 4 times
     // down from its top, each shadow 24px up drawing 96px up on screen.
     expected: '#under at 0.00:1',
-    html:
-      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
-      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
-      'position: absolute; top: 0; white-space: nowrap; width: 48px; word-spacing: 60px">Text that runs' +
-      '<span style="background: linear-gradient(#fff, #fefefe); box-shadow: 0 -24px #fff; color: #555; ' +
-      'left: 48px; position: absolute; text-shadow: 0 -24px #888; top: 80px; transform: scaleY(4); ' +
-      'transform-origin: 0 0">Tx</span></p>',
+    html: shadowsFrom(80, 24, '; transform: scaleY(4); transform-origin: 0 0'),
     name: 'a text under the shadows of a scaled nested text below its line'
+  },
+  {
+    // The scaled text above with its `rotate` undoing the first function of
+    // its `transform`, the two composing to the same fourfold stretch.
+    expected: '#under at 0.00:1',
+    html: shadowsFrom(80, 24, '; rotate: x -90deg; transform: rotateX(90deg) scaleY(4); transform-origin: 0 0'),
+    name: 'a text under the shadows of a nested text stretched through two rotations'
   },
   {
     // The overflowing text, read alone from its whole line where an empty
