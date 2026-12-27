@@ -363,7 +363,7 @@ const BATCHED = [
   {
     // A black text on black whose words stand 60px apart, and a nested text
     // 48px below casting a white box shadow and a #888 text shadow into the
-    // gap, where hiding both texts leaves white under the black text's line.
+    // gap, a shadow that hiding both texts drops from the black text's line.
     expected: '#under at 0.00:1',
     html:
       '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
