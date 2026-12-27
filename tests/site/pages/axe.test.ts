@@ -329,8 +329,30 @@ const BATCHED = [
       '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
       '<rect fill="#000" height="6" width="8" x="40" y="2"/></svg></p>',
     name: 'a text covering the ink of another on a ground its own color'
+  },
+  {
+    // A black text on black whose line runs past its 48px element across a
+    // child the audit reads on its own, a #555 text holding 7.46:1 on a white
+    // ground padded past every pixel its glyphs ink.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 0; white-space: nowrap; width: 48px">Text that runs past its box' +
+      '<span style="background: linear-gradient(#fff, #fefefe); color: #555; left: 80px; ' +
+      'padding: 0 4px; position: absolute; top: 0">Text</span></p>',
+    name: 'a text whose line crosses a nested text read on its own'
   }
 ]
+// The rows between two pairs of texts, each text's line box meeting its
+// partner's, the four read in one batch.
+const PAIR_GAP = 400
+// Sets two texts `top` pixels down whose line boxes meet.
+const crossing = (top: number): string =>
+  '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 0; margin: 0; ' +
+  `position: absolute; top: ${top}px">Text that runs under another</p>` +
+  '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 80px; margin: 0; ' +
+  `position: absolute; top: ${top}px">Text that covers the first</p>`
 // A black text running 10px past the right border of its 30px element onto a
 // #333 ground, whose line box a passing text meets, the two read in one batch.
 const OVERFLOWING =
@@ -446,6 +468,23 @@ describe('the pixel fallback', () => {
       await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual([
         { id: 'color-contrast', targets: ['#under at 1.66:1'] }
       ])
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('reads each crossed text from two captures of its own line', async () => {
+    const page = await (await contexts.light).newPage()
+    try {
+      await page.setContent(`<main>${crossing(0)}${crossing(PAIR_GAP)}</main>`)
+      const capture = page.screenshot.bind(page)
+      const tall: boolean[] = []
+      page.screenshot = options => {
+        tall.push((options?.clip?.height ?? Infinity) > PAIR_GAP)
+        return capture(options)
+      }
+      await audit(page, { runOnly: ['color-contrast'] })
+      expect(tall).toStrictEqual([true, true, ...Array.from({ length: 8 }, () => false)])
     } finally {
       await page.close()
     }

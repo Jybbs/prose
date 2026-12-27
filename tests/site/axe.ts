@@ -1,7 +1,7 @@
 import axe from 'axe-core'
 import { clampRgb, converter, wcagContrast } from 'culori'
 import { JSDOM } from 'jsdom'
-import type { BrowserContext, Locator, Page } from 'playwright'
+import type { BrowserContext, Page } from 'playwright'
 
 import { LEVELS } from '../../site/.vitepress/lib/identity/roles'
 
@@ -43,6 +43,17 @@ interface Reach {
 export const AXE_TIMEOUT_MS = 15_000
 const BARE = 'data-ground-bare'
 const GROUND = 'data-ground'
+// The paint a bare element and its descendants drop, each property beside the
+// value that drops it.
+const HIDDEN_PAINT = {
+  '-webkit-text-fill-color': 'transparent',
+  color: 'transparent',
+  fill: 'transparent',
+  stroke: 'transparent',
+  'text-decoration-color': 'transparent',
+  'text-shadow': 'none'
+}
+const KEPT = 'data-ground-kept'
 const MAX_FULL_PAGE_HEIGHT = 16_000
 const TILE_HEIGHT = 12_000
 const UNDER = 'data-ground-under'
@@ -68,14 +79,15 @@ const prepared = new WeakSet<BrowserContext>()
 const rgb = converter('rgb')
 // SC 1.4.3 Contrast (Minimum), https://www.w3.org/TR/WCAG22/#contrast-minimum
 const textFloor = Object.fromEntries(LEVELS).text
-const CAPTURE_STYLES = `[${BARE}], [${BARE}] * {
-  color                   : transparent !important;
-  fill                    : transparent !important;
-  stroke                  : transparent !important;
-  -webkit-text-fill-color : transparent !important;
-  text-decoration-color   : transparent !important;
-  text-shadow             : none !important;
-  transition              : none !important;
+// Drops the paint of each bare element and its descendants, stopping at a
+// descendant the audit reads on its own that is not bare itself.
+const captureStyles = `@scope ([${BARE}]) to ([${GROUND}]:not([${BARE}])) {
+  :scope, * {
+    ${Object.entries(HIDDEN_PAINT)
+      .map(([name, value]) => `${name}: ${value} !important;`)
+      .join('\n    ')}
+    transition: none !important;
+  }
 }
 [${UNDER}="opaque"] {
   opacity    : 1 !important;
@@ -102,7 +114,8 @@ function axeDom(): JSDOM {
 // two differ on is one the text covers, and once more with its text still
 // transparent and every faded element from it up drawn opaque, giving the color
 // the text covers with every fade lifted at each pixel.
-async function groundOf(element: Locator): Promise<Ground> {
+async function groundOf(page: Page, at: number): Promise<Ground> {
+  const element = page.locator(`[${GROUND}="${at}"]`)
   const { ink, lines, opacity } = await element.evaluate((node, marker) => {
     const style = getComputedStyle(node)
     const frame = node.getBoundingClientRect()
@@ -120,10 +133,10 @@ async function groundOf(element: Locator): Promise<Ground> {
     )
     const above = ascent / (ascent + descent)
     let alpha = 1
-    for (let at: Element | null = node; at; at = at.parentElement) {
-      const own = Number(getComputedStyle(at).opacity)
+    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+      const own = Number(getComputedStyle(ancestor).opacity)
       alpha *= own
-      if (own < 1) at.setAttribute(marker, '')
+      if (own < 1) ancestor.setAttribute(marker, '')
     }
     return {
       ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
@@ -142,26 +155,21 @@ async function groundOf(element: Locator): Promise<Ground> {
   const captured = async (): Promise<string> =>
     (await element.screenshot({ animations: 'disabled', scale: 'css' })).toString('base64')
   const shown = await captured()
-  await element.evaluate((node, marker) => {
-    node.setAttribute(marker, '')
-  }, BARE)
+  await setBare(page, true, [at])
   const bare = await captured()
-  await element.page().evaluate(marker => {
+  await page.evaluate(marker => {
     document.querySelectorAll(`[${marker}]`).forEach(faded => {
       faded.setAttribute(marker, 'opaque')
     })
   }, UNDER)
   const under = opacity < 1 ? await captured() : bare
-  await element.evaluate(
-    (node, { group, text }) => {
-      node.removeAttribute(text)
-      document.querySelectorAll(`[${group}]`).forEach(faded => {
-        faded.removeAttribute(group)
-      })
-    },
-    { group: UNDER, text: BARE }
-  )
-  const pixels = await element.page().evaluate(underInk, { bare, lines, shown, under })
+  await setBare(page, false, [at])
+  await page.evaluate(marker => {
+    document.querySelectorAll(`[${marker}]`).forEach(faded => {
+      faded.removeAttribute(marker)
+    })
+  }, UNDER)
+  const pixels = await page.evaluate(underInk, { bare, lines, shown, under })
   return { ink, opacity, pixels }
 }
 
@@ -362,6 +370,55 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
   )
 }
 
+// Drops the paint of each `[data-ground]` element `list` numbers where `hide`
+// holds, or draws them again where it does not.
+function setBare(page: Page, hide: boolean, list: number[]): Promise<void> {
+  const paint = Object.keys(HIDDEN_PAINT)
+  return page.evaluate(toggleBare, { bare: BARE, ground: GROUND, hide, kept: KEPT, list, paint })
+}
+
+// Marks each element `[ground]` numbers in `list` bare where `hide` holds, first
+// pinning on every other `[ground]` element inside one of them the `paint` it
+// computes while drawn, which it would otherwise inherit from its bare ancestor
+// as dropped. Where `hide` does not hold, lifts the marks and the pins.
+function toggleBare({
+  bare,
+  ground,
+  hide,
+  kept,
+  list,
+  paint
+}: {
+  bare: string
+  ground: string
+  hide: boolean
+  kept: string
+  list: number[]
+  paint: string[]
+}): void {
+  const held = list.map(at => document.querySelector(`[${ground}="${at}"]`)).filter(node => node !== null)
+  if (!hide) {
+    for (const node of held) node.removeAttribute(bare)
+    for (const node of document.querySelectorAll(`[${kept}]`)) node.removeAttribute(kept)
+    document.querySelector(`style#${kept}`)?.remove()
+    return
+  }
+  const inner = new Set(held.flatMap(node => [...node.querySelectorAll(`[${ground}]`)]))
+  const rules = [...inner]
+    .filter(node => !held.includes(node))
+    .map((node, at) => {
+      const style = getComputedStyle(node)
+      const values = paint.map(name => `${name}: ${style.getPropertyValue(name)} !important;`)
+      node.setAttribute(kept, String(at))
+      return `[${kept}="${at}"] { ${values.join(' ')} }`
+    })
+  const pins = document.createElement('style')
+  pins.id = kept
+  pins.textContent = rules.join('\n')
+  document.head.append(pins)
+  for (const node of held) node.setAttribute(bare, '')
+}
+
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
 // the `Ground` of each item no other item of its part shares a line box pixel
@@ -381,16 +438,10 @@ async function captureBand(
   const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
   const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
   const transparent = async (held: GroundProbe[]): Promise<string> => {
-    const toggle = () =>
-      page.evaluate(
-        ({ bare, ground, list }) => {
-          for (const at of list) document.querySelector(`[${ground}="${at}"]`)?.toggleAttribute(bare)
-        },
-        { bare: BARE, ground: GROUND, list: held.map(item => item.at) }
-      )
-    await toggle()
+    const list = held.map(item => item.at)
+    await setBare(page, true, list)
     const png = await captured()
-    await toggle()
+    await setBare(page, false, list)
     return png
   }
   const shown = await captured()
@@ -408,15 +459,15 @@ async function captureBand(
 }
 
 // Reads `batch` from one band capture hiding every text in it, then reads each
-// text whose line boxes share a pixel with another's from a band capture hiding
-// it alone, so every text is read over its whole line boxes, past its element's
-// border included.
+// text whose line boxes share a pixel with another's, one at a time, from a band
+// over its own line boxes hiding it alone, so every text is read over its whole
+// line boxes, past its element's border included.
 async function captureBatch(page: Page, batch: GroundProbe[], frame: Frame): Promise<Map<number, Ground>> {
   const grounds = await captureBand(page, [batch], frame)
-  const crossed = batch.filter(item => !grounds.has(item.at))
-  if (crossed.length === 0) return grounds
-  const parts = crossed.map(item => [item])
-  return new Map([...grounds, ...(await captureBand(page, parts, frame))])
+  for (const crossed of batch.filter(item => !grounds.has(item.at))) {
+    for (const [at, ground] of await captureBand(page, [[crossed]], frame)) grounds.set(at, ground)
+  }
+  return grounds
 }
 
 // Runs `axe-core` over the page, or over the elements the Playwright selector
@@ -441,6 +492,9 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     const grounds = (run.incomplete.find(result => result.id === 'color-contrast')?.nodes ?? []).filter(node =>
       node.any.some(({ data }) => settings.reasons.includes(data?.messageKey) && !decoration(node, data.messageKey))
     )
+    document.querySelectorAll(`[${settings.marker}]`).forEach(stale => {
+      stale.removeAttribute(settings.marker)
+    })
     grounds.forEach((node, at) => {
       node.element?.setAttribute(settings.marker, String(at))
     })
@@ -450,7 +504,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     }
   }, options)
   if (unresolved.length === 0) return findings
-  await page.addStyleTag({ content: CAPTURE_STYLES })
+  await page.addStyleTag({ content: captureStyles })
   const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
   const pinned = items.filter(item => item.batchable && item.pinned)
@@ -483,7 +537,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   }
   const failed: string[] = []
   for (const [at, target] of unresolved.entries()) {
-    const ground = grounds.get(at) ?? (await groundOf(page.locator(`[${GROUND}="${at}"]`)))
+    const ground = grounds.get(at) ?? (await groundOf(page, at))
     const ratio = lowestContrast(ground)
     if (ratio < textFloor) failed.push(`${target} at ${ratio.toFixed(2)}:1`)
   }
