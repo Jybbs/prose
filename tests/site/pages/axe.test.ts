@@ -195,6 +195,17 @@ const OVERLAPPED = [
     name: 'a fixed text another covers'
   },
   {
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#000, #010101); color: #f5f5f5; left: 0; ' +
+      'margin: 0; outline: 60px solid currentColor; position: fixed; top: 0">Label</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 400px; ' +
+      'position: fixed; top: 0">Text apart from both</p>' +
+      WHITE_TEXT,
+    name: 'the third fixed text over the first one'
+  },
+  {
     expected: '#under at 0.00:1',
     html:
       '<div id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; ' +
