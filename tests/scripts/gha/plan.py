@@ -206,7 +206,7 @@ def test_badges_read_family_metadata(
         param(
             "pull_request",
             ["tests/site/pages/nested/extra.test.ts"],
-            {"check", "deploy"},
+            {"deploy"},
             id = "site-page-suite"
         ),
         param("pull_request", ["vendor/a/b.md"], {"check", "release"}, id="vendored"),

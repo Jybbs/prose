@@ -538,7 +538,8 @@ def test_the_axe_shares_cover_every_page():
     Asserts that the `sweep` rows of `deploy.yml` name each share of the
     built pages once and hand it to the audit, so no page goes unread, and
     that every row runs the audit while each other suite `site:sweep` reads
-    runs in one row.
+    runs in one row, the step passing `site:sweep` each suite its row names
+    as an argument of its own.
     """
     sweep  = JOBS["sweep"]
     rows   = sweep["strategy"]["matrix"]["include"]
@@ -555,6 +556,9 @@ def test_the_axe_shares_cover_every_page():
     assert all("pages/axe.test" in files for files in named)
     assert audit["env"]["FILES"] == "${{ matrix.files }}"
     assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
+    assert audit["run"].splitlines()[-2:] == [
+        'read -ra files <<< "$FILES"', 'mise run site:sweep "${files[@]}"'
+    ]
 
 
 def test_the_deploy_workflow_returns_the_preview_address():
@@ -1134,3 +1138,24 @@ def test_warm_installs_the_module_tools_for_each_wasm_task(command: str):
     steps = load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
     step  = next(step for step in steps if step["name"] == "Provision Cargo")
     assert set(step["with"]["tools"].split()) <= set(row["tools"].split())
+
+
+def test_warm_saves_the_wasm_build_under_the_key_press_restores():
+    """
+    Asserts that the warm row running `wasm:pack` saves its target cache
+    under the `shared-key` the `press` job of `deploy.yml` restores, and
+    that the warm step hands both of the row's cache settings on.
+    """
+    rows  = WARM["checks"]["strategy"]["matrix"]["include"]
+    row   = next(row for row in rows if "wasm:pack" in row["command"].split())
+    named = {
+        job: next(s for s in steps if s["name"] == "Provision Cargo")["with"]
+        for job, steps in {
+            "press" : JOBS["press"]["steps"],
+            "warm"  : WARM["checks"]["steps"]
+        }.items()
+    }
+    assert row["shared-key"] == named["press"]["shared-key"] != ""
+    assert row.get("save") != "false"
+    assert named["warm"]["save"] == "${{ matrix.save }}"
+    assert named["warm"]["shared-key"] == "${{ matrix.shared-key }}"

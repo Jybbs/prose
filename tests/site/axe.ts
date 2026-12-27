@@ -248,12 +248,10 @@ async function underInkBatch({
   return groups.map(({ lines, within }) => {
     const colors = new Map<string, [string, string]>()
     for (const { height, width, x, y } of lines) {
-      const top = Math.max(0, Math.round(y))
-      const left = Math.max(0, Math.round(x))
-      const bottom = Math.min(ground.height, Math.max(top + (height > 0 ? 1 : 0), Math.round(y + height)))
-      const right = Math.min(ground.width, Math.max(left + (width > 0 ? 1 : 0), Math.round(x + width)))
-      for (let row = top; row < bottom; row++) {
-        for (let column = left; column < right; column++) {
+      const bottom = Math.min(ground.height, Math.ceil(y + height))
+      const right = Math.min(ground.width, Math.ceil(x + width))
+      for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
+        for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
           const at = (row * ground.width + column) * 4
           if (within.some(part => differs(parts[part]!, at))) return null
           if (!differs(drawn, at)) continue
@@ -391,14 +389,6 @@ async function captureBand(
   )
 }
 
-// Splits the items on each bit of their position, so any two sit on different
-// sides of at least one split, and returns both sides of every split.
-function sides(items: GroundProbe[]): GroundProbe[][] {
-  return Array.from({ length: Math.ceil(Math.log2(items.length)) }, (_, bit) =>
-    [0, 1].map(side => items.filter((_item, at) => ((at >> bit) & 1) === side))
-  ).flat()
-}
-
 // Runs `axe-core` over the page, or over the elements the Playwright selector
 // `scope` matches, limited to the rules `runOnly` names where it names any. A
 // text whose contrast `axe-core` leaves unresolved, a glyph `aria-hidden` hides
@@ -435,7 +425,8 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   const grounds = new Map<number, Ground>()
   const pinned = items.filter(item => item.batchable && item.pinned)
   if (pinned.length >= 2) {
-    for (const [at, ground] of await captureBand(page, pinned, view, sides(pinned))) grounds.set(at, ground)
+    const alone = pinned.map(item => [item])
+    for (const [at, ground] of await captureBand(page, pinned, view, alone)) grounds.set(at, ground)
   }
   const opaque = items.filter(item => item.batchable && !item.pinned)
   if (opaque.length >= 2) {

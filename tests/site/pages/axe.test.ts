@@ -181,11 +181,46 @@ const WHITE_TEXT =
   '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
   'left: 0; margin: 0; position: fixed; top: 44px">Text</p>'
 
-// Hiding both elements in one capture also hides the failing text's ground.
-const OVERLAPPED = [
+// Sets a fixed label `left` pixels in, whose outer shadow in `color` covers
+// the text `WHITE_TEXT` places.
+const shadowOver = (color: string, left: number): string =>
+  `<p style="-webkit-text-fill-color: #f5f5f5; background: linear-gradient(#000, #010101); ` +
+  `box-shadow: -${left}px 36px currentColor; color: ${color}; font-size: 20px; left: ${left}px; ` +
+  'line-height: 1.4; margin: 0; position: fixed; top: 8px">Label</p>'
+
+// Fixed texts the audit reads in one capture of the viewport, each failing at
+// a ratio that capture misses without the text's own.
+const PINNED = [
+  {
+    // Two white shadows at 40% over a black one, either alone restoring the
+    // #666 ground the text holds 5.74:1 against and both together lightening it.
+    expected: '#under at 2.52:1',
+    html:
+      '<div style="background: #666; height: 120px; left: 0; position: fixed; top: 0; width: 300px"></div>' +
+      shadowOver('#000', 80) +
+      shadowOver('rgb(255 255 255 / .4)', 160) +
+      shadowOver('rgb(255 255 255 / .4)', 240) +
+      WHITE_TEXT,
+    name: 'a fixed text under two shadows that only together change its ground'
+  },
+  {
+    // A black text whose line box opens 0.6px into the last pixel column of a
+    // #333 ground, where its ink holds 1.66:1.
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="background: #333; height: 120px; left: 0; position: fixed; top: 0; width: 11px"></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; ' +
+      'left: 10.6px; margin: 0; position: fixed; top: 0">Text' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<rect fill="#000" height="8" width="10" x="-1"/></svg></p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 400px; ' +
+      'position: fixed; top: 0">Text apart from the first</p>',
+    name: 'a fixed text whose line box opens inside a pixel'
+  },
   {
     // A gray fixed text at 4.44:1 whose right side a passing fixed text covers,
-    // on a ground the gray would hold 1.9:1 against.
+    // on a ground the gray would hold 1.9:1 against, which one capture hiding
+    // both texts also hides.
     expected: '#under at 4.44:1',
     html:
       '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; ' +
@@ -339,7 +374,7 @@ describe('the pixel fallback', () => {
     }
   })
 
-  it.concurrent.for(shardOf(OVERLAPPED, SHARE))(
+  it.concurrent.for(shardOf(PINNED, SHARE))(
     'reads $name at the ratio its own capture holds',
     async ({ expected, html }, { expect }) => {
       const page = await (await contexts.light).newPage()
