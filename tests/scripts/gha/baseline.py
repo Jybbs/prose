@@ -1,6 +1,12 @@
 """
-Pins that the baseline `gha:baseline` bakes in place and the head
-`rust:delta` then formats with each come from a build of their own.
+Pins when `gha:baseline` serves a restored stage and when it bakes again,
+and that a baseline baked in place and the head `rust:delta` then formats
+with each come from a build of their own.
+
+The row serves a complete stage baked at the parent, or at an earlier commit
+whose bake inputs match the parent's, while the head leaves the bake's own
+code unchanged. It bakes again, naming the reason, where any of these fails,
+no stage was restored, or git cannot fetch or compare the commits.
 """
 
 from collections.abc import Callable
