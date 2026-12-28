@@ -10,7 +10,9 @@ from pytest          import fixture, mark, param
 from shutil          import rmtree
 from subprocess      import CompletedProcess, run
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT     = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / "tests/scripts/fixtures/delta"
+SUMMARY  = '{"files_visited":1,"kind":"summary","rules_fired":{},"schema_version":1}\n'
 
 
 @fixture
@@ -35,6 +37,33 @@ def delta(delta: Callable[..., CompletedProcess]) -> Callable[..., CompletedProc
         return delta(name, *args, **variables)
 
     return run_task
+
+
+@fixture
+def record_lack(tmp_path: Path) -> Callable[[str], str]:
+    """
+    Builds a reader of what `record_lacks` finds missing in a record.
+
+    Returns:
+        A function writing its text as a record and returning what the
+        library named, stripped, which is empty for a whole record.
+    """
+    script = 'source "$1/.mise/lib/delta.bash"; record_lacks "$2"'
+    path   = tmp_path / "record.ndjson"
+
+    def read(record: str) -> str:
+        """
+        Runs `record_lacks` over a file holding `record`.
+        """
+        path.write_text(record, encoding="utf-8")
+        return run(
+            ["bash", "-euo", "pipefail", "-c", script, "bash", str(ROOT), str(path)],
+            capture_output = True,
+            check          = True,
+            text           = True
+        ).stdout.strip()
+
+    return read
 
 
 def git(root: Path, *args: str) -> str:
@@ -74,6 +103,8 @@ def test_bake_leaves_an_existing_stage_intact(
     ("visited", "counts"),
     [
         param(0, ',"rules_fired":{}', id = "no file visited"),
+        param("1e0", ',"rules_fired":{}', id = "an exponent visit count"),
+        param(1, ',"rules_fired":{"align-equals":1e0}', id = "an exponent rule count"),
         param(1, "", id = "no rule counts"),
         param(1, ',"rules_fired":null', id = "null rule counts"),
         param(1, ',"rules_fired":[1]', id = "a list of counts"),
@@ -86,7 +117,7 @@ def test_bake_stops_on_a_summary_delta_cannot_read(
     counts   : str,
     delta    : Callable[..., CompletedProcess],
     tmp_path : Path,
-    visited  : int
+    visited  : int | str
 ):
     """
     Pins that a bake stops at a width whose summary visits no file, or lacks
@@ -94,7 +125,8 @@ def test_bake_stops_on_a_summary_delta_cannot_read(
     """
     (tmp_path / "clone/crate/src/formatter").write_text(
         "#!/bin/sh\n"
-        f"""echo '{{"files_visited":{visited},"kind":"summary"{counts}}}'\n""",
+        f"""echo '{{"files_visited":{visited},"kind":"summary"{counts},"""
+        """"schema_version":1}'\n""",
         encoding = "utf-8"
     )
     stage = tmp_path / "stage"
@@ -366,6 +398,118 @@ def test_delta_writes_its_scratch_under_the_temporary_directory(
 
     assert [Path(path).parent for path in paths] == [stage, stage]
     assert not (tmp_path / "clone/.cache/scratch").exists()
+
+
+@mark.parametrize(
+    ("record", "missing"),
+    [
+        *(
+            param(
+                f'{{"files_visited":{visited},"kind":"summary",'
+                '"rules_fired":{},"schema_version":1}\n',
+                "one summary of visited files",
+                id = f"files_visited {visited}"
+            )
+            for visited in (
+                '"0"', '"1"', "-0", "-1", "0", "0.5", "1.0",
+                "18446744073709551616", "1e0", "[]", "null", "true", "{}"
+            )
+        ),
+        *(
+            param(
+                '{"files_visited":1,"kind":"summary",'
+                f'"rules_fired":{{"align-equals":{count}}},"schema_version":1}}\n',
+                "whole, nonnegative rule counts",
+                id = f"count {count}"
+            )
+            for count in (
+                '"1"', "-0", "-1", "1.0", "18446744073709551616", "1E2",
+                "1e0", "[]", "false", "null", "{}"
+            )
+        ),
+        *(
+            param(
+                '{"files_visited":1,"kind":"summary",'
+                f'"rules_fired":{{}},"schema_version":{version}}}\n',
+                "a summary of schema version 1",
+                id = f"schema_version {version}"
+            )
+            for version in ('"1"', "0", "1.0", "1e0", "2", "null", "true")
+        ),
+        *(
+            param(
+                f"{line}\n{SUMMARY}",
+                "a filename and code per fix",
+                id = f"line {line}"
+            )
+            for line in (
+                '{"code":"align-equals","filename":null}',
+                '{"code":1,"filename":"a.py"}',
+                "{}"
+            )
+        ),
+        *(
+            param(f"{SUMMARY}{line}", "valid JSON", id=f"line {line}")
+            for line in (
+                '{"code":"align-equals","file', '{"code":NaN}',
+                '{"code":null,"code":null,"filename":"a.py"}',
+                '{"code":null,"filename":"a.py"},'
+            )
+        ),
+        param(SUMMARY * 2, "one summary of visited files", id = "two summaries")
+    ]
+)
+def test_record_lacks_names_what_delta_cannot_read(
+    missing     : str,
+    record      : str,
+    record_lack : Callable[[str], str]
+):
+    """
+    Pins that each count is read as it is written, so a spelling Rust's
+    `usize` refuses is named, as is each line of another shape.
+    """
+    assert record_lack(record) == missing
+
+
+@mark.parametrize(
+    "record",
+    [
+        param((FIXTURES / "record.ndjson").read_text("utf-8"), id = "a refused file"),
+        param(SUMMARY, id = "no rule fired"),
+        param(
+            SUMMARY.replace(
+                "{}",
+                '{"align-equals":0,"wrap-docstrings":18446744073709551615}'
+            ),
+            id = "the least and greatest counts"
+        )
+    ]
+)
+def test_record_lacks_nothing_in_a_record_delta_reads(
+    record      : str,
+    record_lack : Callable[[str], str]
+):
+    """
+    Pins that a record of the shape the real reducer writes is whole.
+    """
+    assert record_lack(record) == ""
+
+
+@mark.usefixtures("delta")
+def test_record_stand_in_reduces_a_stream_as_the_real_binary_does():
+    """
+    Pins that the stand-in `record` writes the record the Rust suite holds
+    the real one to.
+    """
+    reduced = run(
+        ["record", "/stage/"],
+        capture_output = True,
+        check          = True,
+        input          = (FIXTURES / "stream.ndjson").read_text("utf-8"),
+        text           = True
+    )
+
+    assert reduced.stdout == (FIXTURES / "record.ndjson").read_text("utf-8")
 
 
 def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Path):

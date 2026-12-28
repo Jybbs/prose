@@ -5,8 +5,10 @@ Pins that the baseline `gha:baseline` bakes in place and the head
 
 from collections.abc import Callable
 from pathlib         import Path
-from pytest          import fixture, mark
+from pytest          import fixture, mark, param
 from subprocess      import CompletedProcess, run
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @fixture
@@ -188,6 +190,31 @@ def test_the_row_compares_an_older_stage_with_its_parent(
             '{"files_visited":1,"kind":"summary",'
             '"rules_fired":{"align-equals":1.0},"schema_version":1}\n',
             "whole, nonnegative rule counts in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":1e0},"schema_version":1}\n',
+            "whole, nonnegative rule counts in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":"0","kind":"summary",'
+            '"rules_fired":{},"schema_version":1}\n',
+            "one summary of visited files in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{},"schema_version":2}\n',
+            "a summary of schema version 1 in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"code":"align-equals","filename":null}\n'
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{},"schema_version":1}\n',
+            "a filename and code per fix in"
         )
     ]
 )
@@ -202,9 +229,10 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     """
     Checks that a matching key with an empty file, a record cut off before
     its summary or inside a line, a record holding a bare JSON value, a
-    summary whose rule counts are missing or malformed, or a missing tree
-    leads to a fresh stage that the head can use, and that the log names
-    which of these the stage held.
+    summary of another schema version or whose visit or rule counts are
+    missing or malformed, a fix naming no file, or a missing tree leads to a
+    fresh stage that the head can use, and that the log names which of these
+    the stage held.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")
@@ -221,6 +249,45 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     reported = delta("rust/delta", PROSE_DELTA_STAGE=str(cached_stage))
     assert reported.returncode == 0, reported.stderr
     assert "module.py" in reported.stdout.splitlines()
+
+
+@mark.parametrize(
+    "record",
+    [
+        param(
+            (ROOT / "tests/scripts/fixtures/delta/record.ndjson").read_text("utf-8"),
+            id = "a refused file"
+        ),
+        param(
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{},"schema_version":1}\n',
+            id = "no rule fired"
+        )
+    ]
+)
+def test_the_row_serves_a_restored_record_delta_reads(
+    cached_stage : Path,
+    delta        : Callable[..., CompletedProcess],
+    record       : str,
+    tmp_path     : Path
+):
+    """
+    Pins that the row keeps a restored stage, record untouched, where a file
+    was refused for its syntax or no rule fired.
+    """
+    parent = git(tmp_path / "clone", "rev-parse", "main")
+    held   = cached_stage / ".git/base-88.ndjson"
+    held.write_text(record, encoding="utf-8")
+    served = delta(
+        "gha/baseline",
+        PARENT   = parent,
+        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        STAGE    = str(cached_stage)
+    )
+
+    assert served.returncode == 0, served.stderr
+    assert served.stdout == f"the stage baked at {parent} serves {parent}\n"
+    assert held.read_text(encoding="utf-8") == record
 
 
 @mark.parametrize(

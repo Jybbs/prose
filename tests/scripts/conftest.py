@@ -185,10 +185,11 @@ def delta(
     Clones a scratch repository into `clone`, alone beside its upstream,
     on a `feature` branch whose formatter writes a module of the corpus
     as `head` where `main` writes it as `main`. A stand-in `cargo` builds
-    the formatter of the tree it runs in, counts any binary already in the
-    target directory as built, and builds a `delta` binary reporting the
-    files whose formatting differs and a `record` binary passing its input
-    through unchanged, beside stand-in `mise` and `python` commands.
+    the formatter of the tree it runs in, counts any binary already in
+    the target directory as built, and builds a `delta` binary reporting
+    the files whose formatting differs and a `record` binary running the
+    stand-in `record` command, which reduces a stream as the real one does,
+    beside stand-in `mise` and `python` commands.
 
     Returns:
         A function running the task at `name` in the clone with `args` under
@@ -228,7 +229,7 @@ def delta(
         '  "$probe --bin record --message-format json-render-diagnostics'
         ' --profile probe --quiet")\n'
         '    mkdir -p "${binary%/*}"\n'
-        "    printf '#!/bin/sh\\nexec cat\\n' > \"$binary\"\n"
+        '    printf \'#!/bin/sh\\nexec record "$1"\\n\' > "$binary"\n'
         '    chmod 755 "$binary"\n'
         "    ;;\n"
         '  "$probe --bins --profile probe --quiet") exit ;;\n'
@@ -249,9 +250,20 @@ def delta(
         'case "$2" in\n'
         f"  *sysconfig*) echo {quote(str(corpus))} ;;\n"
         "  *sys.version_info*) echo 3.15 ;;\n"
-        f'  *tomllib*) exec {quote(executable)} "$@" ;;\n'
+        f'  *tomllib* | *files_visited*) exec {quote(executable)} "$@" ;;\n'
         '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
+    )
+    stand_in(
+        "record",
+        'exec jq -Rr --arg prefix "$1" \'\n'
+        "  . as $text | fromjson\n"
+        '  | if .kind == "summary" then\n'
+        "      select(.schema_version == 1) | $text\n"
+        "    else\n"
+        "      {code, filename: (.filename | ltrimstr($prefix))} | tojson\n"
+        "    end\n"
+        "'\n"
     )
 
     def formatter(value: str) -> str:

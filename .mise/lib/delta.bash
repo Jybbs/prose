@@ -89,24 +89,52 @@ format_widths() {
 }
 
 record_lacks() {
-  jq -rs '
-    if all(type == "object") | not then
-      "only JSON objects"
-    else
-      map(select(.kind == "summary"))
-      | if (length == 1 and .[0].files_visited > 0) | not then
-          "one summary of visited files"
-        elif
-          .[0].rules_fired
-          | type == "object"
-            and all(.[]; type == "number" and (tojson | test("^[0-9]{1,19}$")))
-        then
-          empty
-        else
-          "whole, nonnegative rule counts"
-        end
-    end
-  ' "$1" || echo "valid JSON"
+  python -c '
+import json, sys
+
+def integer(text):
+    return float(text) if text.startswith("-") else int(text)
+
+def is_count(value):
+    return type(value) is int and value < 2**64
+
+def is_fix(record):
+    code, filename = record.get("code"), record.get("filename")
+    return isinstance(code, str | None) and isinstance(filename, str)
+
+def lacks(records):
+    if not all(isinstance(record, dict) for record in records):
+        return "only JSON objects"
+    summaries = [record for record in records if record.get("kind") == "summary"]
+    visited   = [summary.get("files_visited") for summary in summaries]
+    if len(visited) != 1 or not is_count(visited[0]) or visited[0] == 0:
+        return "one summary of visited files"
+    version = summaries[0].get("schema_version")
+    if not is_count(version) or version != 1:
+        return "a summary of schema version 1"
+    counts = summaries[0].get("rules_fired")
+    if not isinstance(counts, dict) or not all(map(is_count, counts.values())):
+        return "whole, nonnegative rule counts"
+    if not all(is_fix(record) for record in records if record is not summaries[0]):
+        return "a filename and code per fix"
+
+def unique(pairs):
+    record = dict(pairs)
+    if len(record) < len(pairs):
+        raise ValueError("a key repeats")
+    return record
+
+read = json.JSONDecoder(
+    object_pairs_hook=unique, parse_constant=sys.exit, parse_int=integer
+).decode
+try:
+    with open(sys.argv[1], encoding="utf-8") as lines:
+        missing = lacks([read(line) for line in lines if line.strip()])
+except (RecursionError, ValueError) as error:
+    sys.exit(f"{sys.argv[1]}: {error}")
+if missing:
+    print(missing)
+' "$1" || echo "valid JSON"
 }
 
 stage_corpus() {

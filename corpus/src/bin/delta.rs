@@ -1,8 +1,9 @@
 //! Renders the delta between a stage's base and head cycles at each width.
 //!
 //! Reads `<stage>/.git/base-<width>.ndjson` and `head-<width>.ndjson`, each
-//! carrying a run's summary record and one `{code, filename}` record per fix,
-//! and renders per width the rules whose firing count moved, sorted by the
+//! carrying a run's summary record, one `{code, filename}` record per fix,
+//! and one whose code is null per file its target's syntax refused, and
+//! renders per width the rules whose firing count moved, sorted by the
 //! size of the move, the files each rule newly fires on or no longer fires
 //! on, and git's diffstat between the two recorded trees, each named by the
 //! tree id in `<stage>/.git/<side>-<width>`.
@@ -22,6 +23,10 @@ use serde::Deserialize;
 use serde_json::Deserializer;
 use tabled::{builder::Builder, settings::Style};
 
+/// The name a movement line gives the refused files, which no rule slug can
+/// spell.
+const REFUSED: &str = "syntax error";
+
 /// How many files a movement line names before it counts the rest.
 const SHOWN: usize = 3;
 
@@ -35,7 +40,8 @@ struct Args {
     widths: Vec<String>,
 }
 
-/// One cycle's summary record and the files each rule fired on.
+/// One cycle's summary record and the files each rule fired on, with the
+/// refused files under [`REFUSED`].
 #[derive(Default)]
 struct Cycle {
     counts: BTreeMap<String, usize>,
@@ -50,6 +56,7 @@ impl Cycle {
         for record in Deserializer::from_str(&fs_err::read_to_string(path)?).into_iter::<Record>() {
             match record? {
                 Record::Fix { code, filename } => {
+                    let code = code.unwrap_or_else(|| REFUSED.to_owned());
                     cycle.fired.entry(code).or_default().insert(filename);
                 }
                 Record::Summary { rules_fired } => cycle.counts = rules_fired,
@@ -60,12 +67,13 @@ impl Cycle {
 }
 
 /// One line of a cycle's stream, where a fix line names its rule and the file
-/// the fix landed in, and a summary line carries the per-rule counts.
+/// the fix landed in, a refused file's line names no rule, and a summary line
+/// carries the per-rule counts.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Record {
     Fix {
-        code: String,
+        code: Option<String>,
         filename: String,
     },
     Summary {
@@ -255,6 +263,27 @@ mod tests {
         }
     }
 
+    fn recorded() -> Cycle {
+        let record = "../tests/scripts/fixtures/delta/record.ndjson";
+        Cycle::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(record)).unwrap()
+    }
+
+    #[test]
+    fn cycle_reads_the_counts_and_the_refused_file_record_writes() {
+        let cycle = recorded();
+        let slugs = ["align-equals", "band-constants", "miscased-constants"];
+
+        assert_eq!(
+            cycle.counts,
+            slugs.map(|slug| (slug.to_owned(), 1)).into_iter().collect()
+        );
+        assert_eq!(cycle.fired.len(), slugs.len() + 1);
+        assert_eq!(
+            cycle.fired[REFUSED],
+            BTreeSet::from(["refused.py".to_owned()])
+        );
+    }
+
     #[test]
     fn diffstat_reads_base_to_head_and_caps_the_files() {
         let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
@@ -280,6 +309,28 @@ mod tests {
         assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
         assert!(!stat.contains("(-)"), "{stat}");
         assert_eq!(stat.matches(".py").count(), 5);
+    }
+
+    #[test]
+    fn exponent_rule_count_is_no_record() {
+        let summary = r#"{"kind":"summary","rules_fired":{"align-equals":1e0}}"#;
+        assert!(serde_json::from_str::<Record>(summary).is_err());
+    }
+
+    #[test]
+    fn movements_name_a_newly_refused_file() {
+        let mut base = recorded();
+        base.fired.remove(REFUSED);
+        let report = Report {
+            base,
+            head: recorded(),
+            stage: PathBuf::new(),
+            width: "88".to_owned(),
+        };
+        assert_eq!(
+            report.movements(),
+            "  syntax error newly fires on 1 file (refused.py)\n"
+        );
     }
 
     #[test]
