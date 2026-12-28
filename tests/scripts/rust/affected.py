@@ -26,6 +26,16 @@ WASM = [*SUITE, "cargo nextest run --locked --package prose_wasm"]
         param("crate/src/lib.rs", WASM, id = "crate"),
         param("harness/src/lib.rs", SUITE, id = "harness"),
         param("tests/rust/fixtures/case/input.py", SUITE, id = "fixture"),
+        param(
+            "tests/scripts/fixtures/delta/record.ndjson",
+            SUITE,
+            id = "recorded fixture"
+        ),
+        param(
+            "tests/scripts/fixtures/delta/stream.ndjson",
+            SUITE,
+            id = "streamed fixture"
+        ),
         param("tools/bench/src/lib.rs", SUITE, id = "nested member"),
         param("vendor/annotate-snippets/src/lib.rs", SUITE, id = "vendored crate"),
         param("vendor/patched/src/lib.rs", WASM, id = "excluded path dependency"),
@@ -41,11 +51,12 @@ def test_affected_runs_the_suite_once_a_change_reaches_a_rust_path(
     """
     Pins that a change to a Rust source, a workspace member `cargo metadata`
     lists, the integration tests and fixtures under `tests/rust/`, the
-    vendored crates under `vendor/`, or a file configuring the workspace's
-    build or its toolchain runs both `cargo nextest run` commands of
-    `rust:suite`, followed by the `prose_wasm` tests only where the
-    change reaches `prose_wasm`, a member it depends on outside its dev
-    dependencies, or the workspace manifest and lockfile.
+    fixtures the corpus binaries share with `tests/scripts/`, the vendored
+    crates under `vendor/`, or a file configuring the workspace's build or
+    its toolchain runs both `cargo nextest run` commands of `rust:suite`,
+    followed by the `prose_wasm` tests only where the change reaches
+    `prose_wasm`, a member it depends on outside its dev dependencies, or
+    the workspace manifest and lockfile.
     """
     finished = affected(changed, "edited", group="rust")
 

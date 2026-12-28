@@ -15,6 +15,7 @@ changed=$(
     Cargo.lock \
     Cargo.toml \
     tests/rust \
+    tests/scripts/fixtures \
     vendor \
     $members
 )

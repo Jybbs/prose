@@ -44,7 +44,7 @@ struct Args {
 /// refused files under [`REFUSED`].
 #[derive(Default)]
 struct Cycle {
-    counts: BTreeMap<String, usize>,
+    counts: BTreeMap<String, u64>,
     fired: FxHashMap<String, BTreeSet<String>>,
 }
 
@@ -55,30 +55,35 @@ impl Cycle {
         let mut cycle = Self::default();
         for record in Deserializer::from_str(&fs_err::read_to_string(path)?).into_iter::<Record>() {
             match record? {
-                Record::Fix { code, filename } => {
+                Record::Fix(Fix { code, filename }) => {
                     let code = code.unwrap_or_else(|| REFUSED.to_owned());
                     cycle.fired.entry(code).or_default().insert(filename);
                 }
-                Record::Summary { rules_fired } => cycle.counts = rules_fired,
+                Record::Tagged(Tagged::Summary { rules_fired }) => cycle.counts = rules_fired,
             }
         }
         Ok(cycle)
     }
 }
 
-/// One line of a cycle's stream, where a fix line names its rule and the file
-/// the fix landed in, a refused file's line names no rule, and a summary line
-/// carries the per-rule counts.
-#[derive(Deserialize)]
+/// The rule and the file one fix landed in, where a refused file's code is an
+/// explicit null. The `deserialize_with` keeps serde from reading an absent
+/// `code` as that null.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fix {
+    #[serde(deserialize_with = "Option::deserialize")]
+    code: Option<String>,
+    filename: String,
+}
+
+/// One line of a cycle's stream, where a line holding any key beyond a fix's
+/// own is read by its `kind`.
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Record {
-    Fix {
-        code: Option<String>,
-        filename: String,
-    },
-    Summary {
-        rules_fired: BTreeMap<String, usize>,
-    },
+    Fix(Fix),
+    Tagged(Tagged),
 }
 
 /// The two cycles one width compares, rendered as terminal text.
@@ -112,7 +117,7 @@ impl Report {
             .filter_map(|slug| {
                 let before = self.base.counts.get(slug).copied().unwrap_or(0);
                 let after = self.head.counts.get(slug).copied().unwrap_or(0);
-                let delta = after.cast_signed() - before.cast_signed();
+                let delta = i128::from(after) - i128::from(before);
                 (delta != 0).then_some((slug, before, after, delta))
             })
             .sorted_by_key(|&(slug, _, _, delta)| (Reverse(delta.abs()), slug))
@@ -218,6 +223,13 @@ impl Report {
     }
 }
 
+/// A line named by its `kind`, where the summary carries the per-rule counts.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+enum Tagged {
+    Summary { rules_fired: BTreeMap<String, u64> },
+}
+
 /// Runs `git` with `args` inside `dir`, failing on a nonzero exit.
 fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let run = Command::new("git").current_dir(dir).args(args).output()?;
@@ -253,6 +265,8 @@ fn section(text: &str, empty: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     struct Scratch(PathBuf);
@@ -261,6 +275,24 @@ mod tests {
         fn drop(&mut self) {
             drop(fs_err::remove_dir_all(&self.0));
         }
+    }
+
+    /// Renders the count table between two cycles of the given rule counts.
+    fn counted(base: &[(&str, u64)], head: &[(&str, u64)]) -> String {
+        let cycle = |counts: &[(&str, u64)]| Cycle {
+            counts: counts
+                .iter()
+                .map(|&(slug, count)| (slug.to_owned(), count))
+                .collect(),
+            ..Cycle::default()
+        };
+        Report {
+            base: cycle(base),
+            head: cycle(head),
+            stage: PathBuf::new(),
+            width: "88".to_owned(),
+        }
+        .counts()
     }
 
     fn recorded() -> Cycle {
@@ -312,9 +344,65 @@ mod tests {
     }
 
     #[test]
+    fn counts_render_each_move_across_the_unsigned_range() {
+        let halfway = 1 << 63;
+        for (before, after, delta) in [
+            (0, halfway, "+9223372036854775808"),
+            (0, u64::MAX, "+18446744073709551615"),
+            (halfway - 1, 0, "-9223372036854775807"),
+            (halfway, 0, "-9223372036854775808"),
+            (halfway, halfway - 1, "-1"),
+            (u64::MAX, 0, "-18446744073709551615"),
+        ] {
+            let text = counted(&[("align-equals", before)], &[("align-equals", after)]);
+            let row = text.lines().last().unwrap().split_whitespace();
+
+            assert_eq!(
+                row.collect_vec(),
+                [
+                    "align-equals",
+                    before.to_string().as_str(),
+                    after.to_string().as_str(),
+                    delta
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn counts_sort_the_widest_move_first() {
+        let text = counted(
+            &[("align-colons", 1), ("align-equals", u64::MAX)],
+            &[("align-colons", 3), ("wrap-docstrings", 1 << 63)],
+        );
+        let slugs = text
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().next());
+
+        assert_eq!(
+            slugs.collect_vec(),
+            ["align-equals", "wrap-docstrings", "align-colons"]
+        );
+    }
+
+    #[test]
     fn exponent_rule_count_is_no_record() {
         let summary = r#"{"kind":"summary","rules_fired":{"align-equals":1e0}}"#;
         assert!(serde_json::from_str::<Record>(summary).is_err());
+    }
+
+    #[test]
+    fn fix_of_another_shape_is_no_record() {
+        for line in [
+            r#"{"filename":"a.py"}"#,
+            r#"{"code":null}"#,
+            r#"{"code":null,"filename":"\ud800.py"}"#,
+            r#"{"code":null,"filename":"a.py","kind":"syntax_error"}"#,
+            r#"{"code":null,"filename":"a.py","kind":"summary","rules_fired":null}"#,
+        ] {
+            assert!(serde_json::from_str::<Record>(line).is_err(), "{line}");
+        }
     }
 
     #[test]
@@ -353,5 +441,14 @@ mod tests {
     #[test]
     fn section_indents_its_text() {
         assert_eq!(section("one\ntwo", "nothing"), "  one\n  two\n");
+    }
+
+    #[test]
+    fn summary_naming_a_code_and_a_file_keeps_its_counts() {
+        let line = r#"{"code":null,"filename":"a.py","kind":"summary","rules_fired":{"x":1}}"#;
+        assert_matches!(
+            serde_json::from_str(line).unwrap(),
+            Record::Tagged(Tagged::Summary { rules_fired }) if rules_fired["x"] == 1
+        );
     }
 }

@@ -91,6 +91,7 @@ format_widths() {
 record_lacks() {
   python -c '
 import json, sys
+from collections import Counter
 
 def integer(text):
     return float(text) if text.startswith("-") else int(text)
@@ -99,8 +100,11 @@ def is_count(value):
     return type(value) is int and value < 2**64
 
 def is_fix(record):
-    code, filename = record.get("code"), record.get("filename")
-    return isinstance(code, str | None) and isinstance(filename, str)
+    return (
+        record.keys() == {"code", "filename"}
+        and (record["code"] is None or isinstance(record["code"], str))
+        and isinstance(record["filename"], str)
+    )
 
 def lacks(records):
     if not all(isinstance(record, dict) for record in records):
@@ -115,8 +119,19 @@ def lacks(records):
     counts = summaries[0].get("rules_fired")
     if not isinstance(counts, dict) or not all(map(is_count, counts.values())):
         return "whole, nonnegative rule counts"
-    if not all(is_fix(record) for record in records if record is not summaries[0]):
+    fixes = [record for record in records if record is not summaries[0]]
+    if not all(map(is_fix, fixes)):
         return "a filename and code per fix"
+    fired = Counter(fix["code"] for fix in fixes if fix["code"] is not None)
+    total = summaries[0].get("diagnostics_total", fired.total())
+    if not is_count(total) or total != fired.total() or Counter(counts) != fired:
+        return "a fix per diagnostic its summary counts"
+
+def read(line):
+    record = decode(line)
+    if "\\" in line or "kind" in line:
+        json.dumps(record, allow_nan=False, ensure_ascii=False).encode()
+    return record
 
 def unique(pairs):
     record = dict(pairs)
@@ -124,12 +139,12 @@ def unique(pairs):
         raise ValueError("a key repeats")
     return record
 
-read = json.JSONDecoder(
+decode = json.JSONDecoder(
     object_pairs_hook=unique, parse_constant=sys.exit, parse_int=integer
 ).decode
 try:
     with open(sys.argv[1], encoding="utf-8") as lines:
-        missing = lacks([read(line) for line in lines if line.strip()])
+        missing = lacks([read(line) for line in lines if line.strip(" \t\r\n")])
 except (RecursionError, ValueError) as error:
     sys.exit(f"{sys.argv[1]}: {error}")
 if missing:

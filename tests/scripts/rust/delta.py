@@ -12,6 +12,7 @@ from subprocess      import CompletedProcess, run
 
 ROOT     = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "tests/scripts/fixtures/delta"
+LINES    = (FIXTURES / "record.ndjson").read_text("utf-8").splitlines(keepends=True)
 SUMMARY  = '{"files_visited":1,"kind":"summary","rules_fired":{},"schema_version":1}\n'
 
 
@@ -445,6 +446,8 @@ def test_delta_writes_its_scratch_under_the_temporary_directory(
             for line in (
                 '{"code":"align-equals","filename":null}',
                 '{"code":1,"filename":"a.py"}',
+                '{"code":null,"filename":"a.py","kind":"syntax_error"}',
+                '{"filename":"a.py"}',
                 "{}"
             )
         ),
@@ -453,10 +456,48 @@ def test_delta_writes_its_scratch_under_the_temporary_directory(
             for line in (
                 '{"code":"align-equals","file', '{"code":NaN}',
                 '{"code":null,"code":null,"filename":"a.py"}',
-                '{"code":null,"filename":"a.py"},'
+                '{"code":null,"filename":"a.py"},',
+                r'{"code":null,"filename":"\ud800.py"}',
+                r'{"code":null,"filename":"\uDC00.py"}',
+                r'{"code":null,"filename":"\ude00\ud83d.py"}',
+                r'{"\ud800":null}'
             )
         ),
-        param(SUMMARY * 2, "one summary of visited files", id = "two summaries")
+        *(
+            param(f"{SUMMARY}{blank}\n", "valid JSON", id=f"blank {ascii(blank)}")
+            for blank in ("\v", "\f", "\x1c", "\x85", "\xa0", "\u2028")
+        ),
+        param(
+            SUMMARY.replace('"kind"', r'"unstable":[{"file":"\ud800"}],"kind"'),
+            "valid JSON",
+            id = "a lone surrogate in the summary"
+        ),
+        param(
+            SUMMARY.replace('"kind"', '"elapsed":1e999,"kind"'),
+            "valid JSON",
+            id = "a number past the float range in the summary"
+        ),
+        param(SUMMARY * 2, "one summary of visited files", id = "two summaries"),
+        *(
+            param(record, "a fix per diagnostic its summary counts", id=name)
+            for name, record in {
+                "a dropped fix"         : "".join(LINES[1:]),
+                "a repeated fix"        : LINES[0] + "".join(LINES),
+                "a fix of another rule" : LINES[1] + "".join(LINES[1:]),
+                "a refusal for a fix"   : LINES[3] + "".join(LINES[1:]),
+                "a greatest rule count" : SUMMARY.replace(
+                    "{}",
+                    '{"align-equals":18446744073709551615}'
+                ),
+                **{
+                    f"diagnostics_total {total}": "".join(LINES).replace(
+                        '"diagnostics_total":3',
+                        f'"diagnostics_total":{total}'
+                    )
+                    for total in ('"3"', "2", "3.0", "4", "null")
+                }
+            }.items()
+        )
     ]
 )
 def test_record_lacks_names_what_delta_cannot_read(
@@ -466,7 +507,8 @@ def test_record_lacks_names_what_delta_cannot_read(
 ):
     """
     Pins that each count is read as it is written, so a spelling Rust's
-    `usize` refuses is named, as is each line of another shape.
+    `u64` refuses is named, as is each line of another shape and each fix
+    the summary counts that the record leaves out or adds.
     """
     assert record_lack(record) == missing
 
@@ -474,15 +516,25 @@ def test_record_lacks_names_what_delta_cannot_read(
 @mark.parametrize(
     "record",
     [
-        param((FIXTURES / "record.ndjson").read_text("utf-8"), id = "a refused file"),
+        param("".join(LINES), id = "a refused file"),
         param(SUMMARY, id = "no rule fired"),
+        param(LINES[3] + SUMMARY, id = "a refused file where no rule fired"),
         param(
-            SUMMARY.replace(
+            SUMMARY.replace(":1,", ":18446744073709551615,", 1).replace(
                 "{}",
-                '{"align-equals":0,"wrap-docstrings":18446744073709551615}'
+                '{"align-equals":0}'
             ),
-            id = "the least and greatest counts"
-        )
+            id = "the least rule count and greatest visit count"
+        ),
+        param(
+            SUMMARY.replace('"kind"', '"filename":"a.py","kind"'),
+            id = "a summary naming a file"
+        ),
+        param(
+            rf'{{"code":null,"filename":"\ud83d\ude00.py"}}{"\n"}{SUMMARY}',
+            id = "a surrogate pair"
+        ),
+        param(f"\n \t\r\n{SUMMARY}\n", id = "blank lines of JSON whitespace")
     ]
 )
 def test_record_lacks_nothing_in_a_record_delta_reads(

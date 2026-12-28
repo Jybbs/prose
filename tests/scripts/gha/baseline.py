@@ -215,6 +215,19 @@ def test_the_row_compares_an_older_stage_with_its_parent(
             '{"files_visited":1,"kind":"summary",'
             '"rules_fired":{},"schema_version":1}\n',
             "a filename and code per fix in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"filename":"module.py"}\n'
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{},"schema_version":1}\n',
+            "a filename and code per fix in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":1},"schema_version":1}\n',
+            "a fix per diagnostic its summary counts in"
         )
     ]
 )
@@ -230,9 +243,9 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     Checks that a matching key with an empty file, a record cut off before
     its summary or inside a line, a record holding a bare JSON value, a
     summary of another schema version or whose visit or rule counts are
-    missing or malformed, a fix naming no file, or a missing tree leads to a
-    fresh stage that the head can use, and that the log names which of these
-    the stage held.
+    missing or malformed, a fix naming no file or no code, a counted fix
+    the record leaves out, or a missing tree leads to a fresh stage that the
+    head can use, and that the log names which of these the stage held.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")

@@ -4,9 +4,11 @@
 source "$MISE_PROJECT_ROOT/.mise/lib/changes.bash"
 
 naming() {
+  local folders
   [[ -n $changed ]] || return 0
+  folders=$(sed -n 's|^\(tests/scripts/fixtures/[^/]*\)/.*|\1|p' <<<"$changed")
   git grep --files-with-matches --fixed-strings --untracked -f - \
-    -- .mise/tasks tests/scripts <<<"$changed" || (($? == 1))
+    -- .mise/tasks tests/scripts <<<"$changed${folders:+$'\n'$folders}" || (($? == 1))
 }
 
 reached() {
@@ -27,7 +29,7 @@ reached() {
       tests/scripts/*/conftest.py)
         echo "${path%/conftest.py}"
         ;;
-      tests/scripts/*)
+      tests/scripts/*.py)
         echo "$path"
         ;;
     esac

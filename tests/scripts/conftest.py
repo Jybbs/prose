@@ -112,17 +112,19 @@ def affected(
         *args     : str,
         group     : str,
         alongside : tuple[str, ...] = (),
+        copied    : tuple[str, ...] = (),
         main      : bool            = True,
         reading   : tuple[str, ...] = (),
         tracked   : tuple[str, ...] = (),
         upstream  : tuple[str, ...] = ()
     ) -> CompletedProcess:
         """
-        Commits the scratch repository, each path in `reading` naming
-        `changed` in its text, adds each path in `upstream` on `origin/main`
-        after the branch point, changes `changed` and each path in
-        `alongside` in the way `how` names, and runs the task, leaving out
-        `origin/main` where `main` is `False`.
+        Commits the scratch repository, each path in `copied` holding this
+        checkout's own text and each path in `reading` naming `changed` in
+        its text, adds each path in `upstream` on `origin/main` after the
+        branch point, changes `changed` and each path in `alongside` in the
+        way `how` names, and runs the task, leaving out `origin/main` where
+        `main` is `False`.
 
         Args:
             how: One of `committed`, `deleted`, `edited`, `ignored`,
@@ -136,6 +138,7 @@ def affected(
             write(
                 dict.fromkeys(("seed", *changes, *tracked), "x = 1\n")
                 | dict.fromkeys(reading, f'ROOT / "{changed}"\n')
+                | {name: (TASKS.parents[1] / name).read_text() for name in copied}
             )
         )
         git = partial(run, check=True, cwd=repo)
@@ -268,13 +271,16 @@ def delta(
 
     def formatter(value: str) -> str:
         """
-        Renders a formatter that records its extraction path and writes the
-        top-level module as `value`.
+        Renders a formatter that records its extraction path, writes the
+        top-level module as `value`, and prints that module's one diagnostic
+        ahead of the summary counting it.
         """
         return (
             '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
             f'echo "x = \'{value}\'" > "$5/module.py"\n'
-            'echo \'{"files_visited":1,"kind":"summary",'
+            'echo \'{"kind":"diagnostic","code":"align-equals",'
+            '"filename":"\'"$5"\'/module.py"}\'\n'
+            'echo \'{"diagnostics_total":1,"files_visited":1,"kind":"summary",'
             '"rules_fired":{"align-equals":1},"schema_version":1}\'\n'
         )
 
