@@ -3,7 +3,9 @@
 use std::{borrow::Cow, str::FromStr};
 
 use ruff_python_ast::{DictItem, Expr, ExprBinOp, ExprDict, Operator};
-use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString, CFormatType};
+use ruff_python_literal::cformat::{
+    CFormatConversion, CFormatPart, CFormatSpec, CFormatString, CFormatType,
+};
 use ruff_python_stdlib::identifiers::is_identifier;
 use rustc_hash::FxHashMap;
 
@@ -105,10 +107,15 @@ fn bind_dict<'src>(
 }
 
 /// The read `spec` makes of the value at `index`. Every spec but a
-/// string conversion carries a format spec into its field.
+/// string conversion carries a format spec into its field, and `%r` and
+/// `%a` each carry a conversion.
 fn read((index, spec): (usize, &CFormatSpec)) -> FieldRead {
     FieldRead {
         accessed: false,
+        converted: matches!(
+            spec.format_type,
+            CFormatType::String(CFormatConversion::Ascii | CFormatConversion::Repr)
+        ),
         formatted: !matches!(spec.format_type, CFormatType::String(_)),
         index,
     }

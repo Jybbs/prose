@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Format Spec on a Call Ahead of a Name Keeps the Template"
+
+description = '''
+`"{:>3} of {}".format(next(steps), total)` reads `total` before it renders either field, whereas an f-string renders the first field before it reads `total`. The spec runs the `__format__` of whatever `next(steps)` returned, and a conversion such as `!r` or `%r` runs its `__repr__`, either of which can rebind `total`. **`padded` and `quoted` stay as written**, whereas `capped` converts, because a literal follows its call, and `paired` converts, because it renders names alone.
+'''

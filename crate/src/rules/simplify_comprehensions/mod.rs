@@ -5,10 +5,10 @@
 //! reaches `set()` rather than a brace form, because `{}` names an empty
 //! dict. A dict comprehension unpacking pairs collapses only over an
 //! iterable whose members are written as lists or tuples, and a call
-//! around a list or generator binding anything but plain names stands,
-//! because either rewrite could otherwise raise a different exception. A
-//! constructor name the module binds itself leaves every call to it
-//! alone. The walk reads expressions in source order, so an enclosing
+//! stands around a list or generator binding anything but plain names,
+//! and around a generator of pairs that runs code, because either
+//! rewrite could otherwise raise a different exception. A constructor
+//! name the module binds itself leaves every call to it alone. The walk reads expressions in source order, so an enclosing
 //! rewrite is recorded first and a nested candidate whose edits overlap
 //! it is dropped.
 
@@ -115,6 +115,24 @@ mod tests {
     #[case::a_generator_unpacking_in_a_second_clause(
         "set((k, v) for rows in tables for k, v in rows)"
     )]
+    #[case::a_generator_calling_in_its_value("dict((x, next(it)) for x in [1])")]
+    #[case::a_generator_calling_in_its_key("dict((next(it), x) for x in [1])")]
+    #[case::a_generator_calling_in_its_filter("dict((x, x) for x in [1] if next(it))")]
+    #[case::a_generator_calling_for_its_second_clause(
+        "dict((x, y) for x in [1] for y in next(it))"
+    )]
+    #[case::a_generator_calling_past_its_written_pairs(
+        "dict((k, f(v)) for k, v in [(a, 1), (b, 2)])"
+    )]
+    #[case::a_generator_reading_a_subscript("dict((x, table[x]) for x in [1])")]
+    #[case::a_generator_running_an_operator("dict((x, x + step) for x in [1])")]
+    #[case::a_generator_rendering_a_value("dict((x, f\"{x}\") for x in [1])")]
+    #[case::a_generator_calling_inside_a_display("dict((x, [next(it)]) for x in [1])")]
+    #[case::a_generator_awaiting_its_rows("dict((x, x) async for x in rows)")]
+    #[case::a_list_of_generated_pairs("list((x, next(it)) for x in [1])")]
+    #[case::a_set_of_generated_pairs("set((x, next(it)) for x in [1])")]
+    #[case::a_private_name_beside_its_mangled_form("{__k: _C__k for __k, _C__k in [[1, 2]]}")]
+    #[case::a_mangled_form_beside_its_private_name("{_C__k: __k for _C__k, __k in [[1, 2]]}")]
     fn unpacking_that_changes_the_result_stays(#[case] expression: &str) {
         let source = parse(&format!("x = {expression}\n"));
         assert!(SimplifyComprehensions.apply(&source).is_empty());
@@ -133,8 +151,46 @@ mod tests {
     #[case::a_literal("dict([(1, \"one\")])", "{1: \"one\"}")]
     #[case::a_repeated_name("dict((x, x) for x, x in [(1, 2)])", "{x: x for x, x in [(1, 2)]}")]
     #[case::a_generator_of_written_pairs(
-        "dict((k, f(v)) for k, v in [(a, 1), (b, 2)])",
-        "{k: f(v) for k, v in [(a, 1), (b, 2)]}"
+        "dict((k, v.real) for k, v in [(a, 1), (b, 2)])",
+        "{k: v.real for k, v in [(a, 1), (b, 2)]}"
+    )]
+    #[case::a_generator_calling_for_its_first_iterable(
+        "dict((row.k, row.v) for row in load())",
+        "{row.k: row.v for row in load()}"
+    )]
+    #[case::a_generator_holding_empty_constructors(
+        "dict((x, (list(), set())) for x in rows)",
+        "{x: ([], set()) for x in rows}"
+    )]
+    #[case::a_generator_holding_a_constructor_that_collapses(
+        "dict((x, dict(a=x)) for x in rows)",
+        "{x: {\"a\": x} for x in rows}"
+    )]
+    #[case::a_list_generated_without_pairs("list(f(x) for x in rows)", "[f(x) for x in rows]")]
+    #[case::a_generator_of_called_pairs(
+        "{k: v for k, v in ((x, next(it)) for x in [1])}",
+        "dict((x, next(it)) for x in [1])"
+    )]
+    #[case::a_generator_of_filtered_pairs(
+        "{k: v for k, v in ((x, x) for x in [1] if next(it))}",
+        "dict((x, x) for x in [1] if next(it))"
+    )]
+    #[case::a_generator_nested_in_a_generator(
+        "{a: b for a, b in ((k, v) for k, v in ((x, next(it)) for x in [1]))}",
+        "dict((x, next(it)) for x in [1])"
+    )]
+    #[case::a_generator_filtering_with_a_name(
+        "dict((x.k, x.v) for x in rows if x.live)",
+        "{x.k: x.v for x in rows if x.live}"
+    )]
+    #[case::a_private_pair("{__k: __v for __k, __v in [[1, 2]]}", "dict([[1, 2]])")]
+    #[case::a_dunder_name_beside_a_longer_one(
+        "{__k__: _C__k__ for __k__, _C__k__ in [[1, 2]]}",
+        "dict([[1, 2]])"
+    )]
+    #[case::a_private_name_beside_an_unmangled_one(
+        "{__k: ___k for __k, ___k in [[1, 2]]}",
+        "dict([[1, 2]])"
     )]
     #[case::a_generator_reading_one_name(
         "dict((row.k, row.v) for row in rows)",

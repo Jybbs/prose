@@ -36,6 +36,10 @@ A template evaluates every value before it renders the first field, whereas an f
 
 <Fixture rule="prefer_fstring" case="a_repeated_effectful_argument_holds" />
 
+Where that one value carries a conversion or a format spec, only literals follow it in the fields. A spec runs the value's own `__format__`, and `!r` or `%r` runs its `__repr__`, either of which can rebind a name the f-string has yet to read. `"{:>3}{}".format(next(it), total)` and `"%(a)r%(b)s" % {"a": next(it), "b": total}` therefore stay as written, whereas `"{:>3}{}".format(next(it), 10)` converts.
+
+<Fixture rule="prefer_fstring" case="a_format_spec_ahead_of_a_name_holds" />
+
 An attribute or index inside a field can run a property or a `__getitem__`, and a template reads it only after it has evaluated every value. A template therefore converts only where nothing but literals follows its first such lookup, so `"{}: {.total}".format(key, row)` reads `f"{key}: {row.total}"`, whereas `"{0.first} {0.last}".format(row)` stays as written.
 
 <Fixture rule="prefer_fstring" case="a_lookup_ahead_of_another_value_holds" />

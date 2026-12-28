@@ -124,10 +124,12 @@ impl PreferFstring {
 }
 
 /// One replacement field's read of the value at `index`, `accessed`
-/// where an attribute or index follows the value and `formatted` where a
-/// format spec does.
+/// where an attribute or index follows the value, `converted` where the
+/// field names a conversion such as `!r`, and `formatted` where it
+/// carries a format spec.
 struct FieldRead {
     accessed: bool,
+    converted: bool,
     formatted: bool,
     index: usize,
 }
@@ -143,7 +145,9 @@ struct FieldRead {
 /// - A value that is not simple can rebind a name, mutate an object, or
 ///   raise. At most one passes, read once, with only literals ahead of
 ///   it in both orders, each rendered with no accessor or format spec
-///   that could raise first.
+///   that could raise first. Its conversion or format spec can run a
+///   `__repr__` or a `__format__`, so only literals are read past it
+///   where its field carries either.
 /// - An accessor can run a property or a `__getitem__`, so only literals
 ///   are read past the first one.
 fn evaluates_in_order(values: &[&Expr], reads: &[FieldRead]) -> bool {
@@ -151,14 +155,18 @@ fn evaluates_in_order(values: &[&Expr], reads: &[FieldRead]) -> bool {
     if !(0..values.len()).all(|index| reads.iter().any(|read| read.index == index)) {
         return false;
     }
-    if let Some(effect) = values.iter().position(|value| !simple(value)) {
-        let mut fields = reads.iter();
-        let ahead_is_inert = values[..effect].iter().all(|value| value.is_literal_expr())
-            && fields
-                .by_ref()
-                .take_while(|read| read.index != effect)
+    if let Some(at) = reads.iter().position(|read| !simple(values[read.index])) {
+        let effect = &reads[at];
+        let ahead_is_inert = values[..effect.index]
+            .iter()
+            .all(|value| value.is_literal_expr())
+            && reads[..at]
+                .iter()
                 .all(|read| literal(read) && !read.accessed && !read.formatted);
-        if !ahead_is_inert || !fields.all(|read| simple(values[read.index])) {
+        let past_is_settled = reads[at + 1..].iter().all(|read| {
+            literal(read) || (simple(values[read.index]) && !effect.converted && !effect.formatted)
+        });
+        if !ahead_is_inert || !past_is_settled {
             return false;
         }
     }
@@ -324,6 +332,18 @@ mod tests {
     #[case::a_lookup_before_a_name("x = \"{0[0]}{1}\".format(d, n)\n")]
     #[case::a_lookup_before_a_keyword("x = \"{row.total}{n}\".format(row=row, n=n)\n")]
     #[case::two_lookups_on_a_name("x = \"{0.first}{0.last}\".format(row)\n")]
+    #[case::a_format_spec_on_a_call_before_a_name("x = \"{0:>3}{1}\".format(next(it), n)\n")]
+    #[case::a_format_spec_on_a_call_before_a_keyword("x = \"{a:>3}{n}\".format(a=next(it), n=n)\n")]
+    #[case::a_format_spec_on_a_call_past_a_literal(
+        "x = \"{}{:>3}{}{}\".format(1, next(it), 2, n)\n"
+    )]
+    #[case::a_repr_of_a_call_before_a_name("x = \"{!r}{}\".format(next(it), n)\n")]
+    #[case::a_str_conversion_of_a_call_before_a_name("x = \"{!s}{}\".format(next(it), n)\n")]
+    #[case::a_mapping_repr_of_a_call_before_a_name(
+        "x = \"%(a)r%(b)s\" % {\"a\": next(it), \"b\": n}\n"
+    )]
+    #[case::a_tuple_ascii_of_a_call_before_a_name("x = \"%a%s\" % (next(it), n)\n")]
+    #[case::a_tuple_number_of_a_call_before_a_name("x = \"%.2f%s\" % (next(it), n)\n")]
     fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
         assert_eq!(run(src), src);
     }
@@ -373,6 +393,23 @@ mod tests {
     #[case::a_format_spec_past_the_effect(
         "x = \"%s%.2f\" % (next(it), key)\n",
         "x = f\"{next(it)}{key:.2f}\"\n"
+    )]
+    #[case::a_format_spec_on_a_call_before_a_literal(
+        "x = \"{:>3}{:d}\".format(next(it), 1)\n",
+        "x = f\"{next(it):>3}{1:d}\"\n"
+    )]
+    #[case::a_repr_of_a_lone_call("x = \"%r!\" % (next(it),)\n", "x = f\"{next(it)!r}!\"\n")]
+    #[case::a_repr_of_a_literal_ahead_of_a_call(
+        "x = \"{!r}{}\".format(1, next(it))\n",
+        "x = f\"{1!r}{next(it)}\"\n"
+    )]
+    #[case::a_mapping_repr_of_a_name(
+        "x = \"%(k)r=%(v)r\" % {\"k\": key, \"v\": value}\n",
+        "x = f\"{key!r}={value!r}\"\n"
+    )]
+    #[case::a_format_spec_on_each_name(
+        "x = \"{:>3}={:>3}\".format(key, value)\n",
+        "x = f\"{key:>3}={value:>3}\"\n"
     )]
     fn a_template_keeping_every_effect_in_place_converts(
         #[case] src: &str,

@@ -2,10 +2,11 @@
 
 use ruff_python_ast::{
     Comprehension, Expr, ExprCall, ExprGenerator, ExprListComp, ExprSetComp, ExprTuple, Keyword,
+    helpers::any_over_expr,
 };
 
 use super::constructor::Constructor;
-use crate::primitives::binding::sequence_elts;
+use crate::primitives::{binding::sequence_elts, effect::runs_code};
 
 /// The rewrite an expression earns, each variant naming what stands in
 /// place of the source it covers.
@@ -48,14 +49,18 @@ pub(super) fn plan_for<'a>(expr: &'a Expr, rebound: &[Constructor]) -> Option<Pl
 /// The rewrite a single-argument constructor call earns, `None` where
 /// building `ctor` straight from `arg`'s clauses could raise a different
 /// exception.
-fn argument_plan(ctor: Constructor, arg: &Expr) -> Option<Plan<'_>> {
-    if !binds_alike(ctor, arg) {
+fn argument_plan<'a>(
+    ctor: Constructor,
+    rebound: &[Constructor],
+    arg: &'a Expr,
+) -> Option<Plan<'a>> {
+    if !raises_alike(ctor, rebound, arg) {
         return None;
     }
     match ctor {
-        Constructor::Dict => dict_plan(arg),
-        Constructor::List => list_plan(arg),
-        Constructor::Set => set_plan(arg),
+        Constructor::Dict => dict_plan(rebound, arg),
+        Constructor::List => list_plan(rebound, arg),
+        Constructor::Set => set_plan(rebound, arg),
         Constructor::Tuple => tuple_plan(arg),
     }
 }
@@ -71,29 +76,33 @@ fn bare_plan<'a>(
     if rebound.contains(&ctor) {
         return None;
     }
-    comprehension_plan(ctor, None, generators, elements)
+    comprehension_plan(ctor, rebound, None, generators, elements)
 }
 
-/// True where binding `arg`'s targets raises the same exception at the
-/// same point once `ctor`'s own comprehension replaces `arg`. Binding a
-/// plain name runs no code, so it passes in every form, whereas any other
-/// target can raise while it unpacks a member or runs a setter:
+/// True where `arg` raises the same exception at the same point once
+/// `ctor`'s own comprehension replaces it. Binding a plain name runs no
+/// code, so it passes in every form, whereas any other target can raise
+/// while it unpacks a member or runs a setter:
 ///
 /// - A list binds every member before `set()` or `dict()` hashes the
 ///   first, and a set or dict comprehension hashes each member before it
 ///   binds the next.
 /// - A generator turns a `StopIteration` raised inside it into a
 ///   `RuntimeError`, and a comprehension does not. Unpacking a member
-///   written as a list or a tuple into plain names never raises one.
-fn binds_alike(ctor: Constructor, arg: &Expr) -> bool {
+///   written as a list or a tuple into plain names never raises one,
+///   whereas a generator of pairs can raise one per [`runs_inside`].
+fn raises_alike(ctor: Constructor, rebound: &[Constructor], arg: &Expr) -> bool {
     let plain = |generator: &Comprehension| generator.target.is_name_expr();
     match arg {
-        Expr::Generator(comp) => comp.generators.iter().all(|generator| {
-            plain(generator)
-                || (sequence_elts(&generator.target)
-                    .is_some_and(|targets| targets.iter().all(Expr::is_name_expr))
-                    && walks_as_pairs(&generator.iter))
-        }),
+        Expr::Generator(comp) => {
+            comp.generators.iter().all(|generator| {
+                plain(generator)
+                    || (sequence_elts(&generator.target)
+                        .is_some_and(|targets| targets.iter().all(Expr::is_name_expr))
+                        && walks_as_pairs(&generator.iter))
+            }) && !(sequence_elts(&comp.elt).is_some_and(|members| members.len() == 2)
+                && runs_inside(comp, rebound))
+        }
         Expr::ListComp(comp) => ctor == Constructor::List || comp.generators.iter().all(plain),
         _ => true,
     }
@@ -112,7 +121,7 @@ fn call_plan<'a>(call: &'a ExprCall, rebound: &[Constructor]) -> Option<Plan<'a>
         (Constructor::Dict, [], keywords) if keywords.iter().all(|kw| kw.arg.is_some()) => {
             Some(Plan::Keywords(keywords))
         }
-        (_, [arg], []) => argument_plan(ctor, arg),
+        (_, [arg], []) => argument_plan(ctor, rebound, arg),
         _ => None,
     }
 }
@@ -125,8 +134,12 @@ fn calls_constructor(expr: &Expr) -> bool {
 /// The rewrite `ctor(iter)` settles at, folding in one more collapse
 /// where `iter` is itself a form the constructor absorbs. `None` where
 /// `iter` calls a constructor, leaving the source as written.
-fn collapse_plan(ctor: Constructor, iter: &Expr) -> Option<Plan<'_>> {
-    argument_plan(ctor, iter)
+fn collapse_plan<'a>(
+    ctor: Constructor,
+    rebound: &[Constructor],
+    iter: &'a Expr,
+) -> Option<Plan<'a>> {
+    argument_plan(ctor, rebound, iter)
         .or_else(|| (!calls_constructor(iter)).then_some(Plan::Collapse { ctor, iter }))
 }
 
@@ -135,6 +148,7 @@ fn collapse_plan(ctor: Constructor, iter: &Expr) -> Option<Plan<'_>> {
 /// bare comprehension carries no wrapper and yields nothing.
 fn comprehension_plan<'a>(
     ctor: Constructor,
+    rebound: &[Constructor],
     wrapper: Option<&'a Expr>,
     generators: &'a [Comprehension],
     elements: &[&'a Expr],
@@ -143,7 +157,7 @@ fn comprehension_plan<'a>(
         return None;
     }
     match copy_iter(ctor, generators, elements) {
-        Some(iter) => collapse_plan(ctor, iter),
+        Some(iter) => collapse_plan(ctor, rebound, iter),
         None => wrapper.map(|inner| Plan::Rewrap { ctor, inner }),
     }
 }
@@ -157,8 +171,9 @@ fn constructor_of(call: &ExprCall) -> Option<Constructor> {
 /// the comprehension filters, transforms, chains, or runs async. A dict
 /// built by unpacking pairs copies only an iterable `dict()` walks the
 /// same way, per [`walks_as_pairs`], and only under two distinct plain
-/// names, because a repeated name keeps the second value, a nested
-/// target unpacks again, and an attribute target can run a setter.
+/// names, per [`may_share_binding`], because a repeated name keeps the
+/// second value, a nested target unpacks again, and an attribute target
+/// can run a setter.
 fn copy_iter<'a>(
     ctor: Constructor,
     generators: &'a [Comprehension],
@@ -175,7 +190,7 @@ fn copy_iter<'a>(
             let [Expr::Name(first), Expr::Name(second)] = sequence_elts(&generator.target)? else {
                 return None;
             };
-            key.id != value.id
+            !may_share_binding(&key.id, &value.id)
                 && key.id == first.id
                 && value.id == second.id
                 && walks_as_pairs(&generator.iter)
@@ -208,7 +223,7 @@ fn walks_as_pairs(iter: &Expr) -> bool {
 }
 
 /// The rewrite `dict`'s sole argument earns.
-fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
+fn dict_plan<'a>(rebound: &[Constructor], arg: &'a Expr) -> Option<Plan<'a>> {
     match arg {
         Expr::Dict(_) => Some(Plan::Rewrap {
             ctor: Constructor::Dict,
@@ -216,6 +231,7 @@ fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
         }),
         Expr::DictComp(comp) => comprehension_plan(
             Constructor::Dict,
+            rebound,
             Some(arg),
             &comp.generators,
             &[comp.key.as_deref()?, &comp.value],
@@ -225,7 +241,7 @@ fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
         })
         | Expr::ListComp(ExprListComp {
             elt, generators, ..
-        }) => pair_comprehension_plan(arg, generators, elt),
+        }) => pair_comprehension_plan(rebound, arg, generators, elt),
         _ => {
             let pairs = sequence_elts(arg)?
                 .iter()
@@ -237,20 +253,35 @@ fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
 }
 
 /// The rewrite `list`'s sole argument earns.
-fn list_plan(arg: &Expr) -> Option<Plan<'_>> {
+fn list_plan<'a>(rebound: &[Constructor], arg: &'a Expr) -> Option<Plan<'a>> {
     match arg {
         Expr::Generator(ExprGenerator {
             elt, generators, ..
         })
         | Expr::ListComp(ExprListComp {
             elt, generators, ..
-        }) => comprehension_plan(Constructor::List, Some(arg), generators, &[elt]),
+        }) => comprehension_plan(Constructor::List, rebound, Some(arg), generators, &[elt]),
         Expr::List(_) | Expr::Tuple(_) => Some(Plan::Rewrap {
             ctor: Constructor::List,
             inner: arg,
         }),
         _ => None,
     }
+}
+
+/// True where `first` and `second` are one name, or name one variable
+/// inside some class body, where Python reads a private `__k` as `_C__k`
+/// for a class `C`. A name ending in two underscores is never private.
+fn may_share_binding(first: &str, second: &str) -> bool {
+    let mangles_to = |private: &str, other: &str| {
+        private.starts_with("__")
+            && !private.ends_with("__")
+            && other
+                .strip_suffix(private)
+                .and_then(|prefix| prefix.strip_prefix('_'))
+                .is_some_and(|class| !class.is_empty() && !class.starts_with('_'))
+    };
+    first == second || mangles_to(first, second) || mangles_to(second, first)
 }
 
 /// `expr` read as a two-element tuple carrying no starred member, the
@@ -262,6 +293,7 @@ fn pair(expr: &Expr) -> Option<&ExprTuple> {
 
 /// The rewrite a pair-yielding comprehension earns as `dict`'s argument.
 fn pair_comprehension_plan<'a>(
+    rebound: &[Constructor],
     inner: &'a Expr,
     generators: &'a [Comprehension],
     elt: &'a Expr,
@@ -271,7 +303,7 @@ fn pair_comprehension_plan<'a>(
         return None;
     };
     match copy_iter(Constructor::Dict, generators, &[key, value]) {
-        Some(iter) => collapse_plan(Constructor::Dict, iter),
+        Some(iter) => collapse_plan(Constructor::Dict, rebound, iter),
         None => Some(Plan::Pairs {
             inner,
             pairs: vec![pair],
@@ -279,9 +311,40 @@ fn pair_comprehension_plan<'a>(
     }
 }
 
+/// True where `comp` awaits, or its element, a filter, or an iterable
+/// past the first holds a call, a subscript, an operator, an f-string,
+/// or another comprehension, any of which can raise `StopIteration`. The
+/// first iterable is evaluated outside the generator. A call to a
+/// constructor the rule rewrites, or to an empty `set()`, is read by its
+/// arguments alone, which settles a nested rewrite in the same pass.
+fn runs_inside(comp: &ExprGenerator, rebound: &[Constructor]) -> bool {
+    let builds = |call: &ExprCall| {
+        call_plan(call, rebound).is_some()
+            || (call.arguments.is_empty()
+                && constructor_of(call).is_some_and(|ctor| !rebound.contains(&ctor)))
+    };
+    let runs = |expr: &Expr| {
+        any_over_expr(expr, |node| match node {
+            Expr::Call(call) => !builds(call),
+            Expr::BinOp(_) | Expr::FString(_) | Expr::Subscript(_) => true,
+            _ => runs_code(node),
+        })
+    };
+    runs(&comp.elt)
+        || comp
+            .generators
+            .iter()
+            .any(|generator| generator.is_async || generator.ifs.iter().any(runs))
+        || comp
+            .generators
+            .iter()
+            .skip(1)
+            .any(|generator| runs(&generator.iter))
+}
+
 /// The rewrite `set`'s sole argument earns. An empty sequence reaches
 /// `set()` rather than a brace form, because `{}` names an empty dict.
-fn set_plan(arg: &Expr) -> Option<Plan<'_>> {
+fn set_plan<'a>(rebound: &[Constructor], arg: &'a Expr) -> Option<Plan<'a>> {
     match arg {
         Expr::Generator(ExprGenerator {
             elt, generators, ..
@@ -291,7 +354,7 @@ fn set_plan(arg: &Expr) -> Option<Plan<'_>> {
         })
         | Expr::SetComp(ExprSetComp {
             elt, generators, ..
-        }) => comprehension_plan(Constructor::Set, Some(arg), generators, &[elt]),
+        }) => comprehension_plan(Constructor::Set, rebound, Some(arg), generators, &[elt]),
         Expr::List(_) | Expr::Set(_) | Expr::Tuple(_) => match sequence_elts(arg) {
             Some([]) => Some(Plan::Fixed("set()")),
             _ => Some(Plan::Rewrap {
