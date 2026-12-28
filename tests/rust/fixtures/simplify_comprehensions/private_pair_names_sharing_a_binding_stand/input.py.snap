@@ -1,0 +1,9 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/simplify_comprehensions/private_pair_names_sharing_a_binding_stand/input.py
+---
+class Table:
+    shared = {__key: _Table__key for __key, _Table__key in [[1, 2]]}
+    called = {__key: _Table__key for __key, _Table__key in [[1, 2]]}
+    distinct = dict([[1, 2]])

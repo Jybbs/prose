@@ -10,7 +10,7 @@ rows = (
                 field.name.strip()
                      .lower()
             ),
-            value
+            10000
         )
     )
     .order_by(name)

@@ -1,0 +1,7 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/simplify_comprehensions/private_pair_names_sharing_a_binding_stand/input.py
+---
+simplify-comprehensions@172..219
+simplify-comprehensions@95..156

@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Call Ahead of a Name Keeps the Template as Written"
+
+description = '''
+`"{} of {}".format(next(steps), total)` reads `total` before it renders either field, whereas an f-string renders the first field before it reads `total`. Rendering a field runs the `__str__`, `__repr__`, or `__format__` of whatever `next(steps)` returned, and any of them can rebind `total`. **`joined`, `padded`, and `quoted` stay as written**, whereas `capped` converts, because a literal follows its call, and `paired` converts, because it renders names alone.
+'''

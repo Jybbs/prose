@@ -1,0 +1,8 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/simplify_comprehensions/pair_generator_running_code_stays_a_generator/input.py
+---
+simplify-comprehensions@316..350
+simplify-comprehensions@8..75
+simplify-comprehensions@83..157

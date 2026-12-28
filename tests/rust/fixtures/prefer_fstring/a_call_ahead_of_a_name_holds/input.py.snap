@@ -1,0 +1,10 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/prefer_fstring/a_call_ahead_of_a_name_holds/input.py
+---
+joined = "{} of {}".format(next(steps), total)
+padded = "{:>3} of {}".format(next(steps), total)
+quoted = "%(step)r of %(total)s" % {"step": next(steps), "total": total}
+capped = f"{next(steps):>3} of {10}"
+paired = f"{step!r} of {total:>3}"

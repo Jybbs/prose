@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/simplify_comprehensions/pair_unpacking_over_a_name_keeps_its_comprehension/input.py
+---
+simplify-comprehensions@54..95

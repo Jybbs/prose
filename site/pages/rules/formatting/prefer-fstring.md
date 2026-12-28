@@ -23,9 +23,25 @@ The `%` operator has semantics a replacement field does not reproduce, so these 
 3. A `%c`, because it maps an ordinal.
 4. A width or precision on `%s`, since the width renders `None` where `{:8}` raises and the precision cuts the rendered text where `{:.3}` measures the value itself.
 
-An argument no field reads keeps the whole call as written, because removing it would remove its evaluation. An argument two fields read keeps the call whenever evaluating it runs code, since the call evaluates it once where the fields would evaluate it twice.
+An argument no field reads keeps the whole call as written, because removing it would remove its evaluation. An argument two fields read keeps the call unless it is a name or a literal, since the fields would evaluate it twice.
+
+A template evaluates every value before it renders the first field, whereas an f-string renders each field before it evaluates the next. Names and literals convert in any order, so `"{1}{0}".format(key, value)` reads `f"{value}{key}"`. Any other value can rebind a name, mutate an object, or raise, so a template converts with at most one, read once, and with only literals ahead of it in the arguments and on either side of it in the fields. `"{} {}".format(items.pop(), 10)` therefore converts, whereas these stay as written for what their f-strings would do:
+
+- `"{} {}".format(items, items.pop())` would render `items` before the call shortens it
+- `"{0}{1}{0}".format(key, next(it))` would read `key` again after `next(it)` can rebind it
+- `"{} {}".format(row.name, row.total)` would render `row.name` before `row.total` can run a property that changes it
+- `"{1}{0}".format(next(it), next(it))` and `"%(b)s%(a)s" % {"a": next(it), "b": next(it)}` would evaluate the second `next(it)` first
+- `"{0:d}{1}".format(1.5, next(it))` would raise the format spec's `ValueError` before the call runs
 
 <Fixture rule="prefer_fstring" case="a_repeated_effectful_argument_holds" />
+
+Only literals follow that one value, because rendering it can run code that rebinds a name read later:
+
+<Fixture rule="prefer_fstring" case="a_call_ahead_of_a_name_holds" />
+
+An attribute or index inside a field can run a property or a `__getitem__`, which a template reads only after evaluating every value, so only literals follow the first such lookup in a template that converts:
+
+<Fixture rule="prefer_fstring" case="a_lookup_ahead_of_another_value_holds" />
 
 A value the field itself cannot carry keeps the template too, covering a quote matching the delimiter the f-string opens with, a backslash, a line break, and a brace, which are the bounds every Python version accepts. A comment anywhere inside the template or the call keeps it as well, since an f-string has no place for one. A rewrite keeps the template too where its line would run past the budget with every rewrite on that line in place and the padding [[strip-stranded-padding]] removes already gone, because no layout rule reaches inside an f-string to wrap it back.
 

@@ -16,7 +16,24 @@ Each keyword of a `dict(...)` call sets where its key falls in the mapping's ite
 
 <FixtureCards rule="simplify_comprehensions" cases="keyword_call_sorts_only_as_a_lookup" />
 
-A comprehension whose element repeats its target unchanged spells a copy, so `[row for row in rows]` becomes `list(rows)` and `{key: value for key, value in rows}` becomes `dict(rows)`. A guard or a second generator makes the comprehension do work no constructor call does, and both forms stay as written. Where a wrapper and a copy meet, the rewrite settles in one step, so `list(row for row in rows)` becomes `list(rows)` directly rather than passing through an intermediate comprehension. It stops short of `list(list(rows))`, since a doubled constructor reads no better than the comprehension it would replace. An f-string or t-string replacement field is not visited, so a call written inside one keeps whatever form its author gave it.
+A comprehension whose element repeats the one name its target binds spells a copy, so `[row for row in rows]` becomes `list(rows)`, whereas `[(key, value) for key, value in rows]` stays as written, because it builds a new tuple from each row. A guard or a second generator makes the comprehension do work no constructor call does, and both forms stay as written. Where a wrapper and a copy meet, the rewrite settles in one step, so `list(row for row in rows)` becomes `list(rows)` directly rather than passing through an intermediate comprehension. It stops short of `list(list(rows))`, since a doubled constructor reads no better than the comprehension it would replace. An f-string or t-string replacement field is not visited, so a call written inside one keeps whatever form its author gave it.
+
+A dict comprehension unpacking pairs is rewritten only where the result and any exception stay the same. `{key: value for key, value in [[first, 1], [second, 2]]}` becomes `dict([[first, 1], [second, 2]])`, because each member is written out as a list or a tuple, whereas these stay as written:
+
+- `{key: value for key, value in rows}` unpacks each key where `rows` is a mapping, whose entries `dict(rows)` would copy
+- `{key: value for key, value in [row]}` stops at a third value, whereas `dict([row])` would read `row` to its end and reach an exception a generator raises later
+- `{__key: _Table__key for __key, _Table__key in [[1, 2]]}` binds one variable twice inside `class Table` through [private name mangling](https://docs.python.org/3/reference/expressions.html#private-name-mangling)
+
+A constructor call around a list or a generator takes the same test, because assigning a member to the loop's target can raise. A plain name such as `row` never does, so `dict([(row.key, row.width) for row in rows])` becomes `{row.key: row.width for row in rows}`, whereas a target that unpacks a row, or assigns an attribute or a subscript, keeps the call:
+
+- `dict([(key, value) for key, value in rows])` and `set([(key, value) for key, value in rows])` stay as written, because the list unpacks every row before the call hashes the first one
+- `dict((key, value) for key, value in rows)` stays as written, because a generator turns a `StopIteration` raised while a row unpacks into a `RuntimeError`, per [PEP 479](https://peps.python.org/pep-0479/), and a comprehension does not
+- `dict((key, value) for key, value in [[first, 1], [second, 2]])` becomes `dict([[first, 1], [second, 2]])`, because unpacking a list or a tuple never raises one
+- `dict({key: value for key, value in rows})` and `list([(key, value) for key, value in rows])` lose the call, because each argument already builds the collection the call copies
+
+A generator of pairs also keeps its call wherever its own code could raise that `StopIteration`. The call is removed only where the generator has one `for` clause and no filter, and each pair holds only names, literals, and lists, tuples, or literal-keyed dicts of those. `dict((row, -row) for row in rows)` and `dict((row, total) for row in rows if row)` therefore stay as written, because an operator runs a method of its operand and a filter runs the `__bool__` of what it tests. A call or an attribute in a pair keeps the generator too, and a dict comprehension unpacking such a generator becomes a `dict()` call around it:
+
+<Fixture rule="simplify_comprehensions" case="pair_generator_running_code_stays_a_generator" />
 
 `set`, `dict`, `list`, and `tuple` are builtins a module is free to rebind, and a rebound name no longer names the constructor. A module that binds any of the four to something of its own therefore keeps every call to that name exactly as written, while the other three still collapse.
 

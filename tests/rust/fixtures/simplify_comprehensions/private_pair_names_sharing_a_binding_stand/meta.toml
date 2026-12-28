@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Private Pair Names Sharing a Binding Keep the Comprehension"
+
+description = '''
+Inside `class Table`, Python reads the private name `__key` as `_Table__key`, so both targets of `shared` bind one variable, and the comprehension builds `{2: 2}` where `dict([[1, 2]])` builds `{1: 2}`. **`shared` stays as written, and `called` becomes the same comprehension.** `distinct` becomes `dict([[1, 2]])`, because its two private names stay apart.
+'''

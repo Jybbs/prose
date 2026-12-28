@@ -517,14 +517,29 @@ impl Pipeline {
     }
 
     /// Reads `text` in `source_type`'s mode as a buffer named `<source>`
-    /// at this pipeline's target, the way the language server and the
-    /// sandbox read a buffer.
+    /// at this pipeline's target, the way the sandbox reads a buffer.
     ///
     /// # Errors
     ///
     /// Returns the `ParseError` [`Source::read`] reports.
     pub fn read(&self, text: &str, source_type: PySourceType) -> Result<Source, ParseError> {
-        Source::read(text.to_owned(), BUFFER_NAME, source_type, self.target)
+        self.read_named(text, BUFFER_NAME, source_type)
+    }
+
+    /// Reads `text` in `source_type`'s mode under `name` at this
+    /// pipeline's target, the way the language server reads an open
+    /// document under its path.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `ParseError` [`Source::read`] reports.
+    pub(crate) fn read_named(
+        &self,
+        text: &str,
+        name: &str,
+        source_type: PySourceType,
+    ) -> Result<Source, ParseError> {
+        Source::read(text.to_owned(), name, source_type, self.target)
     }
 
     /// Reads the file at `path` at this pipeline's target the way the CLI

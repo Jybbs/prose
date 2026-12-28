@@ -622,7 +622,7 @@ mod tests {
         // its row to 74 columns, so `describe(` explodes where it is
         // written only under a narrower budget.
         let source = parse(
-            "message = \"%s: %s\" % (describe(first_argument, second_argument), trailing_value)\n",
+            "message = \"%s: %s\" % (describe(first_argument, second_argument), 10_000_000_000)\n",
         );
         let mut config = Config {
             code_line_length: NonZeroUsize::new(width),
@@ -740,7 +740,7 @@ mod tests {
     ) {
         // `advise(` explodes at either width, and the f-string lands on
         // its own row at 39 columns.
-        let src = "result = advise(alpha_value, beta_value, \"%s:%s\" % (gamma.get(key).strip(), delta))\n";
+        let src = "result = advise(alpha_value, beta_value, \"%s:%s\" % (gamma.get(key).strip(), 10000))\n";
         let config = Config {
             code_line_length: NonZeroUsize::new(width),
             target_version: Some(PythonVersion::PY314),

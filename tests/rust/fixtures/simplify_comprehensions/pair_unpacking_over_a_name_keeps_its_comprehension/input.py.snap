@@ -1,0 +1,10 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/simplify_comprehensions/pair_unpacking_over_a_name_keeps_its_comprehension/input.py
+---
+paired = {key: value for key, value in rows}
+copied = {key: value for key, value in rows}
+yielded = dict((key, value) for key, value in rows)
+listed = dict([(key, value) for key, value in rows])
+unique = set([(key, value) for key, value in rows])

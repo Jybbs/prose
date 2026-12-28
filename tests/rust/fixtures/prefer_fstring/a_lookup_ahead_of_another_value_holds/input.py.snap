@@ -1,0 +1,9 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/prefer_fstring/a_lookup_ahead_of_another_value_holds/input.py
+---
+popped = "{0.missing}{1}".format(1, items.pop())
+counted = "{0[0]}{1}{1}".format((a := table), n)
+joined = "{0.first} {0.last}".format(person)
+taken = f"{label} {row.total}"

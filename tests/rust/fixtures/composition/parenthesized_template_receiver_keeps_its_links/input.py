@@ -1,1 +1,1 @@
-rows = ("%s:%s" % (gamma.get(key).strip().lower(), delta)).upper().strip().lower()
+rows = ("%s:%s" % (gamma.get(key).strip().lower(), 10000)).upper().strip().lower()
