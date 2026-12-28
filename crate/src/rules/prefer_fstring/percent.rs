@@ -3,13 +3,13 @@
 use std::{borrow::Cow, str::FromStr};
 
 use ruff_python_ast::{DictItem, Expr, ExprBinOp, ExprDict, Operator};
-use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString};
+use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString, CFormatType};
 use ruff_python_stdlib::identifiers::is_identifier;
 use rustc_hash::FxHashMap;
 
 use crate::{
     rules::prefer_fstring::{
-        evaluates_in_order,
+        FieldRead, evaluates_in_order,
         field::{Placement, field_text},
         literal::{Template, escape_braces},
         spec::suffix,
@@ -68,11 +68,12 @@ fn bind<'src>(
         Expr::Dict(dict) if all_keyed => bind_dict(source, specs, dict),
         Expr::Tuple(tuple) if none_keyed && tuple.elts.len() == specs.len() => {
             let values: Vec<&Expr> = tuple.elts.iter().collect();
-            let reads: Vec<usize> = (0..values.len()).collect();
+            let reads: Vec<FieldRead> = specs.iter().copied().enumerate().map(read).collect();
             rendered_fields(source, &values, &reads)
         }
-        _ if none_keyed && specs.len() == 1 && right.is_literal_expr() => {
-            rendered_fields(source, &[right], &[0])
+        _ if none_keyed && right.is_literal_expr() => {
+            let &[spec] = specs else { return None };
+            rendered_fields(source, &[right], &[read((0, spec))])
         }
         _ => None,
     }
@@ -94,25 +95,38 @@ fn bind_dict<'src>(
     }
     let reads = specs
         .iter()
-        .map(|spec| entries.get(spec.mapping_key.as_deref()?).copied())
-        .collect::<Option<Vec<usize>>>()?;
+        .map(|&spec| {
+            let index = *entries.get(spec.mapping_key.as_deref()?)?;
+            Some(read((index, spec)))
+        })
+        .collect::<Option<Vec<FieldRead>>>()?;
     let values: Vec<&Expr> = dict.items.iter().map(|item| &item.value).collect();
     rendered_fields(source, &values, &reads)
 }
 
-/// The value at each index of `reads` rendered as a replacement field,
+/// The read `spec` makes of the value at `index`. Every spec but a
+/// string conversion carries a format spec into its field.
+fn read((index, spec): (usize, &CFormatSpec)) -> FieldRead {
+    FieldRead {
+        accessed: false,
+        formatted: !matches!(spec.format_type, CFormatType::String(_)),
+        index,
+    }
+}
+
+/// The value each of `reads` names rendered as a replacement field,
 /// `None` when any one of them cannot be carried or the fields would not
 /// evaluate `values` as the interpolation does.
 fn rendered_fields<'src>(
     source: &'src Source,
     values: &[&Expr],
-    reads: &[usize],
+    reads: &[FieldRead],
 ) -> Option<Vec<Cow<'src, str>>> {
     if !evaluates_in_order(values, reads) {
         return None;
     }
     reads
         .iter()
-        .map(|&index| field_text(source, values[index], Placement::Whole))
+        .map(|read| field_text(source, values[read.index], Placement::Whole))
         .collect()
 }

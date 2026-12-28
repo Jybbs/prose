@@ -1,6 +1,7 @@
 ---
-source: crate/tests/integration.rs
+source: crate/../tests/rust/integration.rs
 expression: snapshot
-input_file: crate/tests/fixtures/prefer_fstring/attribute_and_index_parts_follow_the_value/input.py
+input_file: tests/rust/fixtures/prefer_fstring/attribute_and_index_parts_follow_the_value/input.py
 ---
-detail = f"{record.attr} and {rows[2]}"
+detail = f"{key}: {record.attr}"
+entry = f"{rows[2]}"

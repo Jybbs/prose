@@ -32,8 +32,13 @@ A template evaluates every value before it renders the first field, whereas an f
 - `"{0}{1}{0}".format(key, next(it))` stays as written, because `next(it)` can rebind `key` between the two reads
 - `"{} {}".format(row.name, row.total)` stays as written, because reading `row.total` can run a property that changes what `row.name` returned
 - `"{1}{0}".format(next(it), next(it))` and `"%(b)s%(a)s" % {"a": next(it), "b": next(it)}` stay as written, because the f-string would evaluate the second `next(it)` first
+- `"{0:d}{1}".format(1.5, next(it))` stays as written, because the format spec raises `ValueError` and the f-string would raise it before the call runs
 
 <Fixture rule="prefer_fstring" case="a_repeated_effectful_argument_holds" />
+
+An attribute or index inside a field can run a property or a `__getitem__`, and a template reads it only after it has evaluated every value. A template therefore converts only where nothing but literals follows its first such lookup, so `"{}: {.total}".format(key, row)` reads `f"{key}: {row.total}"`, whereas `"{0.first} {0.last}".format(row)` stays as written.
+
+<Fixture rule="prefer_fstring" case="a_lookup_ahead_of_another_value_holds" />
 
 A value the field itself cannot carry keeps the template too, covering a quote matching the delimiter the f-string opens with, a backslash, a line break, and a brace, which are the bounds every Python version accepts. A comment anywhere inside the template or the call keeps it as well, since an f-string has no place for one. A rewrite keeps the template too where its line would run past the budget with every rewrite on that line in place and the padding [[strip-stranded-padding]] removes already gone, because no layout rule reaches inside an f-string to wrap it back.
 

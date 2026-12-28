@@ -45,8 +45,13 @@ pub(super) fn plan_for<'a>(expr: &'a Expr, rebound: &[Constructor]) -> Option<Pl
     }
 }
 
-/// The rewrite a single-argument constructor call earns.
+/// The rewrite a single-argument constructor call earns, `None` where
+/// building `ctor` straight from `arg`'s clauses could raise a different
+/// exception.
 fn argument_plan(ctor: Constructor, arg: &Expr) -> Option<Plan<'_>> {
+    if !binds_alike(ctor, arg) {
+        return None;
+    }
     match ctor {
         Constructor::Dict => dict_plan(arg),
         Constructor::List => list_plan(arg),
@@ -67,6 +72,31 @@ fn bare_plan<'a>(
         return None;
     }
     comprehension_plan(ctor, None, generators, elements)
+}
+
+/// True where binding `arg`'s targets raises the same exception at the
+/// same point once `ctor`'s own comprehension replaces `arg`. Binding a
+/// plain name runs no code, so it passes in every form, whereas any other
+/// target can raise while it unpacks a member or runs a setter:
+///
+/// - A list binds every member before `set()` or `dict()` hashes the
+///   first, and a set or dict comprehension hashes each member before it
+///   binds the next.
+/// - A generator turns a `StopIteration` raised inside it into a
+///   `RuntimeError`, and a comprehension does not. Unpacking a member
+///   written as a list or a tuple into plain names never raises one.
+fn binds_alike(ctor: Constructor, arg: &Expr) -> bool {
+    let plain = |generator: &Comprehension| generator.target.is_name_expr();
+    match arg {
+        Expr::Generator(comp) => comp.generators.iter().all(|generator| {
+            plain(generator)
+                || (sequence_elts(&generator.target)
+                    .is_some_and(|targets| targets.iter().all(Expr::is_name_expr))
+                    && walks_as_pairs(&generator.iter))
+        }),
+        Expr::ListComp(comp) => ctor == Constructor::List || comp.generators.iter().all(plain),
+        _ => true,
+    }
 }
 
 /// The rewrite a call earns, read from its callee and argument list.
@@ -177,10 +207,7 @@ fn walks_as_pairs(iter: &Expr) -> bool {
     }
 }
 
-/// The rewrite `dict`'s sole argument earns. A list comprehension
-/// unpacking its rows stands, because the list unpacks every row before
-/// `dict()` hashes the first key, whereas a dict comprehension hashes
-/// each key before it unpacks the next row.
+/// The rewrite `dict`'s sole argument earns.
 fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
     match arg {
         Expr::Dict(_) => Some(Plan::Rewrap {
@@ -193,7 +220,6 @@ fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
             &comp.generators,
             &[comp.key.as_deref()?, &comp.value],
         ),
-        Expr::ListComp(comp) if comp.generators.iter().any(unpacks) => None,
         Expr::Generator(ExprGenerator {
             elt, generators, ..
         })
@@ -284,10 +310,4 @@ fn tuple_plan(arg: &Expr) -> Option<Plan<'_>> {
         ctor: Constructor::Tuple,
         inner: arg,
     })
-}
-
-/// True when `generator` unpacks each member into a list or tuple
-/// target.
-fn unpacks(generator: &Comprehension) -> bool {
-    sequence_elts(&generator.target).is_some()
 }

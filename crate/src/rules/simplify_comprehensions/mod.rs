@@ -4,13 +4,13 @@
 //! reaches `{}`, and `tuple([1])` reaches `(1,)`. An empty sequence
 //! reaches `set()` rather than a brace form, because `{}` names an empty
 //! dict. A dict comprehension unpacking pairs collapses only over an
-//! iterable whose members are written as lists or tuples, and a `dict()`
-//! call around a list comprehension unpacking its rows stands, because
-//! either rewrite could otherwise raise a different exception. A
-//! constructor name the module
-//! binds itself leaves every call to it alone. The walk reads
-//! expressions in source order, so an enclosing rewrite is recorded
-//! first and a nested candidate whose edits overlap it is dropped.
+//! iterable whose members are written as lists or tuples, and a call
+//! around a list or generator binding anything but plain names stands,
+//! because either rewrite could otherwise raise a different exception. A
+//! constructor name the module binds itself leaves every call to it
+//! alone. The walk reads expressions in source order, so an enclosing
+//! rewrite is recorded first and a nested candidate whose edits overlap
+//! it is dropped.
 
 use ruff_diagnostics::Edit;
 use ruff_text_size::{Ranged, TextRange};
@@ -101,6 +101,20 @@ mod tests {
     #[case::a_list_unpacking_in_a_second_clause(
         "dict([(k, v) for rows in tables for k, v in rows])"
     )]
+    #[case::a_set_built_before_its_members_hash("set([(k, v) for k, v in list(rows)])")]
+    #[case::a_set_transforming_its_unpacked_rows("set([f(k, v) for k, v in rows])")]
+    #[case::a_set_assigning_an_attribute("set([obj.k for obj.k in list(rows)])")]
+    #[case::a_set_assigning_a_subscript("set([seen[0] for seen[0] in list(rows)])")]
+    #[case::a_generator_for_a_dict("dict((k, v) for k, v in list(rows))")]
+    #[case::a_generator_for_a_list("list((k, v) for k, v in rows)")]
+    #[case::a_generator_for_a_set("set((k, v) for k, v in rows)")]
+    #[case::a_generator_assigning_an_attribute("list(obj.k for obj.k in rows)")]
+    #[case::a_generator_holding_a_name("dict((k, v) for k, v in [row])")]
+    #[case::a_generator_transforming_its_rows("dict((k, f(v)) for k, v in rows)")]
+    #[case::a_generator_unpacking_a_nested_name("dict((a, b) for a, (b, c) in [(1, row)])")]
+    #[case::a_generator_unpacking_in_a_second_clause(
+        "set((k, v) for rows in tables for k, v in rows)"
+    )]
     fn unpacking_that_changes_the_result_stays(#[case] expression: &str) {
         let source = parse(&format!("x = {expression}\n"));
         assert!(SimplifyComprehensions.apply(&source).is_empty());
@@ -118,7 +132,21 @@ mod tests {
     #[rstest]
     #[case::a_literal("dict([(1, \"one\")])", "{1: \"one\"}")]
     #[case::a_repeated_name("dict((x, x) for x, x in [(1, 2)])", "{x: x for x, x in [(1, 2)]}")]
-    #[case::a_generator_member("dict((k, v) for k, v in [row])", "{k: v for k, v in [row]}")]
+    #[case::a_generator_of_written_pairs(
+        "dict((k, f(v)) for k, v in [(a, 1), (b, 2)])",
+        "{k: f(v) for k, v in [(a, 1), (b, 2)]}"
+    )]
+    #[case::a_generator_reading_one_name(
+        "dict((row.k, row.v) for row in rows)",
+        "{row.k: row.v for row in rows}"
+    )]
+    #[case::a_dict_comprehension("dict({k: v for k, v in rows})", "{k: v for k, v in rows}")]
+    #[case::a_list_copied_into_a_list(
+        "list([(k, v) for k, v in rows])",
+        "[(k, v) for k, v in rows]"
+    )]
+    #[case::a_set_copied_into_a_set("set({(k, v) for k, v in rows})", "{(k, v) for k, v in rows}")]
+    #[case::a_set_reading_one_name("set([row.k for row in rows])", "{row.k for row in rows}")]
     #[case::a_list_of_lists("{k: v for k, v in [[a, 1], [b, 2]]}", "dict([[a, 1], [b, 2]])")]
     #[case::a_set_of_tuples("{k: v for k, v in {(a, 1), (b, 2)}}", "dict({(a, 1), (b, 2)})")]
     #[case::a_set_comprehension_of_tuples(

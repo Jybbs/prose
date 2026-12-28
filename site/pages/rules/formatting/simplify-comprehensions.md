@@ -23,8 +23,13 @@ A dict comprehension unpacking pairs is rewritten only where the result and any 
 - `{key: value for key, value in [[first, 1], [second, 2]]}` becomes `dict([[first, 1], [second, 2]])`, because each member is written out as a list or a tuple
 - `{key: value for key, value in rows}` stays as written, because `dict()` copies the entries of a mapping whereas the comprehension unpacks each of its keys, and a plain name may hold a mapping
 - `{key: value for key, value in [row]}` stays as written, because `dict()` reads `row` to its end whereas the comprehension stops at a third value, so a generator that fails late raises only under `dict()`
-- `dict((key, value) for key, value in rows)` becomes `{key: value for key, value in rows}`, because both unpack a row and store its key before they read the next
-- `dict([(key, value) for key, value in rows])` stays as written, because the list unpacks every row before `dict()` hashes the first key
+
+A constructor call around a list or a generator is held to the same test, because assigning each member to the loop's target can raise an exception of its own. A plain name such as `row` never does, so `dict((row.key, row.width) for row in rows)` becomes `{row.key: row.width for row in rows}`, whereas a target that unpacks a row, or assigns an attribute or a subscript, keeps the call:
+
+- `dict([(key, value) for key, value in rows])` and `set([(key, value) for key, value in rows])` stay as written, because the list unpacks every row before the call hashes the first one
+- `dict((key, value) for key, value in rows)` stays as written, because a `StopIteration` raised while a row unpacks leaves a generator as a `RuntimeError`, per [PEP 479](https://peps.python.org/pep-0479/), and leaves a comprehension unchanged
+- `dict((key, value) for key, value in [[first, 1], [second, 2]])` becomes `dict([[first, 1], [second, 2]])`, because unpacking a list or a tuple never raises `StopIteration`
+- `dict({key: value for key, value in rows})` and `list([(key, value) for key, value in rows])` lose the call, because each argument already builds the collection the call copies
 
 `set`, `dict`, `list`, and `tuple` are builtins a module is free to rebind, and a rebound name no longer names the constructor. A module that binds any of the four to something of its own therefore keeps every call to that name exactly as written, while the other three still collapse.
 

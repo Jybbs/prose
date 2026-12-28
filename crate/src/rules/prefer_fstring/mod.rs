@@ -123,29 +123,50 @@ impl PreferFstring {
     }
 }
 
+/// One replacement field's read of the value at `index`, `accessed`
+/// where an attribute or index follows the value and `formatted` where a
+/// format spec does.
+struct FieldRead {
+    accessed: bool,
+    formatted: bool,
+    index: usize,
+}
+
 /// True where the f-string renders `values` as the original does,
-/// `reads` giving the index of the value each field reads. The original
-/// evaluates every value before it renders the first, whereas an
-/// f-string renders each field before it evaluates the next.
+/// `reads` giving each field's read in template order. The original
+/// evaluates every value before it renders the first field, whereas an
+/// f-string renders each field before it evaluates the next value.
 ///
 /// Every value is read, and [`simple`] ones repeat and trade places
-/// freely. Any other value can rebind a name or mutate an object, so at
-/// most one passes, read once, with only literals ahead of it in both
-/// orders.
-fn evaluates_in_order(values: &[&Expr], reads: &[usize]) -> bool {
-    if !(0..values.len()).all(|index| reads.contains(&index)) {
+/// freely until an effect runs, which is either of these:
+///
+/// - A value that is not simple can rebind a name, mutate an object, or
+///   raise. At most one passes, read once, with only literals ahead of
+///   it in both orders, each rendered with no accessor or format spec
+///   that could raise first.
+/// - An accessor can run a property or a `__getitem__`, so only literals
+///   are read past the first one.
+fn evaluates_in_order(values: &[&Expr], reads: &[FieldRead]) -> bool {
+    let literal = |read: &FieldRead| values[read.index].is_literal_expr();
+    if !(0..values.len()).all(|index| reads.iter().any(|read| read.index == index)) {
         return false;
     }
-    let Some(effect) = values.iter().position(|value| !simple(value)) else {
-        return true;
-    };
-    let mut fields = reads.iter().map(|&index| values[index]);
-    values[..effect].iter().all(|value| value.is_literal_expr())
-        && fields
-            .by_ref()
-            .find(|value| !value.is_literal_expr())
-            .is_some_and(|value| !simple(value))
-        && fields.all(simple)
+    if let Some(effect) = values.iter().position(|value| !simple(value)) {
+        let mut fields = reads.iter();
+        let ahead_is_inert = values[..effect].iter().all(|value| value.is_literal_expr())
+            && fields
+                .by_ref()
+                .take_while(|read| read.index != effect)
+                .all(|read| literal(read) && !read.accessed && !read.formatted);
+        if !ahead_is_inert || !fields.all(|read| simple(values[read.index])) {
+            return false;
+        }
+    }
+    reads
+        .iter()
+        .skip_while(|read| !read.accessed)
+        .skip(1)
+        .all(literal)
 }
 
 /// True for a name or a literal, whose evaluation runs no call,
@@ -295,6 +316,14 @@ mod tests {
     )]
     #[case::a_name_moved_past_a_call("x = \"{1}{0}\".format(key, next(it))\n")]
     #[case::a_name_moved_ahead_of_a_call("x = \"{1}{0}\".format(next(it), key)\n")]
+    #[case::a_lookup_on_a_literal_before_a_call("x = \"{0.missing}{1}\".format(1, items.pop())\n")]
+    #[case::a_format_spec_on_a_literal_before_a_call("x = \"{0:s}{1}\".format(1, items.pop())\n")]
+    #[case::a_numeric_conversion_on_a_literal_before_a_call("x = \"%x%s\" % (1.5, items.pop())\n")]
+    #[case::a_lookup_on_a_walrus_before_a_name("x = \"{0[0]}{1}{1}\".format((a := d), n)\n")]
+    #[case::a_lookup_on_a_call_before_a_name("x = \"{0.value}{1}\".format(next(it), n)\n")]
+    #[case::a_lookup_before_a_name("x = \"{0[0]}{1}\".format(d, n)\n")]
+    #[case::a_lookup_before_a_keyword("x = \"{row.total}{n}\".format(row=row, n=n)\n")]
+    #[case::two_lookups_on_a_name("x = \"{0.first}{0.last}\".format(row)\n")]
     fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
         assert_eq!(run(src), src);
     }
@@ -328,6 +357,22 @@ mod tests {
     #[case::a_walrus_read_before_its_name(
         "x = \"{}{}\".format((n := 2), n)\n",
         "x = f\"{(n := 2)}{n}\"\n"
+    )]
+    #[case::a_lookup_past_a_name(
+        "x = \"{}: {.total}\".format(key, row)\n",
+        "x = f\"{key}: {row.total}\"\n"
+    )]
+    #[case::a_lookup_on_the_effect(
+        "x = \"{}{.value:>4}\".format(1, next(it))\n",
+        "x = f\"{1}{next(it).value:>4}\"\n"
+    )]
+    #[case::a_lookup_before_a_literal(
+        "x = \"{0[0]}{1:d}\".format(rows, 1)\n",
+        "x = f\"{rows[0]}{1:d}\"\n"
+    )]
+    #[case::a_format_spec_past_the_effect(
+        "x = \"%s%.2f\" % (next(it), key)\n",
+        "x = f\"{next(it)}{key:.2f}\"\n"
     )]
     fn a_template_keeping_every_effect_in_place_converts(
         #[case] src: &str,
