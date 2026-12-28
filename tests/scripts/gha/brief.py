@@ -533,25 +533,41 @@ def test_provision_cargo_isolates_warm_and_readonly_keys():
 
 def test_the_ci_browser_row_smoke_tests_the_module_beside_the_check_rows():
     """
-    Asserts that the `browser` job of `ci.yml` carries the name of the
-    `deploy.yml` one, waits on the plan alone, so it starts beside the
-    `check` rows, and runs the smoke test on the wasm module it restored,
-    and that `gate` waits on it.
+    Asserts that the `browser` job of `ci.yml` carries the name and the
+    runner of the `deploy.yml` one, waits on the plan alone, so it starts
+    beside the `check` rows, and runs its steps in order, the smoke test
+    on the wasm module it restored going through a report the step after it
+    lists even once the test failed, and that `gate` waits on it.
     """
-    flow  = load(".github/workflows/ci.yml")["jobs"]
-    steps = {step["name"]: step for step in flow["browser"]["steps"]}
+    flow   = load(".github/workflows/ci.yml")["jobs"]
+    report = "${{ runner.temp }}/tasks.json"
+    steps  = {step["name"]: step for step in flow["browser"]["steps"]}
     assert flow["browser"]["name"] == JOBS["browser"]["name"]
     assert flow["browser"]["needs"] == "plan"
+    assert flow["browser"]["runs-on"] == JOBS["browser"]["runs-on"]
     assert "browser" in flow["gate"]["needs"]
+    assert [*steps] == [
+        "Check out repository", "Provision Cargo", "Restore the wasm module",
+        "mise run wasm:smoke", "List the row's tasks"
+    ]
     assert steps["Restore the wasm module"] == {
         "id"   : "wasm-module",
         "name" : "Restore the wasm module",
         "uses" : "$/.github/actions/restore-wasm"
     }
     assert steps["mise run wasm:smoke"] == {
-        "env"  : {"PROSE_WASM_RESTORED": "${{ steps.wasm-module.outputs.cache-hit }}"},
+        "env"  : {
+            "PROSE_WASM_RESTORED" : "${{ steps.wasm-module.outputs.cache-hit }}",
+            "REPORT"              : report
+        },
         "name" : "mise run wasm:smoke",
-        "run"  : "mise run wasm:smoke"
+        "run"  : 'mise run -c --report-file "$REPORT" wasm:smoke'
+    }
+    assert steps["List the row's tasks"] == {
+        "env"  : {"REPORT": report, "ROW": flow["browser"]["name"]},
+        "if"   : "${{ !cancelled() }}",
+        "name" : "List the row's tasks",
+        "run"  : "mise run gha:brief tasks"
     }
 
 
@@ -1018,6 +1034,20 @@ def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
             id = "chosen-but-skipped"
         ),
         param(
+            {"🪃 Browser": "failure"},
+            {"browser": "failure"},
+            1,
+            [*TABLE, f"| [🪃 Browser]({PAGE}) | ❌ failure |"],
+            id = "browser-failed"
+        ),
+        param(
+            {},
+            {"browser": "failure"},
+            1,
+            [*TABLE, "| browser | ❌ failure |"],
+            id = "browser-failed-unlisted"
+        ),
+        param(
             {"🗺️ Plan": "failure"},
             {"plan": "failure"},
             1,
@@ -1199,7 +1229,11 @@ def test_the_wasm_jobs_restore_the_wasm_cache_and_press_restores_none():
         "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
     )
     assert named == {
-        "alone"   : {"save": "false", "shared-key": "prose-wasm", "tools": tools},
+        "alone"   : {
+            "save"       : "false",
+            "shared-key" : "prose-wasm",
+            "tools"      : f"uv {tools}"
+        },
         "browser" : {
             "save"       : "false",
             "shared-key" :

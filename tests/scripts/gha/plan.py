@@ -223,6 +223,12 @@ def test_badges_read_family_metadata(
         ),
         param(
             "pull_request",
+            [".github/workflows/corpus.yml"],
+            {"browser", "check", "corpus"},
+            id = "check-with-corpus"
+        ),
+        param(
+            "pull_request",
             ["crate/src/lib.rs"],
             {"check", "corpus", "deploy"},
             id = "crate-source"

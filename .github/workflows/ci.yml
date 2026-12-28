@@ -151,15 +151,24 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: prose-wasm, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
+        with : { save: *no-save, shared-key: prose-wasm, tools: uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
 
       - name : Restore the wasm module
         id   : wasm-module
         uses : $/.github/actions/restore-wasm
 
       - name : mise run wasm:smoke
-        env  : { PROSE_WASM_RESTORED: "${{ steps.wasm-module.outputs.cache-hit }}" }
-        run  : mise run wasm:smoke
+        env:
+          PROSE_WASM_RESTORED : ${{ steps.wasm-module.outputs.cache-hit }}
+          REPORT              : ${{ runner.temp }}/tasks.json
+        run  : mise run -c --report-file "$REPORT" wasm:smoke
+
+      - name : List the row's tasks
+        env:
+          REPORT : ${{ runner.temp }}/tasks.json
+          ROW    : 🪃 Browser
+        if   : ${{ !cancelled() }}
+        run  : mise run gha:brief tasks
 
   corpus:
     name        : 🪻 Corpus
