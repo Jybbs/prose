@@ -20,9 +20,11 @@ validate job installs.
 With `checks`, chooses the sets of checks a run of `ci.yml` takes, emitting
 `true` or `false` under the job id of each. A pull request takes a set where
 its paths select a changed file, read from `.github/scripts/checks.toml`
-and, for the corpus sweep, from that workflow's push trigger. Every other
-event takes `check` alone. Reads `GITHUB_EVENT_NAME`, plus `PARENT` on a
-pull request.
+and, for the corpus sweep, from that workflow's push trigger. Every
+other event takes `check` alone. A run taking `check` without `deploy`
+takes `browser` as well, the smoke test of the web module, which a
+run taking `deploy` leaves to that workflow's own `browser` job. Reads
+`GITHUB_EVENT_NAME`, plus `PARENT` on a pull request.
 
 With `corpus`, plans the subset probe. Reads `GITHUB_EVENT_NAME`, plus
 `PARENT` on a pull request alone. The full probe is one row per rule
@@ -93,7 +95,9 @@ def changed() -> list[str]:
 def checks():
     """
     Emits, for each set of checks `ci.yml` calls on, whether this run takes
-    it.
+    it. The `browser` set follows from the others, taken wherever the run
+    takes `check` and leaves out `deploy`, whose own `browser` job runs the
+    same smoke test.
     """
     lists = loads(Path(".github/scripts/checks.toml").read_text(encoding="utf-8"))
     lists["corpus"] = watched()
@@ -103,7 +107,10 @@ def checks():
         if environ.get("GITHUB_EVENT_NAME") == "pull_request"
         else {"check"}
     )
-    emit(*(f"{job}={'true' if job in chosen else 'false'}" for job in sorted(lists)))
+    taken = {job: job in chosen for job in lists} | {
+        "browser": "check" in chosen and "deploy" not in chosen
+    }
+    emit(*(f"{job}={'true' if taken[job] else 'false'}" for job in sorted(taken)))
 
 
 def corpus():

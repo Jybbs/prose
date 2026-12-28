@@ -531,6 +531,30 @@ def test_provision_cargo_isolates_warm_and_readonly_keys():
     )
 
 
+def test_the_ci_browser_row_smoke_tests_the_module_beside_the_check_rows():
+    """
+    Asserts that the `browser` job of `ci.yml` carries the name of the
+    `deploy.yml` one, waits on the plan alone, so it starts beside the
+    `check` rows, and runs the smoke test on the wasm module it restored,
+    and that `gate` waits on it.
+    """
+    flow  = load(".github/workflows/ci.yml")["jobs"]
+    steps = {step["name"]: step for step in flow["browser"]["steps"]}
+    assert flow["browser"]["name"] == JOBS["browser"]["name"]
+    assert flow["browser"]["needs"] == "plan"
+    assert "browser" in flow["gate"]["needs"]
+    assert steps["Restore the wasm module"] == {
+        "id"   : "wasm-module",
+        "name" : "Restore the wasm module",
+        "uses" : "$/.github/actions/restore-wasm"
+    }
+    assert steps["mise run wasm:smoke"] == {
+        "env"  : {"PROSE_WASM_RESTORED": "${{ steps.wasm-module.outputs.cache-hit }}"},
+        "name" : "mise run wasm:smoke",
+        "run"  : "mise run wasm:smoke"
+    }
+
+
 def test_the_deploy_workflow_returns_the_preview_address():
     """
     Pins that `deploy.yml` returns the address its preview published to the
@@ -540,15 +564,6 @@ def test_the_deploy_workflow_returns_the_preview_address():
     assert flow["on"]["workflow_call"]["outputs"] == {
         "url": {"value": "${{ jobs.preview.outputs.url }}"}
     }
-
-
-def test_the_draft_summary_runs_after_a_failed_cut():
-    """
-    Asserts that the Draft summary step runs unless the run was cancelled,
-    so a cut that failed still renders its line.
-    """
-    steps = {step["name"]: step for step in CUT["steps"]}
-    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -615,6 +630,15 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
+def test_the_draft_summary_runs_after_a_failed_cut():
+    """
+    Asserts that the Draft summary step runs unless the run was cancelled,
+    so a cut that failed still renders its line.
+    """
+    steps = {step["name"]: step for step in CUT["steps"]}
+    assert steps["🗞️ Brief"]["if"] == "${{ !cancelled() }}"
+
+
 def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
     """
     Asserts that the preview publishes on a pull request alone and the
@@ -658,34 +682,6 @@ def test_the_prune_waits_on_every_job_that_saves_a_cache():
         )
     }
     assert set(JOBS["prune"]["needs"]) == savers == {"browser", "press"}
-
-
-def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
-    fp          : FakeProcess,
-    monkeypatch : MonkeyPatch,
-    task        : Callable[[str], ModuleType]
-):
-    """
-    Pins the endpoint, the paging, and the fields of the `gh api` call the
-    gate lists the run's jobs with, and that each line it prints reads as
-    one job, a job still running holding no result.
-    """
-    jobs = [
-        {"name": "🪶 Format", "result": "failure", "url": PAGE},
-        {"name": "🗞️ Brief", "result": None, "url": PAGE}
-    ]
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
-    monkeypatch.setenv("GITHUB_RUN_ID", "1")
-    fp.register(
-        [
-            "gh", "api",
-            "--jq", ".jobs[] | {name, result: .conclusion, url: .html_url}",
-            "--paginate", "repos/owner/repo/actions/runs/1/jobs?per_page=100"
-        ],
-        stdout = "".join(f"{dumps(job)}\n" for job in jobs)
-    )
-
-    assert task("gha/brief").run_jobs() == jobs
 
 
 @mark.usefixtures("gate")
@@ -776,6 +772,34 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
+def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
+    fp          : FakeProcess,
+    monkeypatch : MonkeyPatch,
+    task        : Callable[[str], ModuleType]
+):
+    """
+    Pins the endpoint, the paging, and the fields of the `gh api` call the
+    gate lists the run's jobs with, and that each line it prints reads as
+    one job, a job still running holding no result.
+    """
+    jobs = [
+        {"name": "🪶 Format", "result": "failure", "url": PAGE},
+        {"name": "🗞️ Brief", "result": None, "url": PAGE}
+    ]
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")
+    fp.register(
+        [
+            "gh", "api",
+            "--jq", ".jobs[] | {name, result: .conclusion, url: .html_url}",
+            "--paginate", "repos/owner/repo/actions/runs/1/jobs?per_page=100"
+        ],
+        stdout = "".join(f"{dumps(job)}\n" for job in jobs)
+    )
+
+    assert task("gha/brief").run_jobs() == jobs
+
+
 def test_the_pull_request_gate_reads_github_with_the_workflow_token():
     """
     Asserts that the last job of `ci.yml` passes the workflow token to the
@@ -803,17 +827,6 @@ def test_the_settle_row_proves_under_the_probe_profile():
         "${{ matrix.probe == 'true' && 'probe' || '' }}"
     )
     assert rows["rust:proof settle"]["probe"] == "true"
-
-
-def test_the_site_build_reads_github_with_the_workflow_token():
-    """
-    Asserts that the Deploy step building the site passes the workflow token
-    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
-    """
-    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
-    assert steps["Build the site and check internal links"]["env"][
-        "GITHUB_TOKEN"
-    ] == "${{ github.token }}"
 
 
 @mark.parametrize(
@@ -856,35 +869,15 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
 
 
-def test_the_site_takes_the_module_the_browser_row_tested():
+def test_the_site_build_reads_github_with_the_workflow_token():
     """
-    Asserts that `press` builds the site without packing the wasm module,
-    that `browser` uploads the module once its smoke tests passed, and that
-    every job reading the pressed bundle waits on both and downloads the
-    module into it.
+    Asserts that the Deploy step building the site passes the workflow token
+    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
     """
-    browser = {step["name"]: step for step in JOBS["browser"]["steps"]}
-    press   = {step["name"]: step for step in JOBS["press"]["steps"]}
-    upload  = browser["Upload the wasm module"]
-    assert "if" not in upload
-    assert upload["with"]["path"] == "site/public/wasm"
-    assert browser["Build and test the wasm module"]["run"] == "mise run wasm:pack"
-    assert browser["Test the restored wasm module"]["run"] == "mise run wasm:smoke"
-    assert press["Build the site and check internal links"]["env"][
-        "MISE_TASK_SKIP"
-    ] == "wasm:pack"
-    readers = {
-        job: {s["name"]: s for s in JOBS[job]["steps"]}
-        for job in JOBS
-        if any(s["name"] == "Download the site bundle" for s in JOBS[job]["steps"])
-    }
-    assert set(readers) == {"deploy", "fit", "preview", "render", "sweep"}
-    for job, steps in readers.items():
-        assert {"browser", "press"} <= set(JOBS[job]["needs"])
-        assert steps["Download the wasm module"]["with"] == {
-            "name" : upload["with"]["name"],
-            "path" : "site/.vitepress/dist/wasm"
-        }
+    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
+    assert steps["Build the site and check internal links"]["env"][
+        "GITHUB_TOKEN"
+    ] == "${{ github.token }}"
 
 
 @mark.usefixtures("gate")
@@ -1133,6 +1126,37 @@ def test_the_pull_request_gate_passes_a_skipped_set_on_a_false_output_alone(
     assert findall(r"(?m)^\| (\w+) \| ❌ skipped \|$", capsys.readouterr().out) == unrun
 
 
+def test_the_site_takes_the_module_the_browser_row_tested():
+    """
+    Asserts that `press` builds the site without packing the wasm module,
+    that `browser` uploads the module once its smoke tests passed, and that
+    every job reading the pressed bundle waits on both and downloads the
+    module into it.
+    """
+    browser = {step["name"]: step for step in JOBS["browser"]["steps"]}
+    press   = {step["name"]: step for step in JOBS["press"]["steps"]}
+    upload  = browser["Upload the wasm module"]
+    assert "if" not in upload
+    assert upload["with"]["path"] == "site/public/wasm"
+    assert browser["Build and test the wasm module"]["run"] == "mise run wasm:pack"
+    assert browser["Test the restored wasm module"]["run"] == "mise run wasm:smoke"
+    assert press["Build the site and check internal links"]["env"][
+        "MISE_TASK_SKIP"
+    ] == "wasm:pack"
+    readers = {
+        job: {s["name"]: s for s in JOBS[job]["steps"]}
+        for job in JOBS
+        if any(s["name"] == "Download the site bundle" for s in JOBS[job]["steps"])
+    }
+    assert set(readers) == {"deploy", "fit", "preview", "render", "sweep"}
+    for job, steps in readers.items():
+        assert {"browser", "press"} <= set(JOBS[job]["needs"])
+        assert steps["Download the wasm module"]["with"] == {
+            "name" : upload["with"]["name"],
+            "path" : "site/.vitepress/dist/wasm"
+        }
+
+
 def test_the_sweep_rows_cover_every_page_project():
     """
     Asserts that the `sweep` rows of `deploy.yml` name each `pages-` project
@@ -1158,12 +1182,13 @@ def test_the_wasm_jobs_restore_the_wasm_cache_and_press_restores_none():
     """
     Asserts that `module.yml` `module` restores and saves `prose-wasm`, that
     `deploy.yml` `browser` restores it on a pull request alone and never
-    saves it, and that `press`, which compiles no wasm, restores no `mbx`
-    cache.
+    saves it, that `ci.yml` `browser` restores it and never saves it, and
+    that `press`, which compiles no wasm, restores no `mbx` cache.
     """
     named = {
         job: next(s for s in steps if s["name"] == "Provision Cargo")["with"]
         for job, steps in {
+            "alone"   : load(".github/workflows/ci.yml")["jobs"]["browser"]["steps"],
             "browser" : JOBS["browser"]["steps"],
             "module"  : load(".github/workflows/module.yml")["jobs"]["module"]["steps"],
             "press"   : JOBS["press"]["steps"]
@@ -1174,6 +1199,7 @@ def test_the_wasm_jobs_restore_the_wasm_cache_and_press_restores_none():
         "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
     )
     assert named == {
+        "alone"   : {"save": "false", "shared-key": "prose-wasm", "tools": tools},
         "browser" : {
             "save"       : "false",
             "shared-key" :

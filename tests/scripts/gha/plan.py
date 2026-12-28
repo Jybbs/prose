@@ -66,7 +66,7 @@ pattern = "*.tar.gz"
 """
 
 ROOT = Path(__file__).resolve().parents[3]
-SETS = {"check", "corpus", "deploy", "release"}
+SETS = {"browser", "check", "corpus", "deploy", "release"}
 
 
 @mark.parametrize(
@@ -209,14 +209,30 @@ def test_badges_read_family_metadata(
             {"deploy"},
             id = "site-page-suite"
         ),
-        param("pull_request", ["vendor/a/b.md"], {"check", "release"}, id="vendored"),
+        param(
+            "pull_request",
+            ["vendor/a/b.md"],
+            {"browser", "check", "release"},
+            id = "vendored"
+        ),
+        param(
+            "pull_request",
+            [".github/workflows/ci.yml"],
+            {"browser", "check"},
+            id = "check-alone"
+        ),
         param(
             "pull_request",
             ["crate/src/lib.rs"],
             {"check", "corpus", "deploy"},
             id = "crate-source"
         ),
-        param("pull_request", ["crate/Cargo.toml"], SETS, id="crate-manifest"),
+        param(
+            "pull_request",
+            ["crate/Cargo.toml"],
+            SETS - {"browser"},
+            id = "crate-manifest"
+        ),
         param(
             "pull_request",
             ["LICENSE", "vendor/a/b.md"],
@@ -234,7 +250,7 @@ def test_badges_read_family_metadata(
             {"check", "corpus", "deploy"},
             id = "no-wheel-input"
         ),
-        param("workflow_dispatch", [], {"check"}, id="by-hand")
+        param("workflow_dispatch", [], {"browser", "check"}, id="by-hand")
     ]
 )
 def test_checks_chooses_each_set_a_changed_path_selects(
@@ -247,8 +263,9 @@ def test_checks_chooses_each_set_a_changed_path_selects(
 ):
     """
     Pins the sets the repository's own path lists choose for each kind of
-    change, a Markdown file at the root choosing none, and that a run by
-    hand takes the `check` rows alone.
+    change, a Markdown file at the root choosing none, that a run by hand
+    takes the `check` rows, and that `browser` joins `check` wherever the
+    change leaves `deploy` out and nowhere else.
     """
     plan = task("gha/plan")
     monkeypatch.chdir(ROOT)

@@ -25,6 +25,7 @@ jobs:
     timeout-minutes : &timeout 15
 
     outputs:
+      browser : ${{ steps.checks.outputs.browser }}
       check   : ${{ steps.checks.outputs.check }}
       corpus  : ${{ steps.checks.outputs.corpus }}
       deploy  : ${{ steps.checks.outputs.deploy }}
@@ -138,6 +139,28 @@ jobs:
         if   : ${{ !cancelled() && !endsWith(matrix.task, ':upload') }}
         run  : mise run gha:brief tasks
 
+  browser:
+    name            : 🪃 Browser
+    if              : ${{ needs.plan.outputs.browser == 'true' && !github.event.pull_request.draft }}
+    needs           : plan
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps:
+      - *checkout
+
+      - name : Provision Cargo
+        uses : $/.github/actions/provision-cargo
+        with : { save: *no-save, shared-key: prose-wasm, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
+
+      - name : Restore the wasm module
+        id   : wasm-module
+        uses : $/.github/actions/restore-wasm
+
+      - name : mise run wasm:smoke
+        env  : { PROSE_WASM_RESTORED: "${{ steps.wasm-module.outputs.cache-hit }}" }
+        run  : mise run wasm:smoke
+
   corpus:
     name        : 🪻 Corpus
     if          : ${{ needs.plan.outputs.corpus == 'true' && !github.event.pull_request.draft }}
@@ -168,7 +191,7 @@ jobs:
   gate:
     name            : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && '🗞️ Brief' || '🗒️ Summary' }}
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [check, corpus, deploy, plan, release]
+    needs           : [browser, check, corpus, deploy, plan, release]
     permissions     : { actions: read, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
