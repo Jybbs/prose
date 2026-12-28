@@ -70,6 +70,7 @@ rust = [
   "harness/**/*",
   "site/**/*.md",
   "tests/rust/**/*",
+  "tests/scripts/fixtures/**/*",
   "unify/**/*",
   "vendor/**/*",
   "wasm/**/*",
