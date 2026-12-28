@@ -1,6 +1,6 @@
 //! Rewrites a printf-style `%` interpolation as an f-string.
 
-use std::{borrow::Cow, slice, str::FromStr};
+use std::{borrow::Cow, str::FromStr};
 
 use ruff_python_ast::{DictItem, Expr, ExprBinOp, ExprDict, Operator};
 use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString};
@@ -67,18 +67,19 @@ fn bind<'src>(
     match right {
         Expr::Dict(dict) if all_keyed => bind_dict(source, specs, dict),
         Expr::Tuple(tuple) if none_keyed && tuple.elts.len() == specs.len() => {
-            rendered_fields(source, &tuple.elts)
+            let values: Vec<&Expr> = tuple.elts.iter().collect();
+            let reads: Vec<usize> = (0..values.len()).collect();
+            rendered_fields(source, &values, &reads)
         }
-        _ if none_keyed && specs.len() == 1 && right.as_literal_expr().is_some() => {
-            rendered_fields(source, slice::from_ref(right))
+        _ if none_keyed && specs.len() == 1 && right.is_literal_expr() => {
+            rendered_fields(source, &[right], &[0])
         }
         _ => None,
     }
 }
 
 /// Binds each spec to the entry its mapping key names, `None` unless
-/// every entry has a distinct identifier key and the fields preserve
-/// evaluation order.
+/// every entry has a distinct identifier key.
 fn bind_dict<'src>(
     source: &'src Source,
     specs: &[&CFormatSpec],
@@ -96,20 +97,22 @@ fn bind_dict<'src>(
         .map(|spec| entries.get(spec.mapping_key.as_deref()?).copied())
         .collect::<Option<Vec<usize>>>()?;
     let values: Vec<&Expr> = dict.items.iter().map(|item| &item.value).collect();
-    if !evaluates_in_order(&values, &reads) {
-        return None;
-    }
-    rendered_fields(source, reads.iter().map(|&index| values[index]))
+    rendered_fields(source, &values, &reads)
 }
 
-/// Every value rendered as a replacement field, in the order given,
-/// `None` when any one of them cannot be carried.
-fn rendered_fields<'src, 'ast>(
+/// The value at each index of `reads` rendered as a replacement field,
+/// `None` when any one of them cannot be carried or the fields would not
+/// evaluate `values` as the interpolation does.
+fn rendered_fields<'src>(
     source: &'src Source,
-    values: impl IntoIterator<Item = &'ast Expr>,
+    values: &[&Expr],
+    reads: &[usize],
 ) -> Option<Vec<Cow<'src, str>>> {
-    values
-        .into_iter()
-        .map(|value| field_text(source, value, Placement::Whole))
+    if !evaluates_in_order(values, reads) {
+        return None;
+    }
+    reads
+        .iter()
+        .map(|&index| field_text(source, values[index], Placement::Whole))
         .collect()
 }

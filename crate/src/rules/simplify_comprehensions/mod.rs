@@ -3,9 +3,11 @@
 //! input unchanged. `set([x for x in xs])` reaches `set(xs)`, `dict()`
 //! reaches `{}`, and `tuple([1])` reaches `(1,)`. An empty sequence
 //! reaches `set()` rather than a brace form, because `{}` names an empty
-//! dict. A dict comprehension unpacking pairs collapses only over a
-//! list, set, or tuple display or comprehension, or a generator, none
-//! of which `dict()` copies as a mapping. A constructor name the module
+//! dict. A dict comprehension unpacking pairs collapses only over an
+//! iterable whose members are written as lists or tuples, and a `dict()`
+//! call around a list comprehension unpacking its rows stands, because
+//! either rewrite could otherwise raise a different exception. A
+//! constructor name the module
 //! binds itself leaves every call to it alone. The walk reads
 //! expressions in source order, so an enclosing rewrite is recorded
 //! first and a nested candidate whose edits overlap it is dropped.
@@ -87,6 +89,18 @@ mod tests {
     #[case::an_attribute("{obj.k: v for obj.k, v in [(1, 2)]}")]
     #[case::a_mapping_literal("{k: v for k, v in {\"ab\": 7}}")]
     #[case::a_mapping_call("{k: v for k, v in get_rows()}")]
+    #[case::a_list_holding_a_generator("{k: v for k, v in [row]}")]
+    #[case::a_list_unpacking_its_members("{k: v for k, v in [*rows]}")]
+    #[case::a_set_holding_a_generator("{k: v for k, v in {row}}")]
+    #[case::a_tuple_holding_a_generator("{k: v for k, v in ((1, 2), row)}")]
+    #[case::a_generator_yielding_a_name("{k: v for k, v in (row for row in rows)}")]
+    #[case::a_set_comprehension_yielding_a_call("{k: v for k, v in {iter(row) for row in rows}}")]
+    #[case::a_list_comprehension("{k: v for k, v in [(row.k, row.v) for row in rows]}")]
+    #[case::a_list_built_before_its_keys_hash("dict([(k, v) for k, v in rows])")]
+    #[case::a_list_transforming_its_unpacked_rows("dict([(k, f(v)) for k, v in rows])")]
+    #[case::a_list_unpacking_in_a_second_clause(
+        "dict([(k, v) for rows in tables for k, v in rows])"
+    )]
     fn unpacking_that_changes_the_result_stays(#[case] expression: &str) {
         let source = parse(&format!("x = {expression}\n"));
         assert!(SimplifyComprehensions.apply(&source).is_empty());
@@ -104,6 +118,17 @@ mod tests {
     #[rstest]
     #[case::a_literal("dict([(1, \"one\")])", "{1: \"one\"}")]
     #[case::a_repeated_name("dict((x, x) for x, x in [(1, 2)])", "{x: x for x, x in [(1, 2)]}")]
+    #[case::a_generator_member("dict((k, v) for k, v in [row])", "{k: v for k, v in [row]}")]
+    #[case::a_list_of_lists("{k: v for k, v in [[a, 1], [b, 2]]}", "dict([[a, 1], [b, 2]])")]
+    #[case::a_set_of_tuples("{k: v for k, v in {(a, 1), (b, 2)}}", "dict({(a, 1), (b, 2)})")]
+    #[case::a_set_comprehension_of_tuples(
+        "{k: v for k, v in {(row.k, row.v) for row in rows}}",
+        "dict({(row.k, row.v) for row in rows})"
+    )]
+    #[case::a_generator_of_tuples(
+        "{k: v for k, v in ((row.k, row.v) for row in rows)}",
+        "{row.k: row.v for row in rows}"
+    )]
     fn a_dict_call_keeps_the_values_each_pair_supplies(
         #[case] expression: &str,
         #[case] expected: &str,

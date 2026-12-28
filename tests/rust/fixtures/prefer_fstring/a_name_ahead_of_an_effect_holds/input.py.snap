@@ -1,0 +1,8 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/prefer_fstring/a_name_ahead_of_an_effect_holds/input.py
+---
+shown = "{} left, {} taken".format(items, items.pop())
+paired = "%s left, %s taken" % (items, items.pop())
+taken = f"{items.pop()} taken, {items} left"

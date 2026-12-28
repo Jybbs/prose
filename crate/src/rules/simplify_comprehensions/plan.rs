@@ -158,25 +158,29 @@ fn copy_iter<'a>(
     copies.then_some(&generator.iter)
 }
 
-/// True where `iter` is a list, set, or tuple display or comprehension,
-/// or a generator, none of which builds a mapping. `dict()` copies a
-/// mapping's entries whereas a comprehension unpacks each of its keys,
-/// and over any other iterable `dict()` unpacks each member as the
-/// comprehension does, raising `ValueError` for a member that does not
-/// hold two values.
+/// True where `iter` is a list, set, or tuple display, a set
+/// comprehension, or a generator, whose every member is itself a list or
+/// tuple display. `dict()` copies a mapping's entries whereas a
+/// comprehension unpacks each of its keys, and `dict()` reads a member to
+/// its end whereas unpacking stops at the third value, which a generator
+/// member can tell apart. A list comprehension is absent, because
+/// [`pair_comprehension_plan`] would fold it on into a dict
+/// comprehension.
 fn walks_as_pairs(iter: &Expr) -> bool {
-    matches!(
-        iter,
-        Expr::Generator(_)
-            | Expr::List(_)
-            | Expr::ListComp(_)
-            | Expr::Set(_)
-            | Expr::SetComp(_)
-            | Expr::Tuple(_)
-    )
+    let displayed = |member: &Expr| sequence_elts(member).is_some();
+    match iter {
+        Expr::Generator(ExprGenerator { elt, .. }) | Expr::SetComp(ExprSetComp { elt, .. }) => {
+            displayed(elt)
+        }
+        Expr::Set(set) => set.iter().all(displayed),
+        _ => sequence_elts(iter).is_some_and(|members| members.iter().all(displayed)),
+    }
 }
 
-/// The rewrite `dict`'s sole argument earns.
+/// The rewrite `dict`'s sole argument earns. A list comprehension
+/// unpacking its rows stands, because the list unpacks every row before
+/// `dict()` hashes the first key, whereas a dict comprehension hashes
+/// each key before it unpacks the next row.
 fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
     match arg {
         Expr::Dict(_) => Some(Plan::Rewrap {
@@ -189,6 +193,7 @@ fn dict_plan(arg: &Expr) -> Option<Plan<'_>> {
             &comp.generators,
             &[comp.key.as_deref()?, &comp.value],
         ),
+        Expr::ListComp(comp) if comp.generators.iter().any(unpacks) => None,
         Expr::Generator(ExprGenerator {
             elt, generators, ..
         })
@@ -279,4 +284,10 @@ fn tuple_plan(arg: &Expr) -> Option<Plan<'_>> {
         ctor: Constructor::Tuple,
         inner: arg,
     })
+}
+
+/// True when `generator` unpacks each member into a list or tuple
+/// target.
+fn unpacks(generator: &Comprehension) -> bool {
+    sequence_elts(&generator.target).is_some()
 }

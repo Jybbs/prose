@@ -4,5 +4,5 @@ expression: render(diagnostics)
 input_file: tests/rust/fixtures/simplify_comprehensions/copying_comprehension_names_its_constructor/input.py
 ---
 simplify-comprehensions@40..61
-simplify-comprehensions@71..137
+simplify-comprehensions@71..127
 simplify-comprehensions@9..30

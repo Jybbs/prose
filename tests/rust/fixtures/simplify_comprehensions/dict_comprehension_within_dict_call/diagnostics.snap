@@ -3,4 +3,4 @@ source: crate/../tests/rust/integration.rs
 expression: render(diagnostics)
 input_file: tests/rust/fixtures/simplify_comprehensions/dict_comprehension_within_dict_call/input.py
 ---
-simplify-comprehensions@29..101
+simplify-comprehensions@37..99

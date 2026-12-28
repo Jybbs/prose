@@ -3,5 +3,5 @@ source: crate/../tests/rust/integration.rs
 expression: snapshot
 input_file: tests/rust/fixtures/simplify_comprehensions/dict_comprehension_within_dict_call/input.py
 ---
-def index(lines):
-    return dict([line.split("=") for line in lines])
+def index(first, second):
+    return dict([[first, 1], [second, 2]])

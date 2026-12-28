@@ -3,5 +3,5 @@ previewable = true
 title       = "A Comprehension That Copies Its Input Becomes a Constructor Call"
 
 description = '''
-`[row for row in rows]` and `{row for row in rows}` each repeat their target unchanged as the element, so each spells a plain copy of `rows`, and the dict comprehension does the same with each pair a list comprehension builds. **Each becomes the constructor call it was building**, `list(rows)`, `set(rows)`, and `dict([line.split("=") for line in lines])`. A dict comprehension over a plain name such as `rows` stays as written, because `dict(rows)` copies a mapping's entries where the comprehension unpacks each of its keys.
+`[row for row in rows]` and `{row for row in rows}` each repeat their target unchanged as the element, so each spells a plain copy of `rows`, and the dict comprehension does the same with each pair its list writes out. **Each becomes the constructor call it was building**, `list(rows)`, `set(rows)`, and `dict([[first, 1], [second, 2]])`. A dict comprehension over a plain name such as `rows` stays as written, because `dict(rows)` copies a mapping's entries where the comprehension unpacks each of its keys.
 '''

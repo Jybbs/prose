@@ -4,5 +4,5 @@ expression: render(diagnostics)
 input_file: tests/rust/fixtures/simplify_comprehensions/wrapped_copy_folds_to_one_call/input.py
 ---
 simplify-comprehensions@44..70
-simplify-comprehensions@80..152
+simplify-comprehensions@80..142
 simplify-comprehensions@9..34

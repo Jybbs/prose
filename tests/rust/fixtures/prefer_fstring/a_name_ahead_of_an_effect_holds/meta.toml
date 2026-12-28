@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Name Ahead of a Call Keeps the Template as Written"
+
+description = '''
+`"{} left, {} taken".format(items, items.pop())` runs `items.pop()` before it renders either field, whereas an f-string renders `items` before it reaches the call. With `items = [1, 2]`, the template reads `[1] left, 2 taken`, and its f-string would read `[1, 2] left, 2 taken`. **`shown` and `paired` stay as written, and `taken` converts**, because its call already runs ahead of the name.
+'''

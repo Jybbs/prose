@@ -3,5 +3,5 @@ previewable = false
 title       = "A Copying Dict Comprehension Inside `dict()` Becomes One `dict` Call"
 
 description = '''
-`dict({key: value for key, value in [line.split("=") for line in lines]})` wraps a dict comprehension that repeats `key, value` unchanged as each entry, so the comprehension only copies the pairs the list holds. **The call and the comprehension become `dict([line.split("=") for line in lines])` in one rewrite**, whereas a comprehension that transforms its values, or one walking a plain name that may hold a mapping, keeps the comprehension and drops the `dict()` call instead.
+`dict({key: value for key, value in [[first, 1], [second, 2]]})` wraps a dict comprehension that repeats `key, value` unchanged as each entry, so the comprehension only copies the pairs the list holds. **The call and the comprehension become `dict([[first, 1], [second, 2]])` in one rewrite**, whereas a comprehension that transforms its values, or one walking a plain name that may hold a mapping, keeps the comprehension and drops the `dict()` call instead.
 '''

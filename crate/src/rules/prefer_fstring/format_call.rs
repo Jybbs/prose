@@ -12,7 +12,6 @@ use crate::{
         evaluates_in_order,
         field::{Placement, field_text},
         literal::{Template, escape_braces},
-        simple,
     },
     source::Source,
 };
@@ -24,11 +23,9 @@ struct Argument<'src> {
 }
 
 /// The call's arguments in source order, positional before keyword,
-/// holding whether any field has read an attribute or an index off its
-/// argument, the auto-numbering cursor, whether any field has named an
+/// holding the auto-numbering cursor, whether any field has named an
 /// explicit index, and the index of the argument each field has read.
 struct Arguments<'src> {
-    accessed: bool,
     auto: usize,
     manual: bool,
     reads: Vec<usize>,
@@ -52,7 +49,6 @@ impl<'src> Arguments<'src> {
             }))
             .collect::<Option<Vec<_>>>()?;
         (!slots.is_empty()).then_some(Self {
-            accessed: false,
             auto: 0,
             manual: false,
             reads: Vec::new(),
@@ -69,9 +65,8 @@ impl<'src> Arguments<'src> {
 
     /// The argument `field` names, recording the read. `None` covers a
     /// field naming no argument, a numbered field reaching a keyword
-    /// argument, a template mixing automatic numbering with explicit
-    /// indices, which `str.format` rejects, and an argument past an
-    /// earlier field's lookup that is no name or literal.
+    /// argument, and a template mixing automatic numbering with explicit
+    /// indices, which `str.format` rejects.
     fn slot(&mut self, field: &FieldName) -> Option<&Argument<'src>> {
         let index = match &field.field_type {
             FieldType::Auto => {
@@ -95,11 +90,6 @@ impl<'src> Arguments<'src> {
         {
             return None;
         }
-        // `str.format` evaluates every argument before any field's lookup.
-        if self.accessed && !simple(slot.value) {
-            return None;
-        }
-        self.accessed |= !field.parts.is_empty();
         self.reads.push(index);
         Some(slot)
     }

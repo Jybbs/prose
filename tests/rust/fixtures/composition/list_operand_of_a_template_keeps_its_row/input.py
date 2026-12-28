@@ -1,1 +1,1 @@
-message = "%s %s" % ([alpha_value, beta_value, gamma_value], describe(first))
+message = "%s %s" % ([alpha_value, beta_value, gamma_value], described_first)

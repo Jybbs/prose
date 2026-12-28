@@ -6,4 +6,4 @@ input_file: tests/rust/fixtures/simplify_comprehensions/pair_unpacking_over_a_na
 paired = {key: value for key, value in rows}
 copied = {key: value for key, value in rows}
 yielded = {key: value for key, value in rows}
-listed = {key: value for key, value in rows}
+listed = dict([(key, value) for key, value in rows])

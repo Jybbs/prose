@@ -1,13 +1,13 @@
 //! Converts printf-style `%` interpolation and `str.format()` calls to
 //! f-strings, holding every template whose two forms would not render
 //! alike, every template that would reorder, repeat, or drop an
-//! effectful value, every value a replacement field cannot carry, every
-//! construct carrying a comment, and every rewrite whose rows run past
-//! the budget once every rewrite on them lands and
-//! `strip-stranded-padding` clears their padding.
+//! effectful value or render another value ahead of it, every value a
+//! replacement field cannot carry, every construct carrying a comment,
+//! and every rewrite whose rows run past the budget once every rewrite
+//! on them lands and `strip-stranded-padding` clears their padding.
 
 use ruff_diagnostics::Edit;
-use ruff_python_ast::{AnyNodeRef, Expr, PythonVersion, helpers::any_over_expr};
+use ruff_python_ast::{AnyNodeRef, Expr, PythonVersion};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::{
@@ -123,45 +123,35 @@ impl PreferFstring {
     }
 }
 
-/// True where the f-string evaluates `values` as the original does,
-/// `reads` giving the index of the value each field reads. Values read
-/// once each in order always pass. Otherwise every value is still read,
-/// only a [`simple`] one repeats, only a wholly simple set trades
-/// places, and a walrus anywhere declines, because it can rebind a name
-/// another field reads.
+/// True where the f-string renders `values` as the original does,
+/// `reads` giving the index of the value each field reads. The original
+/// evaluates every value before it renders the first, whereas an
+/// f-string renders each field before it evaluates the next.
+///
+/// Every value is read, and [`simple`] ones repeat and trade places
+/// freely. Any other value can rebind a name or mutate an object, so at
+/// most one passes, read once, with only literals ahead of it in both
+/// orders.
 fn evaluates_in_order(values: &[&Expr], reads: &[usize]) -> bool {
-    if reads.iter().copied().eq(0..values.len()) {
-        return true;
-    }
-    if values
-        .iter()
-        .any(|value| any_over_expr(value, Expr::is_named_expr))
-    {
+    if !(0..values.len()).all(|index| reads.contains(&index)) {
         return false;
     }
-    let reorder = values.iter().all(|value| simple(value));
-    let mut seen = vec![false; values.len()];
-    let mut next = 0;
-    for &index in reads {
-        if seen[index] {
-            if !simple(values[index]) {
-                return false;
-            }
-        } else {
-            if !reorder && index != next {
-                return false;
-            }
-            seen[index] = true;
-            next += 1;
-        }
-    }
-    next == values.len()
+    let Some(effect) = values.iter().position(|value| !simple(value)) else {
+        return true;
+    };
+    let mut fields = reads.iter().map(|&index| values[index]);
+    values[..effect].iter().all(|value| value.is_literal_expr())
+        && fields
+            .by_ref()
+            .find(|value| !value.is_literal_expr())
+            .is_some_and(|value| !simple(value))
+        && fields.all(simple)
 }
 
 /// True for a name or a literal, whose evaluation runs no call,
 /// operator, or attribute lookup.
 fn simple(value: &Expr) -> bool {
-    value.is_name_expr() || value.as_literal_expr().is_some()
+    value.is_name_expr() || value.is_literal_expr()
 }
 
 impl Rule for PreferFstring {
@@ -291,6 +281,20 @@ mod tests {
     #[case::a_mapping_reading_a_name_before_its_walrus(
         "x = \"%(b)s%(a)s\" % {\"a\": n, \"b\": (n := 2)}\n"
     )]
+    #[case::a_call_mutating_an_earlier_argument("x = \"{}{}\".format(items, items.pop())\n")]
+    #[case::a_mapping_mutating_an_earlier_entry(
+        "x = \"%(a)s%(b)s\" % {\"a\": items, \"b\": items.pop()}\n"
+    )]
+    #[case::a_tuple_mutating_an_earlier_member("x = \"%s%s\" % (items, items.pop())\n")]
+    #[case::a_call_mutating_an_earlier_result("x = \"{}{}\".format(next(it), next(it))\n")]
+    #[case::a_property_after_a_name("x = \"{}{}\".format(items, obj.value)\n")]
+    #[case::a_walrus_after_a_name("x = \"{}{}\".format(n, (n := items.pop()))\n")]
+    #[case::a_name_repeated_around_a_call("x = \"{0}{1}{0}{2}\".format(key, next(it), next(it))\n")]
+    #[case::a_mapping_name_repeated_around_a_call(
+        "x = \"%(k)s%(v)s%(k)s\" % {\"k\": key, \"v\": next(it)}\n"
+    )]
+    #[case::a_name_moved_past_a_call("x = \"{1}{0}\".format(key, next(it))\n")]
+    #[case::a_name_moved_ahead_of_a_call("x = \"{1}{0}\".format(next(it), key)\n")]
     fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
         assert_eq!(run(src), src);
     }
@@ -309,13 +313,21 @@ mod tests {
         "x = \"%(b)s%(a)s\" % {\"a\": key, \"b\": value}\n",
         "x = f\"{value}{key}\"\n"
     )]
-    #[case::effects_in_order_past_a_repeated_inert_read(
-        "x = \"{0}{1}{0}{2}\".format(key, next(it), next(it))\n",
-        "x = f\"{key}{next(it)}{key}{next(it)}\"\n"
+    #[case::a_name_repeated_past_the_effect(
+        "x = \"{0}{1}{1}\".format(next(it), key)\n",
+        "x = f\"{next(it)}{key}{key}\"\n"
     )]
-    #[case::a_walrus_read_once_in_order(
-        "x = \"{}{}\".format(n, (n := 2))\n",
-        "x = f\"{n}{(n := 2)}\"\n"
+    #[case::a_literal_ahead_of_the_effect(
+        "x = \"{}{}\".format(1, next(it))\n",
+        "x = f\"{1}{next(it)}\"\n"
+    )]
+    #[case::a_tuple_opening_on_its_effect(
+        "x = \"%s%s\" % (items.pop(), items)\n",
+        "x = f\"{items.pop()}{items}\"\n"
+    )]
+    #[case::a_walrus_read_before_its_name(
+        "x = \"{}{}\".format((n := 2), n)\n",
+        "x = f\"{(n := 2)}{n}\"\n"
     )]
     fn a_template_keeping_every_effect_in_place_converts(
         #[case] src: &str,

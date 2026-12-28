@@ -5,4 +5,4 @@ input_file: tests/rust/fixtures/simplify_comprehensions/copying_comprehension_na
 ---
 values = list(rows)
 unique = set(rows)
-paired = dict([line.split("=") for line in lines])
+paired = dict([[first, 1], [second, 2]])
