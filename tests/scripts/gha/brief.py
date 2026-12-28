@@ -92,7 +92,7 @@ def gate(
         ("browser", "Browser"),
         ("fit", "Squeeze"),
         ("render", "Render"),
-        ("sweep", "Sweep")
+        ("sweep", "Axe or Handle")
     ]
 )
 def test_a_failed_browser_row_names_its_stage(
@@ -141,6 +141,23 @@ def test_a_failed_check_beside_a_live_preview_names_its_stage(
     code, summary = gate(deploy="skipped", preview="success", render="failure")
     assert code == 1
     assert "Render failed" in summary
+
+
+def test_a_failed_sweep_names_each_row_it_holds(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that the stage a failed `sweep` job reports joins the name each
+    of its rows in `deploy.yml` carries after its emoji, so a row renamed
+    there fails here until the summary names it.
+    """
+    assert search(
+        r"\*\*(.+) failed\*\*",
+        gate(deploy="skipped", sweep="failure")[1]
+    )[1] == " or ".join(
+        dict.fromkeys(
+            row["name"].split()[1]
+            for row in JOBS["sweep"]["strategy"]["matrix"]["include"]
+        )
+    )
 
 
 def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):

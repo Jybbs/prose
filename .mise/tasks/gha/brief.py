@@ -215,7 +215,7 @@ class Summary:
             "browser" : "Browser",
             "press"   : "Press",
             "render"  : "Render",
-            "sweep"   : "Sweep",
+            "sweep"   : "Axe or Handle",
             "fit"     : "Squeeze"
         }
         publishers = ("deploy", "preview")
