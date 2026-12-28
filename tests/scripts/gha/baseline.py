@@ -162,6 +162,11 @@ def test_the_row_compares_an_older_stage_with_its_parent(
         (
             "base-88.ndjson", '{"code":"align-equals","filename":"module.py"}\n',
             "one summary of visited files in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary","schema_version":1}\n',
+            "one summary of visited files in"
         )
     ]
 )
@@ -175,8 +180,8 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
 ):
     """
     Checks that a matching key with an empty file, a record cut off before
-    its summary, or a missing tree leads to a fresh stage that the head
-    can use.
+    its summary, a summary without rule counts, or a missing tree leads to a
+    fresh stage that the head can use.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")

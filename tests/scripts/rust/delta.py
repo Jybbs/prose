@@ -70,6 +70,41 @@ def test_bake_leaves_an_existing_stage_intact(
     assert baseline.read_text(encoding="utf-8") == "previous\n"
 
 
+@mark.parametrize(
+    ("visited", "counts"),
+    [
+        param(0, ',"rules_fired":{}', id = "no file visited"),
+        param(1, "", id = "no rule counts"),
+        param(1, ',"rules_fired":null', id = "null rule counts"),
+        param(1, ',"rules_fired":[1]', id = "a list of counts"),
+        param(1, ',"rules_fired":{"align-equals":"1"}', id = "a quoted count"),
+        param(1, ',"rules_fired":{"align-equals":-1}', id = "a negative count"),
+        param(1, ',"rules_fired":{"align-equals":1.5}', id = "a fractional count")
+    ]
+)
+def test_bake_stops_on_a_summary_delta_cannot_read(
+    counts   : str,
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path,
+    visited  : int
+):
+    """
+    Pins that a bake stops at a width whose summary visits no file, or lacks
+    the map of whole rule counts `delta` reads, and records no tree there.
+    """
+    (tmp_path / "clone/crate/src/formatter").write_text(
+        "#!/bin/sh\n"
+        f"""echo '{{"files_visited":{visited},"kind":"summary"{counts}}}'\n""",
+        encoding = "utf-8"
+    )
+    stage = tmp_path / "stage"
+    baked = delta("rust/bake", PROSE_DELTA_STAGE=str(stage))
+
+    assert baked.returncode != 0
+    assert "no summary of visited files and rule counts at width 88" in baked.stderr
+    assert not (stage / ".git/base-88").exists()
+
+
 @mark.parametrize("args", [param((), id="by default"), param(("main",), id="by name")])
 @mark.parametrize(
     "commands",

@@ -262,7 +262,8 @@ def delta(
         return (
             '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
             f'echo "x = \'{value}\'" > "$5/module.py"\n'
-            'echo \'{"files_visited":1,"kind":"summary","schema_version":1}\'\n'
+            'echo \'{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":1},"schema_version":1}\'\n'
         )
 
     workdir(
