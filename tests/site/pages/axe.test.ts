@@ -436,6 +436,21 @@ const BATCHED = [
     expected: '#under at 1.66:1',
     html: `<style>#under + p::before { content: ""; position: absolute }</style>${OVERFLOWING}`,
     name: 'a text past its element beside one drawing a positioned pseudo-element'
+  },
+  {
+    // A white text on black over the light blocks a passing text draws in a
+    // static `::after`, whose `transform` carries them past the passing text's
+    // box, blocks that hiding both texts drops from the white text's ground.
+    expected: '#under at 1.09:1',
+    html:
+      '<style>#over::after { color: #f5f5f5; content: "\\2588\\2588\\2588\\2588"; display: block; ' +
+      'transform: translateY(34px) scale(2) }</style>' +
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 20px; ' +
+      'left: 0; line-height: 1; margin: 0; position: absolute; top: 8px">Label</p>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
+      'left: 0; margin: 0; position: absolute; top: 64px">Text</p>',
+    name: 'a text over the transformed static pseudo-element of another'
   }
 ]
 // The rows between two pairs of texts, each text's line box meeting its

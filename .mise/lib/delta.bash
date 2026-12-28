@@ -62,8 +62,7 @@ format_side() {
     | "$reducer" "$work/" \
     > "$record.ndjson" || status=$?
   (( status <= 4 )) || fail_width "$binary exited $status" "$width" "$record"
-  jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
-    "$record.ndjson" > /dev/null \
+  record_complete "$record.ndjson" \
     || fail_width "$binary visited no file" "$width" "$record"
   GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" --work-tree="$work" \
     add --all
@@ -86,6 +85,11 @@ format_widths() {
     wait "$pid" || failed=1
   done
   (( ! failed ))
+}
+
+record_complete() {
+  jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
+    "$1" > /dev/null
 }
 
 stage_corpus() {

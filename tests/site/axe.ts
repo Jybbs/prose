@@ -327,9 +327,8 @@ async function underInkBatch({
 // outline, stroke, and underline offset drawn around it, stretched by every
 // `transform`, `rotate`, `scale`, and `zoom` from the element up to the root.
 // An element is unbounded where it or a descendant sharing its paint draws a
-// positioned `::before` or `::after`, or draws past its box under a
-// perspective or a preserved 3D space, since no reach the probe measures holds
-// that paint.
+// `::before` or `::after`, or draws past its box under a perspective or a
+// preserved 3D space, since no reach the probe measures holds that paint.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
     ({ marker, read, total, transformable }) => {
@@ -434,8 +433,8 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             top = Math.min(top, box.top - by)
           }
           for (const pseudo of ['::before', '::after']) {
-            const { content, position } = getComputedStyle(element, pseudo)
-            if (!['none', 'normal'].includes(content) && position !== 'static') bounded = false
+            const { content } = getComputedStyle(element, pseudo)
+            if (!['none', 'normal'].includes(content)) bounded = false
           }
         }
         return { bounded, box: { height: bottom - top, width: right - left, x: left, y: top } }

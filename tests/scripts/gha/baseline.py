@@ -152,12 +152,17 @@ def test_the_row_compares_an_older_stage_with_its_parent(
 
 
 @mark.parametrize(
-    ("file", "content"),
+    ("file", "content", "missing"),
     [
-        ("baseline", ""),
-        ("pristine", "0" * 40),
-        ("base-88", "0" * 40),
-        ("base-88.ndjson", "")
+        ("baseline", "", "a nonempty"),
+        ("info/exclude", "", "a nonempty"),
+        ("pristine", "0" * 40, "the tree named by"),
+        ("base-88", "0" * 40, "the tree named by"),
+        ("base-88.ndjson", "", "a nonempty"),
+        (
+            "base-88.ndjson", '{"code":"align-equals","filename":"module.py"}\n',
+            "one summary of visited files in"
+        )
     ]
 )
 def test_the_row_rebakes_an_incomplete_cache_hit(
@@ -165,11 +170,13 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     content      : str,
     delta        : Callable[..., CompletedProcess],
     file         : str,
+    missing      : str,
     tmp_path     : Path
 ):
     """
-    Checks that a matching key with an empty record or a missing tree leads
-    to a fresh stage that the head can use.
+    Checks that a matching key with an empty file, a record cut off before
+    its summary, or a missing tree leads to a fresh stage that the head
+    can use.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")
@@ -182,7 +189,6 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
 
     assert served.returncode == 0, served.stderr
     assert f"rebaking the baseline at {parent}" in served.stdout
-    missing = "the tree named by" if content else "a nonempty"
     assert f"the restored stage lacks {missing} {file}" in served.stdout
     reported = delta("rust/delta", PROSE_DELTA_STAGE=str(cached_stage))
     assert reported.returncode == 0, reported.stderr

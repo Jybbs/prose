@@ -20,14 +20,20 @@ changed() {
 
 incomplete_reason() {
   local dir="$stage/.git" file width
-  local records=(baseline) trees=(pristine)
+  local records=() trees=(pristine)
   for width in $(delta_widths); do
     records+=("base-$width.ndjson")
     trees+=("base-$width")
   done
-  for file in "${records[@]}" "${trees[@]}"; do
+  for file in baseline info/exclude "${records[@]}" "${trees[@]}"; do
     [[ -s "$dir/$file" ]] || {
       echo "the restored stage lacks a nonempty $file"
+      return
+    }
+  done
+  for file in "${records[@]}"; do
+    record_complete "$dir/$file" || {
+      echo "the restored stage lacks one summary of visited files in $file"
       return
     }
   done
