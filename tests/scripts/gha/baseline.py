@@ -163,10 +163,31 @@ def test_the_row_compares_an_older_stage_with_its_parent(
             "base-88.ndjson", '{"code":"align-equals","filename":"module.py"}\n',
             "one summary of visited files in"
         ),
+        ("base-88.ndjson", '{"code":"align-equals","file', "valid JSON in"),
+        ("base-88.ndjson", "null\n", "only JSON objects in"),
+        ("base-88.ndjson", "5\n", "only JSON objects in"),
         (
             "base-88.ndjson",
             '{"files_visited":1,"kind":"summary","schema_version":1}\n',
-            "one summary of visited files in"
+            "whole, nonnegative rule counts in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":-1},"schema_version":1}\n',
+            "whole, nonnegative rule counts in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":null},"schema_version":1}\n',
+            "whole, nonnegative rule counts in"
+        ),
+        (
+            "base-88.ndjson",
+            '{"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":1.0},"schema_version":1}\n',
+            "whole, nonnegative rule counts in"
         )
     ]
 )
@@ -180,8 +201,10 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
 ):
     """
     Checks that a matching key with an empty file, a record cut off before
-    its summary, a summary without rule counts, or a missing tree leads to a
-    fresh stage that the head can use.
+    its summary or inside a line, a record holding a bare JSON value, a
+    summary whose rule counts are missing or malformed, or a missing tree
+    leads to a fresh stage that the head can use, and that the log names
+    which of these the stage held.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")

@@ -62,7 +62,7 @@ format_side() {
     | "$reducer" "$work/" \
     > "$record.ndjson" || status=$?
   (( status <= 4 )) || fail_width "$binary exited $status" "$width" "$record"
-  record_complete "$record.ndjson" \
+  [[ -z $(record_lacks "$record.ndjson") ]] \
     || fail_width "$binary wrote no summary of visited files and rule counts" \
       "$width" "$record"
   GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" --work-tree="$work" \
@@ -88,17 +88,25 @@ format_widths() {
   (( ! failed ))
 }
 
-record_complete() {
-  jq -es '
-    map(select(.kind == "summary"))
-    | length == 1
-      and .[0].files_visited > 0
-      and (
-        .[0].rules_fired
-        | type == "object"
-          and all(.[]; type == "number" and . >= 0 and . == floor)
-      )
-  ' "$1" > /dev/null
+record_lacks() {
+  jq -rs '
+    if all(type == "object") | not then
+      "only JSON objects"
+    else
+      map(select(.kind == "summary"))
+      | if (length == 1 and .[0].files_visited > 0) | not then
+          "one summary of visited files"
+        elif
+          .[0].rules_fired
+          | type == "object"
+            and all(.[]; type == "number" and (tojson | test("^[0-9]{1,19}$")))
+        then
+          empty
+        else
+          "whole, nonnegative rule counts"
+        end
+    end
+  ' "$1" || echo "valid JSON"
 }
 
 stage_corpus() {

@@ -19,7 +19,7 @@ changed() {
 }
 
 incomplete_reason() {
-  local dir="$stage/.git" file width
+  local dir="$stage/.git" file missing width
   local records=() trees=(pristine)
   for width in $(delta_widths); do
     records+=("base-$width.ndjson")
@@ -32,8 +32,9 @@ incomplete_reason() {
     }
   done
   for file in "${records[@]}"; do
-    record_complete "$dir/$file" || {
-      echo "the restored stage lacks one summary of visited files in $file"
+    missing=$(record_lacks "$dir/$file")
+    [[ -z "$missing" ]] || {
+      echo "the restored stage lacks $missing in $file"
       return
     }
   done
