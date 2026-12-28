@@ -107,11 +107,6 @@ jobs:
             tools      : uv rust mr-boxington
             name       : 🛶 Wasm
             shared-key : prose-wasm
-          - task       : wasm:smoke
-            tools      : uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
-            module     : 'true'
-            name       : 🪃 Browser
-            shared-key : prose-wasm
           - task       : rust:upload
             tools      : uv rust mr-boxington python ruff aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
@@ -128,16 +123,10 @@ jobs:
           summary    : ${{ !endsWith(matrix.task, ':upload') }}
           tools      : ${{ matrix.tools }}
 
-      - name : Restore the wasm module
-        id   : wasm-module
-        if   : ${{ matrix.module == 'true' }}
-        uses : $/.github/actions/restore-wasm
-
       - name : mise run ${{ matrix.task }}
         env:
           CODECOV_TOKEN      : ${{ endsWith(matrix.task, ':upload') && secrets.CODECOV_TOKEN || '' }}
           GH_TOKEN           : ${{ github.token }}
-          PROSE_WASM_RESTORED: ${{ steps.wasm-module.outputs.cache-hit }}
           PROSE_PROOF_PROFILE: ${{ matrix.probe == 'true' && 'probe' || '' }}
           REPORT             : ${{ runner.temp }}/tasks.json
         run  : mise run -c --report-file "$REPORT" ${{ matrix.task }}
@@ -162,6 +151,7 @@ jobs:
     needs       : plan
     permissions : { actions: write, contents: read }
     uses        : $/.github/workflows/deploy.yml
+    with        : { covered: "${{ needs.plan.outputs.check == 'true' }}" }
 
     secrets:
       CLOUDFLARE_ACCOUNT_ID : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

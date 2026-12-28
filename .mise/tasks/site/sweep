@@ -1,14 +1,17 @@
 #!/usr/bin/env -S bash -euo pipefail
 #MISE alias       = "axe"
 #MISE depends     = ["site:press"]
-#MISE description = "Check every page of the static docs bundle in Chromium through `axe-core`, in both color schemes"
+#MISE description = "Check the static docs bundle in Chromium, each page through `axe-core` in the light and the dark scheme beside the states a reader opens, or only the project `PROSE_PAGES` names of `light`, `dark`, and `opened`"
 #MISE dir         = "site"
 #MISE sources     = [
 #MISE   "@group:crate",
 #MISE   "@group:site",
-#MISE   "!{{ env.PROSE_AXE_SHARD | default(value='1/1') }}"
+#MISE   "!{{ env.PROSE_PAGES | default(value='every') }}"
 #MISE ]
 
 source "$MISE_PROJECT_ROOT/.mise/lib/browsers.bash"
 install_browsers chromium
-vitest run --config .vitepress/vitest.config.ts --project pages "$@"
+vitest run \
+  --config .vitepress/vitest.config.ts \
+  --project "pages-${PROSE_PAGES:-*}" \
+  "$@"

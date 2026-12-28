@@ -7,8 +7,10 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import { chromiumSession } from './lib/config/chromium.ts'
 import { readFromDiskPlugin } from './lib/config/read-from-disk.ts'
 import { VUE_JSX } from './lib/shared/constants.ts'
+import { SCHEMES } from './lib/shared/palette.ts'
 import * as paths from './lib/shared/paths.ts'
 
+const AXE = 'pages/axe.test.ts'
 const TESTS = paths.siteTestsDir(import.meta.url)
 const SHARED = { isolate: false, sequence: { shuffle: true } }
 const BUNDLE = {
@@ -138,12 +140,21 @@ export default defineConfig({
         }
       },
 
+      ...SCHEMES.map(scheme => ({
+        test: {
+          ...BUNDLE,
+          include: [AXE],
+          name: `pages-${scheme}`,
+          provide: { scheme }
+        }
+      })),
+
       {
         test: {
           ...BUNDLE,
-          exclude: [...configDefaults.exclude, FIT],
+          exclude: [...configDefaults.exclude, AXE, FIT],
           include: ['pages/**/*.test.ts'],
-          name: 'pages'
+          name: 'pages-opened'
         }
       },
 

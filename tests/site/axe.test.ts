@@ -1,6 +1,4 @@
-import { AXE_TIMEOUT_MS, expectAccessible, shardOf } from './axe'
-
-const PAGES = ['a.html', 'b.html', 'c.html']
+import { AXE_TIMEOUT_MS, expectAccessible } from './axe'
 
 it(
   'counts duplicate banners only when both panels are visible',
@@ -14,15 +12,3 @@ it(
   },
   AXE_TIMEOUT_MS
 )
-
-it.each(['', '0/2', '1/0', '1/2/3', '2', '3/2', 'foo'])('refuses %j as a share of the pages', share => {
-  expect(() => shardOf(PAGES, share)).toThrow(`PROSE_AXE_SHARD is "${share}"`)
-})
-
-it('reads every page where no share is named', () => {
-  expect(shardOf(PAGES)).toStrictEqual(PAGES)
-})
-
-it('gives each page to one share', () => {
-  expect(['1/2', '2/2'].map(share => shardOf(PAGES, share))).toStrictEqual([['a.html', 'c.html'], ['b.html']])
-})

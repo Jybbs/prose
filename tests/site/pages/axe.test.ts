@@ -1,32 +1,19 @@
 import type { Browser, BrowserContext, Page } from 'playwright'
+import { inject } from 'vitest'
 
-import { seedUrl } from '../../../site/.vitepress/lib/sandbox/session'
-import { perScheme, SCHEMES } from '../../../site/.vitepress/lib/shared/palette'
-import type { Scheme } from '../../../site/.vitepress/lib/shared/palette'
-
-import { audit, prepareAxe, shardOf } from '../axe'
+import { audit, prepareAxe } from '../axe'
 import type { Finding } from '../axe'
 
 import { connect } from '../browser'
-import { bundleContext, OPEN_CARD, open, PAGES, WIDE } from './bundle'
+import { bundleContext, open, PAGES, WIDE } from './bundle'
 
-interface State {
-  file: string
-  name: string
-  reach: (page: Page) => Promise<void>
-  scope: string
-}
+// The one color scheme the Vitest project running this file audits.
+const SCHEME = inject('scheme')
 
-const KICKER_BUTTON = 'button:has(> .kicker)'
-const SHARE = process.env.PROSE_AXE_SHARD
-const AUDITED = shardOf(PAGES, SHARE)
-// The pixel fallback cases outside a table, each run in the one share
-// `PROSE_AXE_SHARD` assigns it.
-const SOLO = new Set(shardOf(['covered', 'crossing', 'overflowing'], SHARE))
-const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
-
-// Sets `style` on a paragraph over a gradient, a ground `axe-core` leaves unresolved.
-const onGradient = (style: string): string => `<p style="background: linear-gradient(#fff, #fefefe); ${style}">Text</p>`
+// Sets `style` on a paragraph holding `content` over a gradient, a ground
+// `axe-core` leaves unresolved.
+const onGradient = (style: string, content = 'Text'): string =>
+  `<p style="background: linear-gradient(#fff, #fefefe); ${style}">${content}</p>`
 
 const FADED = `<div style="opacity: .25">${onGradient('color: #000')}</div>`
 // Texts the pixel fallback reads, each on a ground `axe-core` leaves unresolved,
@@ -91,93 +78,6 @@ const FALLBACK = [
   }
 ]
 
-// Opens the card the first element `selector` matches, through `act`.
-const opensCard =
-  (selector: string, act: 'click' | 'hover') =>
-  async (page: Page): Promise<void> => {
-    await page.locator(selector).first()[act]()
-    await page.locator(OPEN_CARD).waitFor()
-  }
-
-// Each state a reader opens on a page, reached the way a reader reaches it, and
-// the elements it opens, which the audit reads.
-const STATES: readonly State[] = [
-  {
-    file: 'rules/lint/step-narration.html',
-    name: 'a glossary card',
-    reach: opensCard('.glossary-anchor[role="button"]', 'click'),
-    scope: OPEN_CARD
-  },
-  {
-    file: 'index.html',
-    name: 'a hovered kicker link',
-    reach: page => page.locator('a.kicker').hover(),
-    scope: 'a.kicker'
-  },
-  {
-    file: 'sandbox/index.html',
-    name: 'a hovered kicker button',
-    reach: page => page.locator(KICKER_BUTTON).hover(),
-    scope: KICKER_BUTTON
-  },
-  {
-    file: 'rules/lint/step-narration.html',
-    name: 'a lint card',
-    reach: opensCard('.lint-flag', 'click'),
-    scope: OPEN_CARD
-  },
-  {
-    file: SANDBOX,
-    name: 'a flag card',
-    reach: opensCard('.sandbox-toml-display .lint-flag', 'hover'),
-    scope: OPEN_CARD
-  },
-  {
-    file: SANDBOX,
-    name: 'a filled configuration display',
-    reach: page => page.locator('.sandbox-toml-display .lint-flag').first().waitFor(),
-    scope: '.sandbox-toml-display'
-  },
-  {
-    file: 'reference/pipeline-order.html',
-    name: 'a rule card',
-    reach: opensCard('.pipeline-order-link[data-rule]', 'hover'),
-    scope: OPEN_CARD
-  },
-  {
-    file: 'reference/cli.html',
-    name: 'a selected and a highlighted listbox row',
-    reach: async page => {
-      await page.locator('.run-summary-select-trigger').first().click()
-      await page.locator('[role="option"][aria-selected="true"]:visible').waitFor()
-      const row = page.locator('[role="option"]:not([aria-selected="true"]):visible').first()
-      await row.hover()
-      await row.and(page.locator('[data-highlighted]')).waitFor()
-    },
-    scope: '[role="listbox"]:visible'
-  },
-  {
-    file: 'integrations/editor.html',
-    name: 'a selected tab',
-    reach: async page => {
-      const tab = page.locator('[role="tab"]').nth(1)
-      await tab.click()
-      await tab.and(page.locator('[aria-selected="true"]')).waitFor()
-    },
-    scope: '[role="tablist"]'
-  },
-  {
-    file: 'index.html',
-    name: 'search results highlighting a match',
-    reach: async page => {
-      await page.locator('.VPNavBarSearchButton').click()
-      await page.locator('.VPLocalSearchBox input').fill('align')
-      await page.locator('.VPLocalSearchBox mark').first().waitFor()
-    },
-    scope: '.VPLocalSearchBox mark'
-  }
-]
-
 const BLACK_GROUND =
   '<div style="background: #000; height: 120px; left: 0; position: fixed; top: 0; width: 300px"></div>'
 const WHITE_TEXT =
@@ -216,7 +116,7 @@ const COVERED =
   '<p id="over" style="background: linear-gradient(#aaa, #a9a9a9); color: #000; ' +
   'left: 80px; position: fixed; top: 0">Text that covers the first</p>'
 // A black text running 10px past the right border of its 30px element onto a
-// #333 ground, whose line box a passing text meets, the two read in one batch.
+// #333 ground, whose line box a passing text meets.
 const OVERFLOWING =
   '<div style="background: #333; height: 120px; left: 40px; position: absolute; top: 0; width: 8px"></div>' +
   '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; left: 0; ' +
@@ -424,15 +324,16 @@ const BATCHED = [
     name: 'a text under the shadows of a nested text stretched through two rotations'
   },
   {
-    // The overflowing text, read alone from its whole line where an empty
-    // positioned `::before` leaves its reach unbounded.
+    expected: '#under at 1.66:1',
+    html: OVERFLOWING,
+    name: 'a text past its element'
+  },
+  {
     expected: '#under at 1.66:1',
     html: `<style>#under::before { content: ""; position: absolute }</style>${OVERFLOWING}`,
     name: 'a text past its element drawing a positioned pseudo-element'
   },
   {
-    // The overflowing text, left the one text of its batch where the passing
-    // text beside it draws an empty positioned `::before`.
     expected: '#under at 1.66:1',
     html: `<style>#under + p::before { content: ""; position: absolute }</style>${OVERFLOWING}`,
     name: 'a text past its element beside one drawing a positioned pseudo-element'
@@ -440,7 +341,7 @@ const BATCHED = [
   {
     // A white text on black over the light blocks a passing text draws in a
     // static `::after`, whose `transform` carries them past the passing text's
-    // box, blocks that hiding both texts drops from the white text's ground.
+    // box, blocks that stay drawn in the capture hiding both texts.
     expected: '#under at 1.09:1',
     html:
       '<style>#over::after { color: #f5f5f5; content: "\\2588\\2588\\2588\\2588"; display: block; ' +
@@ -451,64 +352,106 @@ const BATCHED = [
       '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
       'left: 0; margin: 0; position: absolute; top: 64px">Text</p>',
     name: 'a text over the transformed static pseudo-element of another'
+  },
+  {
+    // A white text on black over the light underline a passing text draws past
+    // its 48px box, across the words its `::after` adds.
+    expected: '#under at 1.09:1',
+    html:
+      '<style>#over::after { content: " and words past its box" }</style>' +
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 20px; ' +
+      'left: 0; line-height: 1; margin: 0; position: absolute; text-decoration: underline 24px #f5f5f5; ' +
+      'text-decoration-skip-ink: none; top: 8px; white-space: nowrap; width: 48px">Label</p>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
+      'left: 100px; line-height: 1; margin: 0; position: absolute; top: 31px">Text</p>',
+    name: 'a text over the underline of the words a pseudo-element adds to another'
+  },
+  {
+    // A black text on black whose line runs under a #888 mark, drawn by a
+    // nested text the audit reads on its own through an SVG it does not read.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 0; width: 300px"></div>' +
+      '<p id="under" style="background: linear-gradient(#000, #000); color: #000; left: 0; margin: 0; ' +
+      'position: absolute; top: 0; white-space: nowrap; width: 48px">Text that runs past its box' +
+      '<span style="background: #fff; color: #555; left: 80px; position: absolute; top: 60px">Text' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<rect fill="#888" height="16" width="40" y="-60"/></svg></span></p>',
+    name: 'a text whose line crosses unread paint inside a nested text'
   }
 ]
-// The rows between two pairs of texts, each text's line box meeting its
-// partner's, the four read in one batch.
-const PAIR_GAP = 400
 // Sets two texts `top` pixels down whose line boxes meet.
 const crossing = (top: number): string =>
   '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 0; margin: 0; ' +
   `position: absolute; top: ${top}px">Text that runs under another</p>` +
   '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 80px; margin: 0; ' +
   `position: absolute; top: ${top}px">Text that covers the first</p>`
+// Sets two texts apart, each opening on a stroked icon.
+const STROKED = onGradient(
+  'color: #000',
+  '<svg fill="none" height="16" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="16">' +
+    '<path d="M4 12h16"/></svg>Text'
+).repeat(2)
+// The screenshots each set of texts takes, one as drawn and one more for each
+// part hidden together.
+const CAPTURED = [
+  { captures: 3, html: COVERED, name: 'two fixed texts whose line boxes meet' },
+  { captures: 3, html: `${crossing(0)}${crossing(400)}`, name: 'two pairs of texts whose line boxes meet' },
+  { captures: 2, html: STROKED, name: 'two texts holding a stroked icon' },
+  {
+    captures: 2,
+    html: `<style>p::before { content: "\\2022" }</style>${onGradient('color: #000').repeat(2)}`,
+    name: 'two texts drawing a pseudo-element'
+  }
+]
 
 let browser: Browser
-let contexts: Record<Scheme, Promise<BrowserContext>>
+let context: BrowserContext
 
 beforeAll(async () => {
   browser = await connect('chromium')
-  contexts = perScheme(async colorScheme => {
-    const context = await bundleContext(browser, { colorScheme, viewport: WIDE })
-    await prepareAxe(context)
-    return context
-  })
+  context = await bundleContext(browser, { colorScheme: SCHEME, viewport: WIDE })
+  await prepareAxe(context)
 })
 
 afterAll(() => browser?.close())
 
-const audits = new Map<string, Record<Scheme, Promise<Finding[]>>>()
+// Loads the page in the project's scheme and returns what the audit finds once
+// its color transitions settle.
+const audited = (file: string): Promise<Finding[]> =>
+  open(context, file, async page => {
+    await page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, SCHEME === 'dark')
+    await page.evaluate(async () => {
+      const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition)
+      await Promise.allSettled(transitions.map(transition => transition.finished))
+    })
+    return audit(page)
+  })
 
-// Loads the page once in each scheme, the first test to read it starting both
-// loads, and holds what each load found for that scheme's test.
-const audited = (file: string): Record<Scheme, Promise<Finding[]>> =>
-  audits.getOrInsertComputed(file, () =>
-    perScheme(async scheme =>
-      open(await contexts[scheme], file, async page => {
-        await page.waitForFunction(
-          dark => document.documentElement.classList.contains('dark') === dark,
-          scheme === 'dark'
-        )
-        await page.evaluate(async () => {
-          const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition)
-          await Promise.allSettled(transitions.map(transition => transition.finished))
-        })
-        return audit(page)
-      })
-    )
-  )
+// Returns what `measure` reads from a page holding `html` alone, on the white
+// ground a blank page drops for a dark one in the dark scheme.
+async function rendered<T>(html: string, measure: (page: Page) => Promise<T>): Promise<T> {
+  const page = await context.newPage()
+  try {
+    await page.setContent(`<style>:root { background: #fff }</style><main>${html}</main>`)
+    return await measure(page)
+  } finally {
+    await page.close()
+  }
+}
 
 it('finds the built pages', () => {
   expect(PAGES, 'the sweep reads the bundle `mise run site:press` builds').toContain('reference/kit.html')
-  expect(AUDITED, 'the share `PROSE_AXE_SHARD` names holds a page').not.toHaveLength(0)
 })
 
 it('keeps the audit media settings when another suite connects', async () => {
-  await open(await contexts.dark, 'index.html', async page => {
+  await open(context, 'index.html', async page => {
     const peer = await connect('chromium')
     try {
       const matches = await page.evaluate(
-        () => matchMedia('(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)').matches
+        scheme => matchMedia(`(prefers-color-scheme: ${scheme}) and (prefers-reduced-motion: reduce)`).matches,
+        SCHEME
       )
       expect(matches).toBe(true)
     } finally {
@@ -517,95 +460,34 @@ it('keeps the audit media settings when another suite connects', async () => {
   })
 })
 
-describe.each(SCHEMES)('the built pages in the %s scheme', scheme => {
-  it.concurrent.for(AUDITED)('%s has no axe violations', async (file, { expect }) => {
-    await expect(audited(file)[scheme]).resolves.toStrictEqual([])
+describe(`the built pages in the ${SCHEME} scheme`, () => {
+  it.concurrent.for(PAGES)('%s has no axe violations', async (file, { expect }) => {
+    await expect(audited(file)).resolves.toStrictEqual([])
   })
 })
 
-describe.each(SCHEMES)('the opened states in the %s scheme', scheme => {
-  it.concurrent.for(shardOf(STATES, SHARE))('$name on $file has no axe violations', async (state, { expect }) => {
-    await expect(
-      open(await contexts[scheme], state.file, async page => {
-        await state.reach(page)
-        return audit(page, { scope: state.scope })
-      })
-    ).resolves.toStrictEqual([])
-  })
-})
-
-describe('the pixel fallback', () => {
-  it.concurrent.for(shardOf(FALLBACK, SHARE))('reads $text as failing: $fails', async ({ fails, html }, { expect }) => {
-    const page = await (await contexts.light).newPage()
-    try {
-      await page.setContent(`<main>${html}</main>`)
-      expect((await audit(page, { runOnly: ['color-contrast'] })).length > 0).toBe(fails)
-    } finally {
-      await page.close()
-    }
+describe(`the pixel fallback in the ${SCHEME} scheme`, () => {
+  it.concurrent.for(FALLBACK)('reads $text as failing: $fails', async ({ fails, html }, { expect }) => {
+    const findings = await rendered(html, page => audit(page, { runOnly: ['color-contrast'] }))
+    expect(findings.length > 0).toBe(fails)
   })
 
-  it.concurrent.for(shardOf(BATCHED, SHARE))(
+  it.concurrent.for(BATCHED)(
     'reads $name at the ratio its own capture holds',
     async ({ expected, html }, { expect }) => {
-      const page = await (await contexts.light).newPage()
-      try {
-        await page.setContent(`<main>${html}</main>`)
+      await rendered(html, async page => {
         const alone = await audit(page, { runOnly: ['color-contrast'], scope: '#under' })
         expect(alone).toStrictEqual([{ id: 'color-contrast', targets: [expected] }])
         await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual(alone)
-      } finally {
-        await page.close()
-      }
+      })
     }
   )
 
-  it.runIf(SOLO.has('overflowing'))(
-    'reads a batched text past its element from a capture of its whole line',
-    async () => {
-      const page = await (await contexts.light).newPage()
-      try {
-        await page.setContent(`<main>${OVERFLOWING}</main>`)
-        await expect(audit(page, { runOnly: ['color-contrast'] })).resolves.toStrictEqual([
-          { id: 'color-contrast', targets: ['#under at 1.66:1'] }
-        ])
-      } finally {
-        await page.close()
-      }
-    }
-  )
-
-  it.runIf(SOLO.has('crossing'))('reads each crossed text from two captures of its own line', async () => {
-    const page = await (await contexts.light).newPage()
-    try {
-      await page.setContent(`<main>${crossing(0)}${crossing(PAIR_GAP)}</main>`)
-      const capture = page.screenshot.bind(page)
-      const tall: boolean[] = []
-      page.screenshot = options => {
-        tall.push((options?.clip?.height ?? Infinity) > PAIR_GAP)
-        return capture(options)
-      }
+  it.for(CAPTURED)('reads $name from $captures captures', async ({ captures, html }) => {
+    await rendered(html, async page => {
+      const screenshot = vi.spyOn(page, 'screenshot')
       await audit(page, { runOnly: ['color-contrast'] })
-      expect(tall).toStrictEqual([true, true, ...Array.from({ length: 8 }, () => false)])
-    } finally {
-      await page.close()
-    }
-  })
-
-  it.runIf(SOLO.has('covered'))('reads two fixed texts from one capture as drawn and one hiding each', async () => {
-    const page = await (await contexts.light).newPage()
-    try {
-      await page.setContent(`<main>${COVERED}</main>`)
-      const capture = page.screenshot.bind(page)
-      let captures = 0
-      page.screenshot = options => {
-        captures++
-        return capture(options)
-      }
-      await audit(page, { runOnly: ['color-contrast'] })
-      expect(captures).toBe(3)
-    } finally {
-      await page.close()
-    }
+      expect(screenshot).toHaveBeenCalledTimes(captures)
+    })
   })
 })

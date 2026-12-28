@@ -64,7 +64,7 @@ SKIPPING = {
     ),
     "site:render"   : (SITE, None),
     "site:sweep"    : (
-        SITE + ["!{{ env.PROSE_AXE_SHARD | default(value='1/1') }}"],
+        SITE + ["!{{ env.PROSE_PAGES | default(value='every') }}"],
         None
     ),
     "wasm:lint"     : (["@group:wasm", ".cargo/**/*"], None),

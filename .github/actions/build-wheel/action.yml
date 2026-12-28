@@ -1,5 +1,5 @@
 name        : Build wheel
-description : Provision a Rust-only Cargo environment with no `mbx` cache restored, run `maturin-action`, and upload the resulting artifact. Callers check out the repo first, and rewrite the README before shipping one.
+description : Provision a Rust-only Cargo environment, run `maturin-action`, and upload the resulting artifact. A build restores an `mbx` cache only where its caller names one, which a published build never does. Callers check out the repo first, and rewrite the README before shipping one.
 
 inputs:
   command:
@@ -22,6 +22,14 @@ inputs:
     default     : release
     description : Cargo profile of a wheel build, `release` for a published wheel and `wheel` for a faster one with no link-time optimization, a lower optimization level, and more codegen units
 
+  save:
+    default     : 'false'
+    description : Whether the build saves the `mbx` cache its `shared-key` names, which `warm.yml` alone does
+
+  shared-key:
+    default     : ''
+    description : The platform's own `mbx` cache name, or empty for a build that restores no compiled object
+
   target:
     default     : ''
     description : Cargo target triple (Linux/macOS/Windows wheel rows). Empty for sdist.
@@ -34,7 +42,9 @@ runs:
       if   : ${{ inputs.command != 'sdist' }}
       uses : $/.github/actions/provision-cargo
       with:
-        shared-key : ''
+        exclusive  : 'true'
+        save       : ${{ inputs.save }}
+        shared-key : ${{ inputs.shared-key }}
         tools      : rust mr-boxington
 
     - name : Run maturin

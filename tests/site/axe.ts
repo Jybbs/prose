@@ -56,10 +56,10 @@ const HIDDEN_PAINT = {
   'text-shadow': 'none'
 }
 const KEPT = 'data-ground-kept'
-const MAX_FULL_PAGE_HEIGHT = 16_000
+const MAX_BAND_HEIGHT = 16_000
+const PSEUDOS = ['::before', '::after']
 // Marks every element whose contrast `axe-core` read, resolved or not.
 const READ = 'data-ground-read'
-const TILE_HEIGHT = 12_000
 // The computed `display` values of a box CSS Transforms 1 names transformable,
 // https://www.w3.org/TR/css-transforms-1/#transformable-element, each
 // block-level, atomic inline-level, or a table part.
@@ -262,19 +262,16 @@ async function underInk({
 
 // Decodes the captures in the page and returns, for each batched item, the
 // distinct colors the bare capture `hidden` names holds at the pixels the drawn
-// capture differs on inside the item's text line boxes. An item returns `null`
-// where one of its line boxes shares a pixel with the reach of another item the
-// same bare capture hides, since the paint hiding the other text drops may lie
-// under its own ink there, whether or not hiding both changed the pixel.
+// capture differs on inside the item's text line boxes.
 async function underInkBatch({
   bare,
   groups,
   shown
 }: {
   bare: string[]
-  groups: { hidden: number; lines: LineBox[]; reach: LineBox }[]
+  groups: { hidden: number; lines: LineBox[] }[]
   shown: string
-}): Promise<([string, string][] | null)[]> {
+}): Promise<[string, string][][]> {
   const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
   const decode = async (png: string) => {
     const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]))
@@ -285,26 +282,14 @@ async function underInkBatch({
   const [drawn, ...grounds] = await Promise.all([decode(shown), ...bare.map(decode)])
   const inked = (ground: ImageData, pixel: number): boolean =>
     ground.data.subarray(pixel, pixel + 3).some((channel, index) => channel !== drawn.data[pixel + index])
-  const pixelBox = ({ height, width, x, y }: LineBox): PixelBox => ({
-    bottom: Math.min(drawn.height, Math.ceil(y + height)),
-    left: Math.max(0, Math.floor(x)),
-    right: Math.min(drawn.width, Math.ceil(x + width)),
-    top: Math.max(0, Math.floor(y))
-  })
-  const boxes = groups.map(({ lines }) => lines.map(pixelBox))
-  const reaches = groups.map(({ reach }) => pixelBox(reach))
-  const together = Map.groupBy(groups.keys(), at => groups[at]!.hidden)
-  const overlap = (one: PixelBox, other: PixelBox): boolean =>
-    Math.max(one.left, other.left) < Math.min(one.right, other.right) &&
-    Math.max(one.top, other.top) < Math.min(one.bottom, other.bottom)
-  return groups.map(({ hidden }, at) => {
+  return groups.map(({ hidden, lines }) => {
     const ground = grounds[hidden]!
-    const neighbors = together.get(hidden)!.filter(other => other !== at)
-    if (boxes[at]!.some(box => neighbors.some(other => overlap(box, reaches[other]!)))) return null
     const colors = new Map<string, [string, string]>()
-    for (const { bottom, left, right, top } of boxes[at]!) {
-      for (let row = top; row < bottom; row++) {
-        for (let column = left; column < right; column++) {
+    for (const { height, width, x, y } of lines) {
+      const bottom = Math.min(ground.height, Math.ceil(y + height))
+      const right = Math.min(ground.width, Math.ceil(x + width))
+      for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
+        for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
           const pixel = (row * ground.width + column) * 4
           if (!inked(ground, pixel)) continue
           const shade = color(ground, pixel)
@@ -326,12 +311,14 @@ async function underInkBatch({
 // descendant sharing its paint, each box and text grown by the shadows, filter,
 // outline, stroke, and underline offset drawn around it, stretched by every
 // `transform`, `rotate`, `scale`, and `zoom` from the element up to the root.
-// An element is unbounded where it or a descendant sharing its paint draws a
-// `::before` or `::after`, or draws past its box under a perspective or a
-// preserved 3D space, since no reach the probe measures holds that paint.
+// A `::before` or `::after` stays drawn while its element is hidden, so it adds
+// no reach. An element is unbounded where it or a descendant sharing its paint
+// draws a text decoration across an in-flow `::before` or `::after`, or draws
+// past its box under a perspective or a preserved 3D space, since no reach the
+// probe measures holds that paint.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
-    ({ marker, read, total, transformable }) => {
+    ({ marker, pseudos, read, total, transformable }) => {
       const measure = new OffscreenCanvas(1, 1).getContext('2d')!
       const range = document.createRange()
       const stretches = new Map<Element, number>()
@@ -383,7 +370,9 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         if (element instanceof SVGGraphicsElement) {
           let outer: SVGElement = element
           while (outer.ownerSVGElement) outer = outer.ownerSVGElement
-          const screen = element.getScreenCTM() ?? new DOMMatrixReadOnly()
+          // Chromium gives an `SVGMatrix`, which holds `a` through `f` and none
+          // of the `m11` through `m44` entries `largest` reads.
+          const screen = DOMMatrixReadOnly.fromMatrix(element.getScreenCTM() ?? undefined)
           stretch = largest(screen) * ownStretch(outer) * stretchOf(outer.parentElement)
         } else {
           stretch = ownStretch(element) * stretchOf(element.parentElement)
@@ -402,6 +391,24 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       // each shadow, filter, outline, or offset it sets draws past its box.
       const extent = (value: string): number =>
         (value.match(/-?[\d.]+px/g) ?? []).reduce((sum, length) => sum + Math.abs(Number.parseFloat(length)), 0)
+      // Checks whether `element`, or an ancestor of it up to `node`, draws a
+      // text decoration across an in-flow pseudo-element of `element`.
+      const decorates = (node: Element, element: Element): boolean => {
+        const crossed = pseudos.some(pseudo => {
+          const { content, cssFloat, display, position } = getComputedStyle(element, pseudo)
+          return (
+            !['""', 'none', 'normal'].includes(content) &&
+            !display.startsWith('inline-') &&
+            !['absolute', 'fixed'].includes(position) &&
+            cssFloat === 'none'
+          )
+        })
+        if (!crossed) return false
+        for (let owner: Element | null = element; owner; owner = owner === node ? null : owner.parentElement) {
+          if (getComputedStyle(owner).textDecorationLine !== 'none') return true
+        }
+        return false
+      }
       const reachOf = (node: Element): { box: LineBox; bounded: boolean } => {
         let [bottom, left, right, top] = [-Infinity, Infinity, -Infinity, Infinity]
         let bounded = true
@@ -432,10 +439,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             right = Math.max(right, box.right + by)
             top = Math.min(top, box.top - by)
           }
-          for (const pseudo of ['::before', '::after']) {
-            const { content } = getComputedStyle(element, pseudo)
-            if (!['none', 'normal'].includes(content)) bounded = false
-          }
+          if (decorates(node, element)) bounded = false
         }
         return { bounded, box: { height: bottom - top, width: right - left, x: left, y: top } }
       }
@@ -502,21 +506,80 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       }
       return { doc, items, view }
     },
-    { marker: GROUND, read: READ, total: count, transformable: TRANSFORMABLE }
+    { marker: GROUND, pseudos: PSEUDOS, read: READ, total: count, transformable: TRANSFORMABLE }
   )
+}
+
+// Splits `items` into bands no taller than `MAX_BAND_HEIGHT`, short of a band
+// holding one text taller than that alone.
+function bandsOf(items: GroundProbe[]): GroundProbe[][] {
+  const top = ({ lines }: GroundProbe): number => Math.min(...lines.map(box => box.y))
+  const bands: GroundProbe[][] = []
+  let start = -Infinity
+  for (const item of items.toSorted((one, other) => top(one) - top(other))) {
+    const bottom = Math.max(...item.lines.map(box => box.y + box.height))
+    if (bottom - start > MAX_BAND_HEIGHT) {
+      start = top(item)
+      bands.push([])
+    }
+    bands.at(-1)!.push(item)
+  }
+  return bands
+}
+
+// Checks whether a line box of `text` shares a pixel with the reach of `other`,
+// where the paint hiding `other` drops may lie under the ink of `text`.
+function crosses(text: GroundProbe, other: GroundProbe): boolean {
+  const reach = pixelBox(other.reach)
+  return text.lines
+    .map(pixelBox)
+    .some(
+      line =>
+        Math.max(line.left, reach.left) < Math.min(line.right, reach.right) &&
+        Math.max(line.top, reach.top) < Math.min(line.bottom, reach.bottom)
+    )
+}
+
+function pixelBox({ height, width, x, y }: LineBox): PixelBox {
+  return { bottom: Math.ceil(y + height), left: Math.floor(x), right: Math.ceil(x + width), top: Math.floor(y) }
+}
+
+// Splits `items` into parts each hidden by one capture, placing a text in the
+// first part where neither it nor any text already there crosses the other,
+// and an unbounded text in a part of its own.
+function partsOf(items: GroundProbe[]): GroundProbe[][] {
+  const parts: GroundProbe[][] = []
+  for (const item of items) {
+    const part = parts.find(held =>
+      held.every(other => item.bounded && other.bounded && !crosses(item, other) && !crosses(other, item))
+    )
+    if (part) part.push(item)
+    else parts.push([item])
+  }
+  return parts
 }
 
 // Drops the paint of each `[data-ground]` element `list` numbers where `hide`
 // holds, or draws them again where it does not.
 function setBare(page: Page, hide: boolean, list: number[]): Promise<void> {
   const paint = Object.keys(HIDDEN_PAINT)
-  return page.evaluate(toggleBare, { bare: BARE, ground: GROUND, hide, kept: KEPT, list, paint, read: READ })
+  return page.evaluate(toggleBare, {
+    bare: BARE,
+    ground: GROUND,
+    hide,
+    kept: KEPT,
+    list,
+    paint,
+    pseudos: PSEUDOS,
+    read: READ
+  })
 }
 
 // Marks each element `[ground]` numbers in `list` bare where `hide` holds, first
-// pinning on every other `[read]` element inside one of them the `paint` it
-// computes while drawn, which it would otherwise inherit from its bare ancestor
-// as dropped. Where `hide` does not hold, lifts the marks and the pins.
+// pinning the `paint` computed while drawn on every other `[read]` element
+// inside one of them and on each of the `pseudos` of an element it hides, both
+// of which would otherwise inherit the dropped paint. Where `hide` does not
+// hold, lifts the marks and the pins.
 function toggleBare({
   bare,
   ground,
@@ -524,6 +587,7 @@ function toggleBare({
   kept,
   list,
   paint,
+  pseudos,
   read
 }: {
   bare: string
@@ -532,6 +596,7 @@ function toggleBare({
   kept: string
   list: number[]
   paint: string[]
+  pseudos: string[]
   read: string
 }): void {
   const held = list.map(at => document.querySelector(`[${ground}="${at}"]`)).filter(node => node !== null)
@@ -541,15 +606,21 @@ function toggleBare({
     document.querySelector(`style#${kept}`)?.remove()
     return
   }
-  const inner = new Set(held.flatMap(node => [...node.querySelectorAll(`[${read}]`)]))
-  const rules = [...inner]
-    .filter(node => !held.includes(node))
-    .map((node, at) => {
-      const style = getComputedStyle(node)
-      const values = paint.map(name => `${name}: ${style.getPropertyValue(name)} !important;`)
-      node.setAttribute(kept, String(at))
-      return `[${kept}="${at}"] { ${values.join(' ')} }`
-    })
+  const bared = new Set(held)
+  const within = [...new Set(held.flatMap(node => [node, ...node.querySelectorAll('*')]))]
+  const hidden = within.filter(node => bared.has(node.closest(`[${read}]`)!))
+  const pinned = [
+    ...within.filter(node => node.hasAttribute(read) && !bared.has(node)).map(node => ({ node, pseudo: '' })),
+    ...hidden
+      .flatMap(node => pseudos.map(pseudo => ({ node, pseudo })))
+      .filter(({ node, pseudo }) => !['none', 'normal'].includes(getComputedStyle(node, pseudo).content))
+  ]
+  const rules = pinned.map(({ node, pseudo }, at) => {
+    const style = getComputedStyle(node, pseudo)
+    const values = paint.map(name => `${name}: ${style.getPropertyValue(name)} !important;`)
+    if (!node.hasAttribute(kept)) node.setAttribute(kept, String(at))
+    return `[${kept}="${node.getAttribute(kept)}"]${pseudo} { ${values.join(' ')} }`
+  })
   const pins = document.createElement('style')
   pins.id = kept
   pins.textContent = rules.join('\n')
@@ -559,8 +630,8 @@ function toggleBare({
 
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
-// the `Ground` of each item whose line boxes share no pixel with the reach of
-// another item of its part.
+// the `Ground` of each item, read over its whole line boxes, past its element's
+// border included.
 async function captureBand(
   page: Page,
   parts: GroundProbe[][],
@@ -585,28 +656,9 @@ async function captureBand(
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
   const shift = (box: LineBox): LineBox => ({ ...box, x: box.x - minX, y: box.y - minY })
-  const groups = parts.flatMap((part, hidden) =>
-    part.map(item => ({ hidden, lines: item.lines.map(shift), reach: shift(item.reach) }))
-  )
+  const groups = parts.flatMap((part, hidden) => part.map(item => ({ hidden, lines: item.lines.map(shift) })))
   const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
-  return new Map(
-    batch.flatMap((item, at) => {
-      const held = pixels[at]
-      return held ? [[item.at, { ink: item.ink, opacity: item.opacity, pixels: held }]] : []
-    })
-  )
-}
-
-// Reads `batch` from one band capture hiding every text in it, then reads each
-// text whose line boxes share a pixel with the reach of another, one at a time,
-// from a band over its own line boxes hiding it alone, so every text is read
-// over its whole line boxes, past its element's border included.
-async function captureBatch(page: Page, batch: GroundProbe[], frame: Frame): Promise<Map<number, Ground>> {
-  const grounds = await captureBand(page, [batch], frame)
-  for (const crossed of batch.filter(item => !grounds.has(item.at))) {
-    for (const [at, ground] of await captureBand(page, [[crossed]], frame)) grounds.set(at, ground)
-  }
-  return grounds
+  return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: pixels[index]! }]))
 }
 
 // Runs `axe-core` over the page, or over the elements the Playwright selector
@@ -653,37 +705,14 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
   const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
   const banded = items.filter(item => item.banded)
-  const pinned = banded.filter(item => item.pinned)
-  if (pinned.length >= 2) {
-    const alone = pinned.map(item => [item])
-    for (const [at, ground] of await captureBand(page, alone, view)) grounds.set(at, ground)
-  }
-  const opaque = banded.filter(item => item.bounded && !item.pinned)
-  if (opaque.length >= 2) {
-    const minY = Math.min(...opaque.flatMap(item => item.lines.map(box => box.y)))
-    const maxY = Math.max(...opaque.flatMap(item => item.lines.map(box => box.y + box.height)))
-    if (maxY - minY <= MAX_FULL_PAGE_HEIGHT) {
-      for (const [at, ground] of await captureBatch(page, opaque, doc)) grounds.set(at, ground)
-    } else {
-      const tiles = new Map<number, GroundProbe[]>()
-      for (const item of opaque) {
-        const top = Math.min(...item.lines.map(box => box.y))
-        const bottom = Math.max(...item.lines.map(box => box.y + box.height))
-        const tile = Math.floor(top / TILE_HEIGHT)
-        if (Math.floor(Math.max(top, bottom - 1) / TILE_HEIGHT) !== tile) continue
-        const list = tiles.get(tile) ?? []
-        list.push(item)
-        tiles.set(tile, list)
-      }
-      for (const batch of tiles.values()) {
-        if (batch.length < 2) continue
-        for (const [at, ground] of await captureBatch(page, batch, doc)) grounds.set(at, ground)
-      }
+  const frames = [
+    { frame: view, held: banded.filter(item => item.pinned) },
+    { frame: doc, held: banded.filter(item => !item.pinned) }
+  ]
+  for (const { frame, held } of frames) {
+    for (const band of bandsOf(held)) {
+      for (const [at, ground] of await captureBand(page, partsOf(band), frame)) grounds.set(at, ground)
     }
-  }
-  for (const item of banded.filter(({ at }) => !grounds.has(at))) {
-    const frame = item.pinned ? view : doc
-    for (const [at, ground] of await captureBand(page, [[item]], frame)) grounds.set(at, ground)
   }
   const failed: string[] = []
   for (const [at, target] of unresolved.entries()) {
@@ -723,15 +752,4 @@ export function rendersAccessibly(html: () => string): void {
     },
     AXE_TIMEOUT_MS
   )
-}
-
-// Returns the `k/n` share of `items` that `share`, the value of
-// `PROSE_AXE_SHARD`, names, or every item where the variable is unset, failing
-// on a value that names no share.
-export function shardOf<T>(items: readonly T[], share = '1/1'): T[] {
-  const [, at, shares] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(share)?.map(Number) ?? []
-  if (!at || !shares || at > shares) {
-    throw new Error(`PROSE_AXE_SHARD is "${share}", which names no k/n share with k from 1 to n`)
-  }
-  return items.filter((_, index) => index % shares === at - 1)
 }

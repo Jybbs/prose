@@ -36,6 +36,9 @@ on:
       - wasm/**
 
   workflow_call:
+    inputs:
+      covered : { default: false, description: Whether the calling run runs the `shared` rows itself, type: boolean }
+
     outputs:
       url : { value: "${{ jobs.preview.outputs.url }}" }
 
@@ -62,30 +65,20 @@ jobs:
 
       matrix:
         include:
-          - task       : lock:check
-            tools      : uv rust mr-boxington bun python
-            name       : 🪵 Lockfile
-          - task       : repo:audit
-            tools      : uv bun python aqua:jqlang/jq ripgrep
-            name       : 🪷 Audit
-          - task       : site:typecheck
-            tools      : uv bun node
-            name       : 🪡 Typecheck
-          - task       : repo:style
-            tools      : uv bun node hk taplo
-            name       : 🧵 Style
-          - task       : site:lint
-            tools      : uv bun node ripgrep
-            name       : 🧶 Lint
-          - task       : site:upload
-            tools      : uv rust mr-boxington bun node github:codecov/codecov-cli
-            name       : ☂️ Coverage
-            shared-key : prose-debug
-          - task       : site:cruft
-            tools      : uv bun node
-            name       : 🧹 Cruft
+          - task  : site:typecheck
+            tools : uv bun node
+            name  : 🪡 Typecheck
+          - task  : site:lint
+            tools : uv bun node ripgrep
+            name  : 🧶 Lint
+          - task  : site:upload
+            tools : uv rust mr-boxington bun node github:codecov/codecov-cli
+            name  : ☂️ Coverage
+          - task  : site:cruft
+            tools : uv bun node
+            name  : 🧹 Cruft
 
-    steps:
+    steps: &row
       - &checkout
         name : Check out repository
         uses : actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +88,7 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with:
           save       : &no-save 'false'
-          shared-key : ${{ matrix.shared-key }}
+          shared-key : ''
           summary    : ${{ !endsWith(matrix.task, ':upload') }}
           tools      : ${{ matrix.tools }}
 
@@ -112,6 +105,70 @@ jobs:
         if   : ${{ !cancelled() && !endsWith(matrix.task, ':upload') }}
         run  : mise run gha:brief tasks
 
+  shared:
+    name            : ${{ matrix.name }}
+    if              : ${{ !inputs.covered && !github.event.pull_request.draft }}
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - task  : lock:check
+            tools : uv rust mr-boxington bun python
+            name  : 🪵 Lockfile
+          - task  : repo:audit
+            tools : uv bun python aqua:jqlang/jq ripgrep
+            name  : 🪷 Audit
+          - task  : repo:style
+            tools : uv bun node hk taplo
+            name  : 🧵 Style
+
+    steps: *row
+
+  browser:
+    name            : 🪃 Browser
+    if              : *ready
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps:
+      - *checkout
+
+      - name : Provision Cargo
+        uses : $/.github/actions/provision-cargo
+        with : { save: *no-save, shared-key: "${{ github.event_name == 'pull_request' && 'prose-wasm' || '' }}", tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
+
+      - name : Restore the wasm module
+        id   : wasm-module
+        uses : $/.github/actions/restore-wasm
+
+      - name : Build and test the wasm module
+        if   : ${{ steps.wasm-module.outputs.cache-hit != 'true' }}
+        run  : mise run wasm:pack
+
+      - name : Test the restored wasm module
+        env  : { PROSE_WASM_RESTORED: 'true' }
+        if   : ${{ steps.wasm-module.outputs.cache-hit == 'true' }}
+        run  : mise run wasm:smoke
+
+      - name : Save the wasm module
+        if   : ${{ github.event_name != 'pull_request' && steps.wasm-module.outputs.cache-hit != 'true' }}
+        uses : &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key  : ${{ steps.wasm-module.outputs.key }}
+          path : &module-path site/public/wasm
+
+      - name : Upload the wasm module
+        uses : &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          if-no-files-found : error
+          name              : &module wasm-module
+          path              : *module-path
+          retention-days    : 1
+
   press:
     name            : 🎞️ Press
     if              : *ready
@@ -123,11 +180,7 @@ jobs:
 
       - name : Provision Cargo
         uses : $/.github/actions/provision-cargo
-        with : { save: *no-save, shared-key: prose-debug, tools: rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node aqua:lycheeverse/lychee }
-
-      - name : Restore the wasm module
-        id   : wasm-module
-        uses : $/.github/actions/restore-wasm
+        with : { save: *no-save, shared-key: '', tools: rust mr-boxington bun node aqua:lycheeverse/lychee }
 
       - name : Restore the OG card cache
         id   : og-cards
@@ -146,15 +199,8 @@ jobs:
           restore-keys : highlights-${{ runner.os }}-
 
       - name : Build the site and check internal links
-        env  : { GITHUB_TOKEN: "${{ github.token }}" }
+        env  : { GITHUB_TOKEN: "${{ github.token }}", MISE_TASK_SKIP: 'wasm:pack' }
         run  : mise run site:links
-
-      - name : Save the wasm module
-        if   : ${{ github.event_name != 'pull_request' && steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          key  : ${{ steps.wasm-module.outputs.key }}
-          path : site/public/wasm
 
       - name : Save the OG card cache
         if   : ${{ github.event_name != 'pull_request' && steps.og-cards.outputs.cache-hit != 'true' }}
@@ -171,7 +217,7 @@ jobs:
           path : *highlight-path
 
       - name : Upload the site bundle
-        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses : *upload
         with:
           if-no-files-found : error
           name              : &bundle site-bundle
@@ -181,7 +227,7 @@ jobs:
   render:
     name            : 🖋️ Render
     if              : *ready
-    needs           : press
+    needs           : &site [browser, press]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
@@ -192,9 +238,15 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: bun node }
 
-      - name : Download the site bundle
+      - &download-bundle
+        name : Download the site bundle
         uses : &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with : { name: *bundle, path: *dist }
+
+      - &download-module
+        name : Download the wasm module
+        uses : *download
+        with : { name: *module, path: site/.vitepress/dist/wasm }
 
       - name : Restore the WebKit system packages
         uses : $/.github/actions/restore-debs
@@ -209,15 +261,15 @@ jobs:
   preview:
     name            : 🪁 Preview
     if              : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-    needs           : press
+    needs           : *site
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
     steps: &publish
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download-bundle
+
+      - *download-module
 
       - name : Deploy to Cloudflare Pages
         id   : publish
@@ -231,7 +283,7 @@ jobs:
   deploy:
     name            : 🪁 Deploy
     if              : ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    needs           : [checks, fit, press, render, sweep]
+    needs           : [browser, checks, fit, press, render, shared, sweep]
     outputs         : { url: "${{ steps.publish.outputs.deployment-url }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
@@ -241,7 +293,7 @@ jobs:
   prune:
     name            : 🍂 Prune
     if              : ${{ !cancelled() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    needs           : [checks, press]
+    needs           : [browser, press]
     permissions     : { actions: write, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
@@ -253,9 +305,9 @@ jobs:
         uses : $/.github/actions/prune-caches
 
   sweep:
-    name            : 🦯 Axe ${{ matrix.share }}
+    name            : ${{ matrix.name }}
     if              : *ready
-    needs           : press
+    needs           : *site
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
@@ -264,10 +316,12 @@ jobs:
 
       matrix:
         include:
-          - files : pages/axe.test pages/popup.test pages/toml-cards.test
-            share : 1/2
-          - files : pages/axe.test pages/search.test
-            share : 2/2
+          - name  : 🦯 Axe · Light
+            pages : light
+          - name  : 🦯 Axe · Dark
+            pages : dark
+          - name  : 🧤 Handle
+            pages : opened
 
     steps:
       - *checkout
@@ -276,24 +330,20 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download-bundle
 
-      - name : Check every built page
-        env:
-          FILES                  : ${{ matrix.files }}
-          MISE_TASK_SKIP_DEPENDS : 'true'
-          PROSE_AXE_SHARD        : ${{ matrix.share }}
+      - *download-module
+
+      - name : Check the built pages
+        env  : { MISE_TASK_SKIP_DEPENDS: 'true', PROSE_PAGES: "${{ matrix.pages }}" }
         run  : |
           mise run site:bake
-          read -ra files <<< "$FILES"
-          mise run site:sweep "${files[@]}"
+          mise run site:sweep
 
   fit:
     name            : 🍋 Squeeze
     if              : *ready
-    needs           : press
+    needs           : *site
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
@@ -304,9 +354,9 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download-bundle
+
+      - *download-module
 
       - name : Check every built page at each width
         env  : { MISE_TASK_SKIP_DEPENDS: 'true' }
@@ -317,7 +367,7 @@ jobs:
   gate:
     name            : 🗒️ Summary
     if              : ${{ always() && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    needs           : [checks, deploy, fit, preview, press, render, sweep]
+    needs           : [browser, checks, deploy, fit, preview, press, render, shared, sweep]
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 

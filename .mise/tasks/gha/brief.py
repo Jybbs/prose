@@ -21,11 +21,11 @@ Subcommands:
     corpus  : Renders the Corpus gate summary. Reads the result of every job
               the corpus workflow's gate depends on, plus the GitHub-runner
               defaults. Exits 0 when every job that ran succeeded.
-    deploy  : Renders the Deploy gate summary. Reads the `checks`, `press`,
-              `render`, `sweep`, and `fit` results, the `deploy` and
-              `preview` results and `url` outputs, and the GitHub-runner
-              defaults. Exits 0 when the checks succeeded and the one
-              publishing job that ran did too.
+    deploy  : Renders the Deploy gate summary. Reads the `checks`, `shared`,
+              `browser`, `press`, `render`, `sweep`, and `fit` results,
+              the `deploy` and `preview` results and `url` outputs, and the
+              GitHub-runner defaults. Exits 0 when the checks succeeded and
+              the one publishing job that ran did too.
     draft   : Renders the Draft summary. Reads `DRAFT_STATE`, `DRAFT_URL`,
               and `VERSION`, plus the GitHub-runner defaults.
     release : Renders the Release gate summary. Reads the `build`, `sdist`,
@@ -35,9 +35,9 @@ Subcommands:
     tasks   : Renders the task table of one CI row. Reads `REPORT`, the JSON
               report `mise run --report-file` wrote, and `ROW`, the row's
               name, and renders nothing where the run wrote no report.
-    warm    : Renders the Warm gate summary. Reads the `checks` and
-              `packages` results plus the GitHub-runner defaults. Exits 0
-              when both succeeded.
+    warm    : Renders the Warm gate summary. Reads the result of every job
+              the warm workflow's gate depends on, plus the GitHub-runner
+              defaults. Exits 0 when each succeeded.
 
 Each subcommand renders into `$GITHUB_STEP_SUMMARY` when it is set, stdout
 otherwise.
@@ -210,11 +210,13 @@ class Summary:
         Renders the Deploy gate summary and exits with the deploy verdict.
         """
         stages = {
-            "checks" : "Checks",
-            "press"  : "Press",
-            "render" : "Render",
-            "sweep"  : "Axe",
-            "fit"    : "Squeeze"
+            "checks"  : "Checks",
+            "shared"  : "Checks",
+            "browser" : "Browser",
+            "press"   : "Press",
+            "render"  : "Render",
+            "sweep"   : "Sweep",
+            "fit"     : "Squeeze"
         }
         publishers = ("deploy", "preview")
         results    = {self._result(job) for job in publishers}
@@ -302,7 +304,7 @@ class Summary:
         """
         Renders the Warm gate summary and exits with the cache-warm verdict.
         """
-        self._gate("warm", "checks", "packages")
+        self._gate("warm", *self.needs)
 
 
 def _unquote(value: str) -> str:

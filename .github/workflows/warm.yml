@@ -26,6 +26,7 @@ on:
       - crate/Cargo.toml
       - harness/Cargo.toml
       - unify/Cargo.toml
+      - vendor/**
       - wasm/Cargo.toml
 
   workflow_dispatch:
@@ -49,12 +50,12 @@ jobs:
             tools      : rust mr-boxington
             name       : 📎 Clippy
             shared-key : prose-clippy
-          - command    : 'mise run rust:build ::: wasm:pack'
-            tools      : &wasm-tools rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
+          - command    : mise run rust:build
+            tools      : rust mr-boxington
             name       : 🗜️ Build
             shared-key : prose-debug
           - command    : mise run wasm:smoke
-            tools      : *wasm-tools
+            tools      : rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
             module     : 'true'
             name       : 🪃 Browser
             save       : 'false'
@@ -119,10 +120,52 @@ jobs:
           key  : ${{ steps.debs.outputs.key }}
           path : .cache/apt
 
+  plan:
+    name            : 🗺️ Plan
+    outputs         : { matrix: "${{ steps.matrix.outputs.matrix }}" }
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps:
+      - *checkout
+
+      - name : Provision uv
+        uses : $/.github/actions/provision-uv
+        with : { save: 'false' }
+
+      - name : Emit build matrix
+        id   : matrix
+        run  : mise run gha:plan
+
+  wheels:
+    name            : 🎻 ${{ matrix.name }}
+    needs           : plan
+    runs-on         : ${{ matrix.runner }}
+    timeout-minutes : 30
+
+    strategy:
+      fail-fast : false
+      matrix    : ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    steps:
+      - *checkout
+
+      - name : Build wheel
+        uses : $/.github/actions/build-wheel
+        with:
+          args       : ${{ matrix.args }}
+          command    : build
+          manylinux  : ${{ matrix.manylinux }}
+          name       : ${{ matrix.name }}
+          profile    : wheel
+          save       : 'true'
+          shared-key : prose-wheel-${{ matrix.name }}
+          target     : ${{ matrix.target }}
+
   gate:
     name            : 🗒️ Summary
     if              : always()
-    needs           : [checks, packages]
+    needs           : [checks, packages, plan, wheels]
     permissions     : { actions: write, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
