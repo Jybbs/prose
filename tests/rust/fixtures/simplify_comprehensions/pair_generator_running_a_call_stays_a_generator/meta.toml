@@ -1,7 +1,0 @@
-[docs]
-previewable = true
-title       = "A Generator of Pairs Running a Call Stays a Generator"
-
-description = '''
-A `StopIteration` raised inside a generator leaves it as a `RuntimeError`, whereas a comprehension lets the `StopIteration` through. With `steps` already exhausted, `dict((row, next(steps)) for row in rows)` raises `RuntimeError`, and `{row: next(steps) for row in rows}` would raise `StopIteration`. **`drawn` and `kept` therefore become `dict()` calls around the same generator, and `called` and `listed` stay as written.** `read` becomes `{row.key: row.width for row in rows}`, because its generator runs no call.
-'''

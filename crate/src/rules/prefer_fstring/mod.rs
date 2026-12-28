@@ -124,12 +124,10 @@ impl PreferFstring {
 }
 
 /// One replacement field's read of the value at `index`, `accessed`
-/// where an attribute or index follows the value, `converted` where the
-/// field names a conversion such as `!r`, and `formatted` where it
-/// carries a format spec.
+/// where an attribute or index follows the value and `formatted` where
+/// the field carries a format spec.
 struct FieldRead {
     accessed: bool,
-    converted: bool,
     formatted: bool,
     index: usize,
 }
@@ -145,9 +143,8 @@ struct FieldRead {
 /// - A value that is not simple can rebind a name, mutate an object, or
 ///   raise. At most one passes, read once, with only literals ahead of
 ///   it in both orders, each rendered with no accessor or format spec
-///   that could raise first. Its conversion or format spec can run a
-///   `__repr__` or a `__format__`, so only literals are read past it
-///   where its field carries either.
+///   that could raise first. Rendering it can run a `__str__`, a
+///   `__repr__`, or a `__format__`, so only literals are read past it.
 /// - An accessor can run a property or a `__getitem__`, so only literals
 ///   are read past the first one.
 fn evaluates_in_order(values: &[&Expr], reads: &[FieldRead]) -> bool {
@@ -156,17 +153,13 @@ fn evaluates_in_order(values: &[&Expr], reads: &[FieldRead]) -> bool {
         return false;
     }
     if let Some(at) = reads.iter().position(|read| !simple(values[read.index])) {
-        let effect = &reads[at];
-        let ahead_is_inert = values[..effect.index]
+        let ahead_is_inert = values[..reads[at].index]
             .iter()
             .all(|value| value.is_literal_expr())
             && reads[..at]
                 .iter()
                 .all(|read| literal(read) && !read.accessed && !read.formatted);
-        let past_is_settled = reads[at + 1..].iter().all(|read| {
-            literal(read) || (simple(values[read.index]) && !effect.converted && !effect.formatted)
-        });
-        if !ahead_is_inert || !past_is_settled {
+        if !ahead_is_inert || !reads[at + 1..].iter().all(literal) {
             return false;
         }
     }
@@ -344,6 +337,17 @@ mod tests {
     )]
     #[case::a_tuple_ascii_of_a_call_before_a_name("x = \"%a%s\" % (next(it), n)\n")]
     #[case::a_tuple_number_of_a_call_before_a_name("x = \"%.2f%s\" % (next(it), n)\n")]
+    #[case::a_bare_call_before_a_name("x = \"{}{}\".format(next(it), n)\n")]
+    #[case::a_bare_call_before_a_keyword("x = \"{a}{n}\".format(a=next(it), n=n)\n")]
+    #[case::a_bare_call_before_a_name_past_a_literal("x = \"{}{}{}\".format(next(it), 1, n)\n")]
+    #[case::a_bare_call_before_a_repeated_name("x = \"{0}{1}{1}\".format(next(it), key)\n")]
+    #[case::a_bare_call_before_a_formatted_name("x = \"%s%.2f\" % (next(it), key)\n")]
+    #[case::a_mapping_call_before_a_name("x = \"%(a)s%(b)s\" % {\"a\": next(it), \"b\": n}\n")]
+    #[case::a_tuple_call_before_its_receiver("x = \"%s%s\" % (items.pop(), items)\n")]
+    #[case::a_walrus_before_its_name("x = \"{}{}\".format((n := 2), n)\n")]
+    #[case::a_property_before_a_name("x = \"{}{}\".format(obj.value, n)\n")]
+    #[case::a_subscript_before_a_name("x = \"{}{}\".format(rows[0], n)\n")]
+    #[case::an_operator_before_a_name("x = \"{}{}\".format(a + b, n)\n")]
     fn a_template_changing_when_an_effect_runs_stands(#[case] src: &str) {
         assert_eq!(run(src), src);
     }
@@ -362,22 +366,23 @@ mod tests {
         "x = \"%(b)s%(a)s\" % {\"a\": key, \"b\": value}\n",
         "x = f\"{value}{key}\"\n"
     )]
-    #[case::a_name_repeated_past_the_effect(
-        "x = \"{0}{1}{1}\".format(next(it), key)\n",
-        "x = f\"{next(it)}{key}{key}\"\n"
+    #[case::a_literal_repeated_past_the_effect(
+        "x = \"{0}{1}{1}\".format(next(it), 1)\n",
+        "x = f\"{next(it)}{1}{1}\"\n"
     )]
     #[case::a_literal_ahead_of_the_effect(
         "x = \"{}{}\".format(1, next(it))\n",
         "x = f\"{1}{next(it)}\"\n"
     )]
     #[case::a_tuple_opening_on_its_effect(
-        "x = \"%s%s\" % (items.pop(), items)\n",
-        "x = f\"{items.pop()}{items}\"\n"
+        "x = \"%s%s\" % (items.pop(), 1)\n",
+        "x = f\"{items.pop()}{1}\"\n"
     )]
-    #[case::a_walrus_read_before_its_name(
-        "x = \"{}{}\".format((n := 2), n)\n",
-        "x = f\"{(n := 2)}{n}\"\n"
+    #[case::a_mapping_opening_on_its_effect(
+        "x = \"%(a)s%(b)s\" % {\"a\": next(it), \"b\": 1}\n",
+        "x = f\"{next(it)}{1}\"\n"
     )]
+    #[case::a_lone_walrus("x = \"{}!\".format((n := 2))\n", "x = f\"{(n := 2)}!\"\n")]
     #[case::a_lookup_past_a_name(
         "x = \"{}: {.total}\".format(key, row)\n",
         "x = f\"{key}: {row.total}\"\n"
@@ -391,8 +396,8 @@ mod tests {
         "x = f\"{rows[0]}{1:d}\"\n"
     )]
     #[case::a_format_spec_past_the_effect(
-        "x = \"%s%.2f\" % (next(it), key)\n",
-        "x = f\"{next(it)}{key:.2f}\"\n"
+        "x = \"%s%.2f\" % (next(it), 1.5)\n",
+        "x = f\"{next(it)}{1.5:.2f}\"\n"
     )]
     #[case::a_format_spec_on_a_call_before_a_literal(
         "x = \"{:>3}{:d}\".format(next(it), 1)\n",

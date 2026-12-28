@@ -2,11 +2,10 @@
 
 use ruff_python_ast::{
     Comprehension, Expr, ExprCall, ExprGenerator, ExprListComp, ExprSetComp, ExprTuple, Keyword,
-    helpers::any_over_expr,
 };
 
 use super::constructor::Constructor;
-use crate::primitives::{binding::sequence_elts, effect::runs_code};
+use crate::primitives::binding::sequence_elts;
 
 /// The rewrite an expression earns, each variant naming what stands in
 /// place of the source it covers.
@@ -89,8 +88,8 @@ fn bare_plan<'a>(
 ///   binds the next.
 /// - A generator turns a `StopIteration` raised inside it into a
 ///   `RuntimeError`, and a comprehension does not. Unpacking a member
-///   written as a list or a tuple into plain names never raises one,
-///   whereas a generator of pairs can raise one per [`runs_inside`].
+///   written as a list or a tuple into plain names never raises one, and
+///   a generator of pairs passes only per [`runs_only_its_iterable`].
 fn raises_alike(ctor: Constructor, rebound: &[Constructor], arg: &Expr) -> bool {
     let plain = |generator: &Comprehension| generator.target.is_name_expr();
     match arg {
@@ -100,8 +99,8 @@ fn raises_alike(ctor: Constructor, rebound: &[Constructor], arg: &Expr) -> bool 
                     || (sequence_elts(&generator.target)
                         .is_some_and(|targets| targets.iter().all(Expr::is_name_expr))
                         && walks_as_pairs(&generator.iter))
-            }) && !(sequence_elts(&comp.elt).is_some_and(|members| members.len() == 2)
-                && runs_inside(comp, rebound))
+            }) && (sequence_elts(&comp.elt).is_none_or(|members| members.len() != 2)
+                || runs_only_its_iterable(comp, rebound))
         }
         Expr::ListComp(comp) => ctor == Constructor::List || comp.generators.iter().all(plain),
         _ => true,
@@ -252,6 +251,40 @@ fn dict_plan<'a>(rebound: &[Constructor], arg: &'a Expr) -> Option<Plan<'a>> {
     }
 }
 
+/// True where evaluating `expr` runs no code of any object it reads,
+/// which holds for a name, a literal, a list or tuple of those, and a
+/// dict of those under literal keys, because hashing any other key can
+/// run a `__hash__`. A constructor call reads as the form it is
+/// rewritten to, which settles a nested rewrite in the same pass.
+fn inert(expr: &Expr, rebound: &[Constructor]) -> bool {
+    match expr {
+        Expr::Call(call) => match call_plan(call, rebound) {
+            Some(Plan::Fixed(_)) => true,
+            Some(Plan::Keywords(keywords)) => keywords
+                .iter()
+                .all(|keyword| inert(&keyword.value, rebound)),
+            Some(Plan::Pairs { inner, pairs }) => {
+                sequence_elts(inner).is_some()
+                    && pairs
+                        .iter()
+                        .all(|pair| pair.elts[0].is_literal_expr() && inert(&pair.elts[1], rebound))
+            }
+            Some(Plan::Rewrap { ctor, inner }) => ctor != Constructor::Set && inert(inner, rebound),
+            Some(Plan::Collapse { .. }) => false,
+            None => {
+                call.arguments.is_empty()
+                    && constructor_of(call).is_some_and(|ctor| !rebound.contains(&ctor))
+            }
+        },
+        Expr::Dict(dict) => dict.items.iter().all(|item| {
+            item.key.as_ref().is_some_and(Expr::is_literal_expr) && inert(&item.value, rebound)
+        }),
+        Expr::List(_) | Expr::Tuple(_) => sequence_elts(expr)
+            .is_some_and(|members| members.iter().all(|member| inert(member, rebound))),
+        _ => expr.is_name_expr() || expr.is_literal_expr(),
+    }
+}
+
 /// The rewrite `list`'s sole argument earns.
 fn list_plan<'a>(rebound: &[Constructor], arg: &'a Expr) -> Option<Plan<'a>> {
     match arg {
@@ -311,35 +344,13 @@ fn pair_comprehension_plan<'a>(
     }
 }
 
-/// True where `comp` awaits, or its element, a filter, or an iterable
-/// past the first holds a call, a subscript, an operator, an f-string,
-/// or another comprehension, any of which can raise `StopIteration`. The
-/// first iterable is evaluated outside the generator. A call to a
-/// constructor the rule rewrites, or to an empty `set()`, is read by its
-/// arguments alone, which settles a nested rewrite in the same pass.
-fn runs_inside(comp: &ExprGenerator, rebound: &[Constructor]) -> bool {
-    let builds = |call: &ExprCall| {
-        call_plan(call, rebound).is_some()
-            || (call.arguments.is_empty()
-                && constructor_of(call).is_some_and(|ctor| !rebound.contains(&ctor)))
-    };
-    let runs = |expr: &Expr| {
-        any_over_expr(expr, |node| match node {
-            Expr::Call(call) => !builds(call),
-            Expr::BinOp(_) | Expr::FString(_) | Expr::Subscript(_) => true,
-            _ => runs_code(node),
-        })
-    };
-    runs(&comp.elt)
-        || comp
-            .generators
-            .iter()
-            .any(|generator| generator.is_async || generator.ifs.iter().any(runs))
-        || comp
-            .generators
-            .iter()
-            .skip(1)
-            .any(|generator| runs(&generator.iter))
+/// True where `comp` runs code only to walk its one iterable, which is
+/// evaluated outside the generator, leaving nothing inside it that can
+/// raise `StopIteration`. An `async` clause awaits, a filter runs a
+/// `__bool__`, and a second clause runs an `__iter__`, so none passes.
+fn runs_only_its_iterable(comp: &ExprGenerator, rebound: &[Constructor]) -> bool {
+    matches!(&comp.generators[..], [clause] if !clause.is_async && clause.ifs.is_empty())
+        && inert(&comp.elt, rebound)
 }
 
 /// The rewrite `set`'s sole argument earns. An empty sequence reaches

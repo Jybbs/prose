@@ -3,4 +3,4 @@ source: crate/../tests/rust/integration.rs
 expression: snapshot
 input_file: tests/rust/fixtures/composition/list_operand_of_a_template_keeps_its_row/input.py
 ---
-message = f"{[alpha_value, beta_value, gamma_value]} {described_first}"
+message = f"{[alpha_value, beta_value, gamma_value]} {100_000_000_000}"

@@ -661,7 +661,7 @@ mod tests {
             ..Config::default()
         };
         let source = parse(
-            "label = \"%s: %s\" % ([first_value, second_value, third_value, fourth], name)\nvalue = frob(items.filter(first).map(second).sort(third).take(n))\n",
+            "label = \"%s: %s\" % ([first_value, second_value, third_value, fourth], 1234)\nvalue = frob(items.filter(first).map(second).sort(third).take(n))\n",
         );
 
         read(&config, &source);

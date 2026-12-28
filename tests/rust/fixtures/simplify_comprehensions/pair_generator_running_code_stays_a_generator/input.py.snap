@@ -1,10 +1,11 @@
 ---
 source: crate/../tests/rust/integration.rs
 expression: snapshot
-input_file: tests/rust/fixtures/simplify_comprehensions/pair_generator_running_a_call_stays_a_generator/input.py
+input_file: tests/rust/fixtures/simplify_comprehensions/pair_generator_running_code_stays_a_generator/input.py
 ---
 drawn = dict((row, next(steps)) for row in rows)
 kept = dict((row, row) for row in rows if next(steps))
 called = dict((row, next(steps)) for row in rows)
 listed = list((row, next(steps)) for row in rows)
-read = {row.key: row.width for row in rows}
+read = dict((row.key, row.width) for row in rows)
+named = {row: total for row in rows}

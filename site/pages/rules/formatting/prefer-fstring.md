@@ -25,9 +25,9 @@ The `%` operator has semantics a replacement field does not reproduce, so these 
 
 An argument no field reads keeps the whole call as written, because removing it would remove its evaluation. An argument two fields read keeps the call unless it is a name or a literal, since the call evaluates it once where the fields would evaluate it twice, and even an attribute read such as `row.total` can run a property.
 
-A template evaluates every value before it renders the first field, whereas an f-string renders each field before it evaluates the next. Names and literals convert in any order, so `"{1}{0}".format(key, value)` reads `f"{value}{key}"`. Any other value can change what a name holds or mutate the object behind it, so a template converts with at most one such value, read once, and with nothing but literals ahead of it in the arguments and in the fields:
+A template evaluates every value before it renders the first field, whereas an f-string renders each field before it evaluates the next. Names and literals convert in any order, so `"{1}{0}".format(key, value)` reads `f"{value}{key}"`. Any other value can change what a name holds or mutate the object behind it, so a template converts with at most one such value, read once, and with nothing but literals ahead of it in the arguments and on either side of it in the fields:
 
-- `"{} {}".format(items.pop(), items)` converts, because the call runs first in both forms
+- `"{} {}".format(items.pop(), 10)` converts, because the call runs first in both forms and a literal follows it
 - `"{} {}".format(items, items.pop())` stays as written, because the f-string would render `items` before the call shortens it
 - `"{0}{1}{0}".format(key, next(it))` stays as written, because `next(it)` can rebind `key` between the two reads
 - `"{} {}".format(row.name, row.total)` stays as written, because reading `row.total` can run a property that changes what `row.name` returned
@@ -36,9 +36,9 @@ A template evaluates every value before it renders the first field, whereas an f
 
 <Fixture rule="prefer_fstring" case="a_repeated_effectful_argument_holds" />
 
-Where that one value carries a conversion or a format spec, only literals follow it in the fields. A spec runs the value's own `__format__`, and `!r` or `%r` runs its `__repr__`, either of which can rebind a name the f-string has yet to read. `"{:>3}{}".format(next(it), total)` and `"%(a)r%(b)s" % {"a": next(it), "b": total}` therefore stay as written, whereas `"{:>3}{}".format(next(it), 10)` converts.
+Only literals follow that one value, because rendering its field runs a `__str__`, a `__repr__`, or a `__format__` of its own, any of which can rebind a name the f-string has yet to read. `"{}{}".format(next(it), total)` and `"%(a)s%(b)s" % {"a": next(it), "b": total}` therefore stay as written, whereas `"{:>3}{}".format(next(it), 10)` converts.
 
-<Fixture rule="prefer_fstring" case="a_format_spec_ahead_of_a_name_holds" />
+<Fixture rule="prefer_fstring" case="a_call_ahead_of_a_name_holds" />
 
 An attribute or index inside a field can run a property or a `__getitem__`, and a template reads it only after it has evaluated every value. A template therefore converts only where nothing but literals follows its first such lookup, so `"{}: {.total}".format(key, row)` reads `f"{key}: {row.total}"`, whereas `"{0.first} {0.last}".format(row)` stays as written.
 

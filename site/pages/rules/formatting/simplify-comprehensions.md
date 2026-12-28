@@ -25,16 +25,23 @@ A dict comprehension unpacking pairs is rewritten only where the result and any 
 - `{key: value for key, value in [row]}` stays as written, because `dict()` reads `row` to its end whereas the comprehension stops at a third value, so a generator that fails late raises only under `dict()`
 - `{__key: _Table__key for __key, _Table__key in [[1, 2]]}` stays as written, because Python reads `__key` as `_Table__key` inside `class Table`, per [private name mangling](https://docs.python.org/3/reference/expressions.html#private-name-mangling), which leaves both targets binding one variable
 
-A constructor call around a list or a generator is held to the same test, because assigning each member to the loop's target can raise an exception of its own. A plain name such as `row` never does, so `dict((row.key, row.width) for row in rows)` becomes `{row.key: row.width for row in rows}`, whereas a target that unpacks a row, or assigns an attribute or a subscript, keeps the call:
+A constructor call around a list or a generator is held to the same test, because assigning each member to the loop's target can raise an exception of its own. A plain name such as `row` never does, so `dict([(row.key, row.width) for row in rows])` becomes `{row.key: row.width for row in rows}`, whereas a target that unpacks a row, or assigns an attribute or a subscript, keeps the call:
 
 - `dict([(key, value) for key, value in rows])` and `set([(key, value) for key, value in rows])` stay as written, because the list unpacks every row before the call hashes the first one
 - `dict((key, value) for key, value in rows)` stays as written, because a `StopIteration` raised while a row unpacks leaves a generator as a `RuntimeError`, per [PEP 479](https://peps.python.org/pep-0479/), and leaves a comprehension unchanged
 - `dict((key, value) for key, value in [[first, 1], [second, 2]])` becomes `dict([[first, 1], [second, 2]])`, because unpacking a list or a tuple never raises `StopIteration`
 - `dict({key: value for key, value in rows})` and `list([(key, value) for key, value in rows])` lose the call, because each argument already builds the collection the call copies
 
-A generator of pairs also stays a generator where its element, a filter, or a second iterable holds a call, a subscript, an operator, an f-string, or a comprehension of its own, because any of these can raise the `StopIteration` that only a generator turns into a `RuntimeError`. `dict((row, next(steps)) for row in rows)` therefore stays as written, and `{key: value for key, value in ((row, next(steps)) for row in rows)}` becomes that same call.
+A generator of pairs also stays a generator wherever it can run code of its own, because that code can raise the `StopIteration` that only a generator turns into a `RuntimeError`. The call is removed only where the generator has one `for` clause and no filter, and each pair holds nothing but names, literals, and lists, tuples, or literal-keyed dicts of those. `dict((row, total) for row in rows)` therefore becomes `{row: total for row in rows}`, whereas these stay as written:
 
-<FixtureCards rule="simplify_comprehensions" cases="pair_generator_running_a_call_stays_a_generator" />
+- `dict((row, next(steps)) for row in rows)`, because the call can raise
+- `dict((row.key, row.width) for row in rows)`, because an attribute can be a property
+- `dict((row, -row) for row in rows)`, because an operator runs a method of its operand
+- `dict((row, total) for row in rows if row)`, because a filter runs the `__bool__` of what it tests
+
+`{key: value for key, value in ((row, next(steps)) for row in rows)}` becomes `dict((row, next(steps)) for row in rows)`, which keeps the generator that runs the call.
+
+<FixtureCards rule="simplify_comprehensions" cases="pair_generator_running_code_stays_a_generator" />
 
 `set`, `dict`, `list`, and `tuple` are builtins a module is free to rebind, and a rebound name no longer names the constructor. A module that binds any of the four to something of its own therefore keeps every call to that name exactly as written, while the other three still collapse.
 

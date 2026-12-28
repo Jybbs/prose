@@ -63,17 +63,12 @@ impl<'src> Arguments<'src> {
         evaluates_in_order(&values, &self.reads)
     }
 
-    /// The argument `field` names, recording the read, `converted` where
-    /// the field names a conversion and `formatted` where it carries a
-    /// format spec. `None` covers a field naming no argument, a numbered
-    /// field reaching a keyword argument, and a template mixing automatic
-    /// numbering with explicit indices, which `str.format` rejects.
-    fn slot(
-        &mut self,
-        field: &FieldName,
-        converted: bool,
-        formatted: bool,
-    ) -> Option<&Argument<'src>> {
+    /// The argument `field` names, recording the read, `formatted` where
+    /// the field carries a format spec. `None` covers a field naming no
+    /// argument, a numbered field reaching a keyword argument, and a
+    /// template mixing automatic numbering with explicit indices, which
+    /// `str.format` rejects.
+    fn slot(&mut self, field: &FieldName, formatted: bool) -> Option<&Argument<'src>> {
         let index = match &field.field_type {
             FieldType::Auto => {
                 self.auto += 1;
@@ -98,7 +93,6 @@ impl<'src> Arguments<'src> {
         }
         self.reads.push(FieldRead {
             accessed: !field.parts.is_empty(),
-            converted,
             formatted,
             index,
         });
@@ -139,13 +133,7 @@ pub(super) fn rewritten(source: &Source, call: &ExprCall) -> Option<String> {
             } => {
                 body.push('{');
                 let formatted = !format_spec.is_empty();
-                body.push_str(&rendered(
-                    source,
-                    &mut arguments,
-                    field_name,
-                    conversion_spec.is_some(),
-                    formatted,
-                )?);
+                body.push_str(&rendered(source, &mut arguments, field_name, formatted)?);
                 if let Some(conversion) = conversion_spec {
                     if !matches!(conversion, 'a' | 'r' | 's') {
                         return None;
@@ -168,18 +156,16 @@ pub(super) fn rewritten(source: &Source, call: &ExprCall) -> Option<String> {
 }
 
 /// The value text and trailing accessors the field named `field_name`
-/// renders, `converted` where a conversion follows them and `formatted`
-/// where a format spec does, `None` wherever the rewrite would not
-/// render alike.
+/// renders, `formatted` where a format spec follows them, `None`
+/// wherever the rewrite would not render alike.
 fn rendered<'src>(
     source: &'src Source,
     arguments: &mut Arguments,
     field_name: &str,
-    converted: bool,
     formatted: bool,
 ) -> Option<Cow<'src, str>> {
     let field = FieldName::parse(field_name).ok()?;
-    let slot = arguments.slot(&field, converted, formatted)?;
+    let slot = arguments.slot(&field, formatted)?;
     if field.parts.is_empty() {
         return field_text(source, slot.value, Placement::Whole);
     }

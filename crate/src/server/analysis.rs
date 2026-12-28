@@ -168,6 +168,9 @@ mod tests {
     #[rstest]
     #[case::a_package_init("file:///pkg/__init__.py")]
     #[case::a_package_init_stub("file:///pkg/__init__.pyi")]
+    #[case::a_virtual_package_init("memfs:///pkg/__init__.py")]
+    #[case::a_virtual_package_init_stub("memfs:///pkg/__init__.pyi")]
+    #[case::an_encoded_package_init("memfs:///my%20pkg/__init__%2Epy")]
     fn a_package_init_document_keeps_its_export_and_reports_it(#[case] document: &str) {
         let published = diagnostics(
             EXPORT,
@@ -195,12 +198,12 @@ mod tests {
         assert_eq!(formatted_text(EXPORT, document), EXPORT);
     }
 
-    #[test]
-    fn a_module_document_drops_its_unread_import() {
-        assert_eq!(
-            formatted_text(EXPORT, "file:///pkg/module.py"),
-            "value = 1\n"
-        );
+    #[rstest]
+    #[case::a_file("file:///pkg/module.py")]
+    #[case::a_virtual_document("memfs:///pkg/module.py")]
+    #[case::an_unsaved_buffer("untitled:Untitled-1")]
+    fn a_module_document_drops_its_unread_import(#[case] document: &str) {
+        assert_eq!(formatted_text(EXPORT, document), "value = 1\n");
     }
 
     #[test]

@@ -5,4 +5,4 @@ input_file: tests/rust/fixtures/prefer_fstring/a_name_ahead_of_an_effect_holds/i
 ---
 shown = "{} left, {} taken".format(items, items.pop())
 paired = "%s left, %s taken" % (items, items.pop())
-taken = f"{items.pop()} taken, {items} left"
+taken = f"{items.pop()} taken of {10}"

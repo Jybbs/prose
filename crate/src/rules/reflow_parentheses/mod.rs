@@ -1209,17 +1209,17 @@ mod tests {
         "value = transform(dict(alpha=1, beta=2, gamma=3, delta=4))\n"
     )]
     #[case::call_on_a_dict_comprehension_call_whose_rewrite_opens_inside_the_budget(
-        "value = (\n    dict((val.name, val.attr) for val in some_items_name).get(argument_x, default_value)\n)\n",
+        "value = (\n    dict((val_name, val_attr) for val in some_items_name).get(argument_x, default_value)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(62),
-        "value = dict((val.name, val.attr) for val in some_items_name).get(argument_x, default_value)\n"
+        "value = dict((val_name, val_attr) for val in some_items_name).get(argument_x, default_value)\n"
     )]
     #[case::spanning_call_on_a_dict_comprehension_call_whose_rewrite_opens_inside_the_budget_with_reflow_calls_off(
-        "value = (\n    transform(dict((val.name, val.attr) for val in some_items), second_argument,\n        third)\n)\n",
+        "value = (\n    transform(dict((val_name, val_attr) for val in some_items), second_argument,\n        third)\n)\n",
         |config: &mut Config| {
             config.code_line_length = NonZeroUsize::new(80);
             config.rules.reflow_calls.enabled = false;
         },
-        "value = transform(dict((val.name, val.attr) for val in some_items), second_argument,\n    third)\n"
+        "value = transform(dict((val_name, val_attr) for val in some_items), second_argument,\n    third)\n"
     )]
     #[case::call_on_a_list_call_simplify_comprehensions_collapses(
         "value = (\n    list(item for item in some_items_name).index(argument_x, default_value)\n)\n",
@@ -1328,7 +1328,7 @@ mod tests {
         }
     )]
     #[case::spanning_call_on_a_dict_comprehension_call_past_the_budget_with_reflow_calls_off(
-        "value = (\n    transform(dict((val.name, val.attr) for val in some_items), second_argument,\n        third)\n)\n",
+        "value = (\n    transform(dict((val_name, val_attr) for val in some_items), second_argument,\n        third)\n)\n",
         |config: &mut Config| {
             config.code_line_length = NonZeroUsize::new(60);
             config.rules.reflow_calls.enabled = false;
@@ -1354,7 +1354,7 @@ mod tests {
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(71)
     )]
     #[case::call_on_a_dict_comprehension_call_past_the_budget(
-        "value = (\n    dict((val.name, val.attr) for val in some_items_name).get(argument_x, default_value)\n)\n",
+        "value = (\n    dict((val_name, val_attr) for val in some_items_name).get(argument_x, default_value)\n)\n",
         |config: &mut Config| config.code_line_length = NonZeroUsize::new(55)
     )]
     fn a_forecast_reading_each_layout_setting_holds_the_pair(
@@ -1386,8 +1386,8 @@ mod tests {
             "dict(((\"alpha\", 1), (\"beta\", 2), (\"gamma\", 3)))",
             "dict({\"alpha\": 1, \"beta\": 2})",
             "dict({\"alpha\": 1, \"beta\": 2, \"gamma\": 3, \"delta\": 4})",
-            "dict((val.name, val.attr) for val in some_items_name)",
-            "dict((val.name, val.attr) for val in some_items_name).get(argument_x, default_value)",
+            "dict((val_name, val_attr) for val in some_items_name)",
+            "dict((val_name, val_attr) for val in some_items_name).get(argument_x, default_value)",
             "dict({key: val for key, val in some_items_name}).get(argument_x, default_value)",
             "dict((k, v) for k, v in some_items_name).get(argument_x, default_value)",
             "dict([(key, val) for key, val in some_items_name])",
@@ -1411,7 +1411,7 @@ mod tests {
             "transform(dict(alpha=1, beta=2, gamma=3, delta=4))",
             "transform(dict([(\"alpha\", 1), (\"beta\", 2), (\"gamma\", 3), (\"delta\", 4)]))",
             "transform(dict(alpha=1, beta=2), second_argument_name, third_argument)",
-            "transform(dict((val.name, val.attr) for val in some_items), second_argument)",
+            "transform(dict((val_name, val_attr) for val in some_items), second_argument)",
             "transform(list(item for item in some_items_name), second_argument_name)",
             "transform(set([alpha_value, beta_value]), second_argument_name_long)",
             "transform(dict(alpha_value=dict(beta_value=1, gamma_value=2)))",
@@ -1703,7 +1703,7 @@ mod tests {
 
     #[test]
     fn a_call_on_a_dict_comprehension_call_holds_wherever_its_rewritten_row_runs_past_the_budget() {
-        let src = "value = (\n    dict((val.name, val.attr) for val in some_items_name).get(argument_x, default_value)\n)\n";
+        let src = "value = (\n    dict((val_name, val_attr) for val in some_items_name).get(argument_x, default_value)\n)\n";
         for width in 30..=59 {
             assert_eq!(
                 configured(src, |config| config.code_line_length =
