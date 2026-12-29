@@ -415,6 +415,71 @@ const BATCHED = [
       '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
       '<rect fill="#888" height="16" width="40" y="-60"/></svg></span></p>',
     name: 'a text whose line crosses unread paint inside a nested text'
+  },
+  {
+    // A wrapped black text whose first line sits on white and whose second
+    // line wraps onto a #333 ground at 1.66:1.
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="background: #333; height: 24px; left: 0; position: absolute; top: 20px; width: 200px"></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
+      'left: 0; line-height: 20px; margin: 0; position: absolute; top: 0; width: min-content">First Second</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a wrapped text whose second line falls onto a dark ground'
+  },
+  {
+    // A wrapped black text whose first line sits on white and whose second
+    // line wraps onto a black ground where it changes no pixel.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 24px; left: 0; position: absolute; top: 20px; width: 200px"></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
+      'left: 0; line-height: 20px; margin: 0; position: absolute; top: 0; width: min-content">First Second</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a wrapped text whose second line disappears onto a black ground'
+  },
+  {
+    // A faded black text in a fixed 20px box with visible overflow whose
+    // second line wraps past the box onto a #333 ground at 1.61:1.
+    expected: '#under at 1.61:1',
+    html:
+      '<div style="background: #333; height: 24px; left: 0; position: absolute; top: 20px; width: 200px"></div>' +
+      '<div style="opacity: .9">' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
+      'height: 20px; left: 0; line-height: 20px; margin: 0; overflow: visible; position: absolute; top: 0; ' +
+      'width: min-content">First Second</p></div>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a faded text whose wrapped second line overflows its fixed height'
+  },
+  {
+    // A text whose negative letter-spacing collapses its inline box to zero
+    // width inside a non-zero element produces a zero-area client rect that
+    // must be filtered rather than passed as a zero-sized clip.
+    expected: '#under at 0.00:1',
+    html:
+      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #000; height: 20px; ' +
+      'left: 0; letter-spacing: -2em; margin: 0; position: absolute; top: 0; width: 100px">Text</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a text whose client rect has zero area'
+  },
+  {
+    // A stroke under a shrinking SVG transform whose `non-scaling-stroke`
+    // keeps its 40px width unscaled so it still reaches the white text below.
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<div id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; left: 0; ' +
+      'line-height: 1.5; position: fixed; top: 0; width: 100px">Label' +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<g transform="scale(.1)">' +
+      '<path d="M0 380h1500" stroke="#f5f5f5" stroke-width="40" vector-effect="non-scaling-stroke"/>' +
+      '</g></svg></div>' +
+      WHITE_TEXT,
+    name: 'a fixed text over a non-scaling stroke under a shrinking SVG transform'
   }
 ]
 // Sets two texts `top` pixels down whose line boxes meet.
@@ -444,6 +509,13 @@ const CAPTURED = [
     captures: 2,
     html: `<style>p::before { content: "\\2022" }</style>${onGradient('color: #000').repeat(2)}`,
     name: 'two texts drawing a pseudo-element'
+  },
+  {
+    captures: 0,
+    html:
+      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #000; height: 20px; ' +
+      'left: 0; letter-spacing: -2em; margin: 0; position: absolute; top: 0; width: 100px">Text</p>',
+    name: 'a text whose client rect has zero area'
   }
 ]
 

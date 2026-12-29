@@ -134,21 +134,28 @@ function axeDom(): JSDOM {
 
 // Reads the text color of the element, the opacity it and its ancestors
 // multiply to, and each pair of colors the page renders under its ink above the
-// baseline, where a descender crossing an underline cannot reach. The element
-// is captured once as drawn and once with its text transparent, so a pixel the
-// two differ on is one the text covers, and once more with its text still
-// transparent and every faded element from it up drawn opaque, giving the color
-// the text covers with every fade lifted at each pixel.
+// baseline, where a descender crossing an underline cannot reach. The capture
+// clips the page to the element's visible text line boxes so visible overflow
+// past the element's box stays included, captured once as drawn, once with its
+// text transparent, and once more with every faded element from it up drawn
+// opaque.
 async function groundOf(page: Page, at: number): Promise<Ground> {
   const element = page.locator(`[${GROUND}="${at}"]`)
-  const { ink, lines, opacity } = await element.evaluate((node, marker) => {
+  const needsScroll = await element.evaluate(node => {
+    const scrolled = window.scrollX !== 0 || window.scrollY !== 0
+    let pinned = false
+    let shifted = false
+    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+      const { position } = getComputedStyle(ancestor)
+      if (position === 'fixed' || (scrolled && position === 'sticky')) pinned = true
+      if (ancestor === document.documentElement || ancestor === document.body) continue
+      if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
+    }
+    return !pinned && shifted
+  })
+  if (needsScroll) await element.scrollIntoViewIfNeeded()
+  const { frame, fullPage, ink, lines, opacity } = await element.evaluate((node, marker) => {
     const style = getComputedStyle(node)
-    const frame = node.getBoundingClientRect()
-    // Playwright's `enclosingIntRect` starts an element capture at the pixel
-    // `Math.floor` gives for each edge in document coordinates plus 0.001, and
-    // the lines start from that pixel with the page's scroll offset taken off.
-    const left = Math.floor(frame.x + scrollX + 0.001) - scrollX
-    const top = Math.floor(frame.y + scrollY + 0.001) - scrollY
     const range = document.createRange()
     const measure = new OffscreenCanvas(1, 1).getContext('2d')!
     const texts = [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
@@ -156,46 +163,119 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
       texts[0]?.textContent ?? ''
     )
-    const above = ascent / (ascent + descent)
-    let alpha = 1
-    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
-      const own = Number(getComputedStyle(ancestor).opacity)
-      alpha *= own
-      if (own < 1) ancestor.setAttribute(marker, '')
-    }
-    return {
-      ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
-      opacity: alpha,
-      lines: texts.flatMap(text => {
-        range.selectNodeContents(text)
+    const above = ascent + descent > 0 ? ascent / (ascent + descent) : 1
+    let rawLines = texts
+      .flatMap(text => {
+        const raw = text.textContent ?? ''
+        const start = raw.search(/[^ \t\r\n\f]/)
+        if (start === -1) return []
+        const end = raw.replace(/[ \t\r\n\f]+$/, '').length
+        range.setStart(text, start)
+        range.setEnd(text, end)
         return [...range.getClientRects()].map(({ height, width, x, y }) => ({
           height: height * above,
           width,
-          x: x - left,
-          y: y - top
+          x,
+          y
         }))
       })
+      .filter(({ height, width }) => width > 0 && height > 0)
+    const scrolled = window.scrollX !== 0 || window.scrollY !== 0
+    let alpha = 1
+    let pinned = false
+    let shifted = false
+    let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
+    const clipTo = (box: DOMRect, clipX: boolean, clipY: boolean): void => {
+      rawLines = rawLines
+        .map(line => {
+          const left = clipX ? Math.max(line.x, box.left) : line.x
+          const top = clipY ? Math.max(line.y, box.top) : line.y
+          const right = clipX ? Math.min(line.x + line.width, box.right) : line.x + line.width
+          const bottom = clipY ? Math.min(line.y + line.height, box.bottom) : line.y + line.height
+          return { height: bottom - top, width: right - left, x: left, y: top }
+        })
+        .filter(({ height, width }) => width > 0 && height > 0)
+    }
+    const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
+      ancestorStyle.transform !== 'none' ||
+      ancestorStyle.rotate !== 'none' ||
+      ancestorStyle.scale !== 'none' ||
+      ancestorStyle.translate !== 'none' ||
+      ancestorStyle.filter !== 'none' ||
+      ancestorStyle.perspective !== 'none' ||
+      ancestorStyle.backdropFilter !== 'none'
+    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+      const ancestorStyle = getComputedStyle(ancestor)
+      const own = Number(ancestorStyle.opacity)
+      alpha *= own
+      if (own < 1) ancestor.setAttribute(marker, '')
+      if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
+      if (ancestor === document.documentElement || ancestor === document.body) continue
+      if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
+      if (ancestor !== node) {
+        if (blockMode === 'fixed' && fixesContaining(ancestorStyle)) blockMode = 'normal'
+        if (blockMode === 'absolute' && (ancestorStyle.position !== 'static' || fixesContaining(ancestorStyle))) {
+          blockMode = 'normal'
+        }
+      }
+      if (blockMode === 'normal') {
+        const clipX = ancestorStyle.overflowX !== 'visible'
+        const clipY = ancestorStyle.overflowY !== 'visible'
+        if (clipX || clipY) clipTo(ancestor.getBoundingClientRect(), clipX, clipY)
+      }
+      if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
+      else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
+    }
+    const useFullPage = !pinned && !shifted
+    const placed = useFullPage
+      ? rawLines.map(box => ({ ...box, x: box.x + window.scrollX, y: box.y + window.scrollY }))
+      : rawLines
+    const { scrollHeight, scrollWidth } = document.documentElement
+    const bounds = useFullPage
+      ? { height: scrollHeight, width: scrollWidth }
+      : { height: window.innerHeight, width: window.innerWidth }
+    return {
+      frame: bounds,
+      fullPage: useFullPage,
+      ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
+      lines: placed,
+      opacity: alpha
     }
   }, UNDER)
-  const captured = async (): Promise<string> =>
-    (await element.screenshot({ animations: 'disabled', scale: 'css' })).toString('base64')
-  const shown = await captured()
-  await setBare(page, true, [at])
-  const bare = await captured()
-  await page.evaluate(marker => {
-    document.querySelectorAll(`[${marker}]`).forEach(faded => {
-      faded.setAttribute(marker, 'opaque')
-    })
-  }, UNDER)
-  const under = opacity < 1 ? await captured() : bare
-  await setBare(page, false, [at])
-  await page.evaluate(marker => {
-    document.querySelectorAll(`[${marker}]`).forEach(faded => {
-      faded.removeAttribute(marker)
-    })
-  }, UNDER)
-  const pixels = await page.evaluate(underInk, { bare, lines, shown, under })
-  return { ink, opacity, pixels }
+  let bared = false
+  try {
+    if (lines.length === 0) return { ink, opacity, pixels: [] }
+    const minX = Math.max(0, Math.floor(Math.min(...lines.map(box => box.x))))
+    const minY = Math.max(0, Math.floor(Math.min(...lines.map(box => box.y))))
+    const maxX = Math.min(frame.width, Math.ceil(Math.max(...lines.map(box => box.x + box.width))))
+    const maxY = Math.min(frame.height, Math.ceil(Math.max(...lines.map(box => box.y + box.height))))
+    const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
+    if (clip.width <= 0 || clip.height <= 0) return { ink, opacity, pixels: [] }
+    const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
+    const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
+    const shown = await captured()
+    await setBare(page, true, [at])
+    bared = true
+    const bare = await captured()
+    await page.evaluate(marker => {
+      document.querySelectorAll(`[${marker}]`).forEach(faded => {
+        faded.setAttribute(marker, 'opaque')
+      })
+    }, UNDER)
+    const under = opacity < 1 ? await captured() : bare
+    await setBare(page, false, [at])
+    bared = false
+    const shifted = lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY }))
+    const pixels = await page.evaluate(underInk, { bare, lines: shifted, shown, under })
+    return { ink, opacity, pixels }
+  } finally {
+    if (bared) await setBare(page, false, [at])
+    await page.evaluate(marker => {
+      document.querySelectorAll(`[${marker}]`).forEach(faded => {
+        faded.removeAttribute(marker)
+      })
+    }, UNDER)
+  }
 }
 
 // Moves the ground the page renders at each pixel toward the text color by the
@@ -247,15 +327,18 @@ async function underInk({
   for (const { height, width, x, y } of lines) {
     const bottom = Math.min(ground.height, Math.ceil(y + height))
     const right = Math.min(ground.width, Math.ceil(x + width))
+    let changed = false
     for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
       for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
         const at = (row * ground.width + column) * 4
         const inked = ground.data.subarray(at, at + 3).some((channel, index) => channel !== drawn.data[at + index])
         if (!inked) continue
+        changed = true
         const pair: [string, string] = [color(ground, at), color(beneath, at)]
         colors.set(pair.join(), pair)
       }
     }
+    if (!changed) return []
   }
   return [...colors.values()]
 }
@@ -288,14 +371,17 @@ async function underInkBatch({
     for (const { height, width, x, y } of lines) {
       const bottom = Math.min(ground.height, Math.ceil(y + height))
       const right = Math.min(ground.width, Math.ceil(x + width))
+      let changed = false
       for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
         for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
           const pixel = (row * ground.width + column) * 4
           if (!inked(ground, pixel)) continue
+          changed = true
           const shade = color(ground, pixel)
           colors.set(shade, [shade, shade])
         }
       }
+      if (!changed) return []
     }
     return [...colors.values()]
   })
@@ -364,18 +450,21 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       // ancestors, since that matrix holds each `viewBox` and SVG transform.
       // Scaling down an ancestor outside the SVG already shrinks the screen
       // matrix, so applying that scale again would understate the stroke.
+      const outerStretch = (element: SVGElement): number => {
+        let outer: SVGElement = element
+        while (outer.ownerSVGElement) outer = outer.ownerSVGElement
+        return ownStretch(outer) * stretchOf(outer.parentElement)
+      }
       const stretchOf = (element: Element | null): number => {
         if (!element) return 1
         const known = stretches.get(element)
         if (known !== undefined) return known
         let stretch: number
         if (element instanceof SVGGraphicsElement) {
-          let outer: SVGElement = element
-          while (outer.ownerSVGElement) outer = outer.ownerSVGElement
           // Chromium gives an `SVGMatrix`, which holds `a` through `f` and none
           // of the `m11` through `m44` entries `largest` reads.
           const screen = DOMMatrixReadOnly.fromMatrix(element.getScreenCTM() ?? undefined)
-          const ancestor = ownStretch(outer) * stretchOf(outer.parentElement)
+          const ancestor = outerStretch(element)
           stretch = Number.isFinite(ancestor) ? largest(screen) * Math.max(1, ancestor) : Infinity
         } else {
           stretch = ownStretch(element) * stretchOf(element.parentElement)
@@ -387,8 +476,13 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         [...element.childNodes]
           .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
           .flatMap(text => {
-            range.selectNodeContents(text)
-            return [...range.getClientRects()]
+            const raw = text.textContent ?? ''
+            const start = raw.search(/[^ \t\r\n\f]/)
+            if (start === -1) return []
+            const end = raw.replace(/[ \t\r\n\f]+$/, '').length
+            range.setStart(text, start)
+            range.setEnd(text, end)
+            return [...range.getClientRects()].filter(({ height, width }) => width > 0 && height > 0)
           })
       // Sums every length a computed value names, an upper bound on how far
       // each shadow, filter, outline, or offset it sets draws past its box.
@@ -437,11 +531,20 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             style.filter,
             style.textShadow,
             style.textUnderlineOffset,
-            style.outlineStyle === 'none' ? '' : `${style.outlineWidth} ${style.outlineOffset}`,
-            element instanceof SVGElement ? style.strokeWidth : ''
+            style.outlineStyle === 'none' ? '' : `${style.outlineWidth} ${style.outlineOffset}`
           ]
           const past = extent(drawn.join(' ')) + decorationExtent(style)
-          const by = past === 0 ? 0 : past * stretchOf(element)
+          let strokeBy = 0
+          if (element instanceof SVGElement) {
+            const stroke = extent(style.strokeWidth)
+            if (stroke > 0) {
+              // A non-scaling stroke stays unscaled by its SVG CTM.
+              const strokeStretch =
+                style.vectorEffect === 'non-scaling-stroke' ? Math.max(1, outerStretch(element)) : stretchOf(element)
+              strokeBy = stroke * strokeStretch
+            }
+          }
+          const by = (past === 0 ? 0 : past * stretchOf(element)) + strokeBy
           if (!Number.isFinite(by)) {
             bounded = false
             continue
@@ -472,8 +575,10 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
           first?.textContent ?? ''
         )
-        const above = ascent / (ascent + descent)
-        const rects = textRects(node).map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
+        const above = ascent + descent > 0 ? ascent / (ascent + descent) : 1
+        const rects = textRects(node)
+          .map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
+          .filter(({ height, width }) => width > 0 && height > 0)
         const reach = reachOf(node)
         let alpha = 1
         let banded = rects.length > 0
@@ -651,12 +756,18 @@ async function captureBand(
   { fullPage, height, width }: Frame
 ): Promise<Map<number, Ground>> {
   const batch = parts.flat()
-  const allBoxes = batch.flatMap(item => item.lines)
+  const allBoxes = batch.flatMap(item => item.lines).filter(box => box.width > 0 && box.height > 0)
+  if (allBoxes.length === 0) {
+    return new Map(batch.map(({ at, ink, opacity }) => [at, { ink, opacity, pixels: [] }]))
+  }
   const minX = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
   const minY = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.y))))
   const maxX = Math.min(width, Math.ceil(Math.max(...allBoxes.map(box => box.x + box.width))))
   const maxY = Math.min(height, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
   const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
+  if (clip.width <= 0 || clip.height <= 0) {
+    return new Map(batch.map(({ at, ink, opacity }) => [at, { ink, opacity, pixels: [] }]))
+  }
   const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
   const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
   const transparent = async (held: GroundProbe[]): Promise<string> => {
@@ -669,7 +780,12 @@ async function captureBand(
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
   const shift = (box: LineBox): LineBox => ({ ...box, x: box.x - minX, y: box.y - minY })
-  const groups = parts.flatMap((part, hidden) => part.map(item => ({ hidden, lines: item.lines.map(shift) })))
+  const groups = parts.flatMap((part, hidden) =>
+    part.map(item => ({
+      hidden,
+      lines: item.lines.filter(box => box.width > 0 && box.height > 0).map(shift)
+    }))
+  )
   const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
   return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: pixels[index]! }]))
 }
