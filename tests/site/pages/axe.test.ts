@@ -110,6 +110,26 @@ const FALLBACK = [
   {
     fails: false,
     html:
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font: 16px/40px monospace; left: -50px; ' +
+      'margin: 0; position: fixed; top: 12px; transform: skewY(-45deg); transform-origin: 0 0; white-space: pre">' +
+      'Above the corner\nAcross the corner</p>',
+    text: 'skewed fixed text whose first line misses the viewport despite its bounding box'
+  },
+  // The two rotations cancel the shear only while the child retains its depth.
+  // Once flattened, the shorter second line lies inside the first line's bounds.
+  ...['overflow: hidden', 'opacity: .9'].map(group => ({
+    fails: false,
+    html:
+      `<div style="${group}; height: 280px; transform: rotateX(-60deg); transform-origin: 0 0; ` +
+      'transform-style: preserve-3d; width: 240px">' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font: 16px/20px monospace; margin: 0; ' +
+      'transform: rotateY(60deg) matrix(1, 1.5, 0, 1, 0, 0); transform-origin: 0 0; width: min-content">' +
+      'LongerFirstWord Short</p></div>',
+    text: `wrapped text flattened by ${group} under preserve-3d`
+  })),
+  {
+    fails: false,
+    html:
       '<div style="perspective: 500px">' +
       '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; line-height: 20px; ' +
       'margin: 0; transform: skewY(45deg); transform-origin: 0 0; width: min-content">LongerFirstWord Short</p>' +
@@ -599,6 +619,31 @@ const BATCHED = [
       'position: absolute; top: 0">Text apart from the first</p>',
     name: 'a three-line paragraph in a one-line scroll container whose first line fails'
   },
+  ...[2, 0.5].map(scale => ({
+    expected: '#under at 1.66:1',
+    html:
+      `<div style="height: 20px; overflow: auto; transform: scale(${scale}); transform-origin: 0 0; width: 200px">` +
+      '<p id="under" style="background: linear-gradient(#fff 30px, #333 30px 40px, #fff 40px); color: #000; ' +
+      'font: 16px/20px monospace; margin: 0; width: min-content">First Second Third Fourth</p></div>',
+    name: `a failing middle line in a scroll container at scale ${scale}`
+  })),
+  {
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="border-bottom: 24px solid white; height: 20px; overflow: auto; width: 200px">' +
+      '<p id="under" style="background: linear-gradient(#fff 20px, #333 20px); color: #000; ' +
+      'font: 16px/20px monospace; margin: 0; width: min-content">First Second</p></div>',
+    name: 'a failing second line behind the bottom border of a scroll container'
+  },
+  {
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="overflow: auto; width: 80px">' +
+      '<p id="under" style="background: linear-gradient(to right, #fff 170px, #333 170px 205px, #fff 205px); ' +
+      'color: #000; font: 16px/20px monospace; margin: 0; white-space: nowrap; width: max-content">' +
+      `${'M'.repeat(36)}</p></div>`,
+    name: 'an unwrapped line with low contrast only in the middle of its horizontal overflow'
+  },
   {
     // A fixed two-line paragraph whose first line sits entirely above the
     // viewport while its visible second line holds 4.44:1 on white.
@@ -730,6 +775,22 @@ describe(`the pixel fallback in the ${SCHEME} scheme`, () => {
       const screenshot = vi.spyOn(page, 'screenshot')
       await audit(page, { runOnly: ['color-contrast'] })
       expect(screenshot).toHaveBeenCalledTimes(captures)
+    })
+  })
+
+  it('reads the far end of a scaled line and restores its horizontal scroll offset', async () => {
+    const html =
+      '<div style="transform: scale(1.5); transform-origin: 0 0">' +
+      '<div id="scroller" style="border: 8px solid white; overflow: auto; scroll-behavior: smooth; width: 80px">' +
+      '<p id="under" style="background: linear-gradient(to right, #fff calc(100% - 24px), #333 0); ' +
+      'color: #000; font: 16px/20px monospace; margin: 0; white-space: nowrap; width: max-content">' +
+      `${'M'.repeat(36)}</p></div></div>`
+    await rendered(html, async page => {
+      const scroller = page.locator('#scroller')
+      await scroller.evaluate(node => node.scrollTo({ behavior: 'instant', left: 37 }))
+      const findings = await audit(page, { runOnly: ['color-contrast'] })
+      expect(findings).toStrictEqual([{ id: 'color-contrast', targets: ['#under at 1.66:1'] }])
+      await expect(scroller.evaluate(node => node.scrollLeft)).resolves.toBe(37)
     })
   })
 
