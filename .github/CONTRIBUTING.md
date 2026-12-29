@@ -240,11 +240,13 @@ A task script written in Python carries a `.py` suffix, which mise drops from th
 
 ### Local tools and caches
 
-After upgrading to `mr-boxington` 2.2.0, run `mise run rust:adopt` in a checkout with an existing Cargo target directory. It keeps eligible build products and leaves a link to the managed target. No global setup is needed.
+If a checkout already has a Cargo target directory, run `mise run rust:adopt` to move it under `mr-boxington` management. The command keeps eligible build products and leaves a link to the managed target. No global setup is needed.
 
 Bun and uv share their default download caches. Worktrees can share Playwright revisions by linking `.cache/playwright` to the project store. Each checkout keeps its own virtual environment, installed packages, browser contexts, Vitest module cache, reports, and site bundle.
 
 The Chromium-only tasks launch the revision pinned by Playwright through `agent-browser` with audio muted. The WebAssembly smoke tests open their Vitest page directly. The page suites and README recorder connect through the Chrome DevTools Protocol for isolated contexts, input, and frame capture. Runs that include the render suite share one Playwright server each for Chromium and WebKit.
+
+On Intel Macs, mise builds `hk` from source with Cargo at the same version as the prebuilt binaries for other platforms.
 
 After `mise bake`, run `mise x -- hk check` for staged files or `mise run repo:style` for the whole checkout. Both check for merge conflicts and oversized files, validate TOML syntax and formatting with `taplo`, and check TypeScript with `oxfmt` and `oxlint`. To format a TOML file, run `mise x -- taplo fmt --config .mise/taplo.toml <file>`.
 

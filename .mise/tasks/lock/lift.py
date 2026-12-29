@@ -3,7 +3,7 @@
 # MISE description="List, try, and write every outdated pin"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["packaging==26.3", "tomlkit==0.15.2"]
+# dependencies = ["packaging==26.4", "tomlkit==0.15.3"]
 # ///
 """
 Lists every pin behind its newest release as one Markdown table, then
@@ -1000,10 +1000,11 @@ def ordered(version: str) -> Version:
 
 def output(*command: str, cwd: str | Path | None = None) -> str:
     """
-    Runs `command` and captures everything it prints, stderr included,
-    stopping the task with that output where the command exits nonzero.
+    Keeps diagnostics separate from JSON reports. Text reports include
+    stderr because Cargo prints its updates there.
     """
-    ran = run([*command], cwd=cwd, stderr=STDOUT, stdout=PIPE, text=True)
+    diagnostics = None if "--json" in command else STDOUT
+    ran         = run([*command], cwd=cwd, stderr=diagnostics, stdout=PIPE, text=True)
     if ran.returncode:
         raise SystemExit(f"{join(command)} exited {ran.returncode}:\n{ran.stdout}")
     return ran.stdout

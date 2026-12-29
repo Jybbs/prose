@@ -54,7 +54,7 @@ jobs:
   checks:
     name            : ${{ matrix.name }}
     if              : &ready ${{ !github.event.pull_request.draft }}
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     strategy:
@@ -226,7 +226,7 @@ jobs:
           accountId       : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           apiToken        : ${{ secrets.CLOUDFLARE_TOKEN }}
           command         : pages deploy site/.vitepress/dist --project-name=prose --branch=${{ env.REF }} --commit-dirty=true
-          wranglerVersion : "4.164.0"
+          wranglerVersion : "4.177.0"
 
   deploy:
     name            : 🪁 Deploy

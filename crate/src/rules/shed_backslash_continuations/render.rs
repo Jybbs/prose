@@ -71,9 +71,9 @@ pub(super) fn wrap_edits(
 fn spanning_expression(source: &Source, span: TextRange) -> Option<TextRange> {
     let root = AnyNodeRef::from(source.ast());
     let node = covering_node(root, span)
-        .find_last(AnyNodeRef::is_expression)
-        .ok()?
-        .node();
+        .ancestors()
+        .rev()
+        .find(|&node| node.is_expression())?;
     Some(node.range())
 }
 

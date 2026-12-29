@@ -53,7 +53,7 @@ jobs:
     name            : 🗺️ Plan
     if              : &ready ${{ !github.event.pull_request.draft }}
     outputs         : { matrix: "${{ steps.matrix.outputs.matrix }}" }
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     steps:

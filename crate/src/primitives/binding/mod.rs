@@ -401,13 +401,13 @@ struct Binding {
     attributes: BTreeSet<Name>,
     bare_read: bool,
     first_unconditional_write: Option<TextSize>,
-    kinds: SmallVec<[BindingKind; 2]>,
+    kinds: SmallVec<BindingKind, 2>,
     mutated: bool,
     name: Name,
-    read_offsets: SmallVec<[TextSize; 4]>,
+    read_offsets: SmallVec<TextSize, 4>,
     runtime_read: bool,
     scope: ScopeId,
-    write_offsets: SmallVec<[TextSize; 2]>,
+    write_offsets: SmallVec<TextSize, 2>,
 }
 
 impl Binding {

@@ -1305,6 +1305,16 @@ def test_of_stops_where_the_homes_of_a_row_disagree(lift: ModuleType):
     )
 
 
+def test_output_keeps_warnings_out_of_json(fp: FakeProcess, lift: ModuleType):
+    """
+    A global tool warning leaves the JSON report readable.
+    """
+    command = ["mise", "outdated", "--bump", "--json"]
+    fp.register(command, stderr="mise WARN  No release found\n", stdout="{}\n")
+
+    assert lift.output(*command) == "{}\n"
+
+
 def test_output_stops_with_everything_a_failing_command_printed(
     fp   : FakeProcess,
     lift : ModuleType

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use ruff_diagnostics::Edit;
 use ruff_python_ast::{ExceptHandler, Stmt};
 use ruff_text_size::{Ranged, TextRange};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::{
     primitives::{comments::class_keeps_order, edit::splice_bodies},
@@ -23,7 +23,7 @@ pub(crate) enum BodyScope {
 
 /// The `(body, outer)` pairs a statement opens, inline up to the four
 /// arms every shape but a long `try`, `if` chain, or `match` carries.
-type SubBodies<'a> = SmallVec<[(&'a [Stmt], TextRange); 4]>;
+type SubBodies<'a> = SmallVec<(&'a [Stmt], TextRange), 4>;
 
 /// Returns the body and scope a class or function definition opens.
 /// `None` for every other statement.
@@ -55,7 +55,7 @@ pub(crate) fn splice_compound_arms<'src>(
 /// of a compound statement alike.
 pub(crate) fn sub_bodies(stmt: &Stmt) -> SubBodies<'_> {
     if let Some((body, _)) = scoped_body(stmt) {
-        return smallvec![(body, stmt.range())];
+        return SubBodies::from([(body, stmt.range())]);
     }
     compound_sub_bodies(stmt)
 }
@@ -77,7 +77,9 @@ pub(crate) fn sub_bodies_keep_order(source: &Source, stmt: &Stmt, inherited: boo
 /// leading-comment scan for the body's first item.
 fn compound_sub_bodies(stmt: &Stmt) -> SubBodies<'_> {
     let mut bodies: SubBodies<'_> = match stmt {
-        Stmt::For(s) => smallvec![(s.body.as_slice(), s.range), (s.orelse.as_slice(), s.range)],
+        Stmt::For(s) => {
+            SubBodies::from([(s.body.as_slice(), s.range), (s.orelse.as_slice(), s.range)])
+        }
         Stmt::If(s) => std::iter::once((s.body.as_slice(), s.range))
             .chain(
                 s.elif_else_clauses
@@ -101,8 +103,10 @@ fn compound_sub_bodies(stmt: &Stmt) -> SubBodies<'_> {
                 (s.finalbody.as_slice(), s.range),
             ])
             .collect(),
-        Stmt::While(s) => smallvec![(s.body.as_slice(), s.range), (s.orelse.as_slice(), s.range)],
-        Stmt::With(s) => smallvec![(s.body.as_slice(), s.range)],
+        Stmt::While(s) => {
+            SubBodies::from([(s.body.as_slice(), s.range), (s.orelse.as_slice(), s.range)])
+        }
+        Stmt::With(s) => SubBodies::from([(s.body.as_slice(), s.range)]),
         _ => SubBodies::new(),
     };
     bodies.retain(|(body, _)| !body.is_empty());

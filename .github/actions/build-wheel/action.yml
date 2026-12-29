@@ -44,7 +44,7 @@ runs:
         args              : --out ../dist ${{ inputs.command == 'build' && format('--profile {0} --locked {1}', inputs.profile, inputs.args) || inputs.args }}
         command           : ${{ inputs.command }}
         manylinux         : ${{ inputs.manylinux }}
-        maturin-version   : v1.16.0
+        maturin-version   : v1.17.1
         target            : ${{ inputs.target }}
         working-directory : crate
 
