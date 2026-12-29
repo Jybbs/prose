@@ -99,6 +99,31 @@ const FALLBACK = [
       '<div style="height: 40px; overflow: auto"><div style="height: 80px"></div>' +
       `<div style="opacity: .9">${onGradient('color: #000')}</div></div>`,
     text: 'faded text below the fold of an unscrolled scroll container'
+  },
+  {
+    fails: false,
+    html:
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; left: 0; ' +
+      'line-height: 20px; margin: 0; position: fixed; top: -20px; width: min-content">First Second</p>',
+    text: 'fixed two-line text whose first line sits above the viewport'
+  },
+  {
+    fails: false,
+    html:
+      '<div style="perspective: 500px">' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; line-height: 20px; ' +
+      'margin: 0; transform: skewY(45deg); transform-origin: 0 0; width: min-content">LongerFirstWord Short</p>' +
+      '</div>',
+    text: 'skewed wrapped text under a perspective ancestor'
+  },
+  {
+    fails: false,
+    html:
+      '<div style="opacity: .9; perspective: 500px">' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; line-height: 20px; ' +
+      'margin: 0; transform: skewY(45deg); transform-origin: 0 0; width: min-content">LongerFirstWord Short</p>' +
+      '</div>',
+    text: 'faded skewed wrapped text under a perspective ancestor'
   }
 ]
 
@@ -560,6 +585,30 @@ const BATCHED = [
       '</g></svg></div>' +
       WHITE_TEXT,
     name: 'a fixed text over a percentage non-scaling stroke under a shrinking SVG transform'
+  },
+  {
+    // A three-line paragraph in a one-line scroll container whose initially
+    // visible first line sits on #333 at 1.66:1 while its second and third
+    // lines sit on white.
+    expected: '#under at 1.66:1',
+    html:
+      '<div style="height: 20px; overflow: auto; width: 200px">' +
+      '<p id="under" style="background: linear-gradient(#333 0 20px, #fff 20px 60px); color: #000; font-size: 16px; ' +
+      'line-height: 20px; margin: 0; width: min-content">First Second Third</p></div>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a three-line paragraph in a one-line scroll container whose first line fails'
+  },
+  {
+    // A fixed two-line paragraph whose first line sits entirely above the
+    // viewport while its visible second line holds 4.44:1 on white.
+    expected: '#under at 4.44:1',
+    html:
+      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; font-size: 16px; left: 0; ' +
+      'line-height: 20px; margin: 0; position: fixed; top: -20px; width: min-content">First Second</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: fixed; top: 0">Text apart from the first</p>',
+    name: 'a fixed two-line paragraph whose first line sits above the viewport'
   }
 ]
 // Sets two texts `top` pixels down whose line boxes meet.
@@ -681,6 +730,25 @@ describe(`the pixel fallback in the ${SCHEME} scheme`, () => {
       const screenshot = vi.spyOn(page, 'screenshot')
       await audit(page, { runOnly: ['color-contrast'] })
       expect(screenshot).toHaveBeenCalledTimes(captures)
+    })
+  })
+
+  it('restores smooth scroll containers immediately after capturing scrollable lines', async () => {
+    const html =
+      '<div id="scroller" style="height: 20px; overflow: auto; scroll-behavior: smooth; width: 200px">' +
+      '<p id="under" style="background: linear-gradient(#fff 0 40px, #333 40px 60px); color: #000; ' +
+      'font-size: 16px; line-height: 20px; margin: 0; width: min-content">First Second Third</p></div>'
+    await rendered(html, async page => {
+      await page.evaluate(() => {
+        document.querySelector('#scroller')!.scrollTo({ behavior: 'instant', left: 0, top: 20 })
+      })
+      const findings = await audit(page, { runOnly: ['color-contrast'] })
+      expect(findings).toStrictEqual([{ id: 'color-contrast', targets: ['#under at 1.66:1'] }])
+      const restored = await page.evaluate(() => {
+        const scroller = document.querySelector('#scroller')!
+        return { left: scroller.scrollLeft, top: scroller.scrollTop, windowX: window.scrollX, windowY: window.scrollY }
+      })
+      expect(restored).toStrictEqual({ left: 0, top: 20, windowX: 0, windowY: 0 })
     })
   })
 })

@@ -151,77 +151,25 @@ function axeDom(): JSDOM {
 // multiply to, and each pair of colors the page renders under its ink above the
 // baseline, where a descender crossing an underline cannot reach. The capture
 // clips the page to the element's visible text line boxes so visible overflow
-// past the element's box stays included, captured once as drawn, once with its
-// text transparent, and once more with every faded element from it up drawn
-// opaque.
+// past the element's box stays included, stepping through scrollable containers
+// so every scrollable line is read, captured once as drawn, once with its text
+// transparent, and once more with every faded element from it up drawn opaque.
 async function groundOf(page: Page, at: number): Promise<Ground> {
   const element = page.locator(`[${GROUND}="${at}"]`)
   const scrollState = await element.evaluate(node => {
-    const scrolled = window.scrollX !== 0 || window.scrollY !== 0
-    const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
-      ancestorStyle.transform !== 'none' ||
-      ancestorStyle.rotate !== 'none' ||
-      ancestorStyle.scale !== 'none' ||
-      ancestorStyle.translate !== 'none' ||
-      ancestorStyle.filter !== 'none' ||
-      ancestorStyle.perspective !== 'none' ||
-      ancestorStyle.backdropFilter !== 'none'
-    const rect = node.getBoundingClientRect()
-    let pinned = false
-    let shifted = false
-    let outsideScrollable = false
-    let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
     const ancestors: { left: number; top: number }[] = []
     for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
-      const ancestorStyle = getComputedStyle(ancestor)
-      if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
       if (ancestor === document.documentElement || ancestor === document.body) continue
-      if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
-      if (ancestor !== node) {
-        if (blockMode === 'fixed' && fixesContaining(ancestorStyle)) blockMode = 'normal'
-        if (blockMode === 'absolute' && (ancestorStyle.position !== 'static' || fixesContaining(ancestorStyle))) {
-          blockMode = 'normal'
-        }
-      }
-      if (blockMode === 'normal') {
-        const scrollX =
-          (ancestorStyle.overflowX === 'auto' || ancestorStyle.overflowX === 'scroll') &&
-          ancestor.scrollWidth > ancestor.clientWidth
-        const scrollY =
-          (ancestorStyle.overflowY === 'auto' || ancestorStyle.overflowY === 'scroll') &&
-          ancestor.scrollHeight > ancestor.clientHeight
-        if (scrollX || scrollY) {
-          const box = ancestor.getBoundingClientRect()
-          const viewLeft = box.left + ancestor.clientLeft
-          const viewTop = box.top + ancestor.clientTop
-          const viewRight = viewLeft + ancestor.clientWidth
-          const viewBottom = viewTop + ancestor.clientHeight
-          if (
-            (scrollX && (rect.left < viewLeft || rect.right > viewRight)) ||
-            (scrollY && (rect.top < viewTop || rect.bottom > viewBottom))
-          ) {
-            outsideScrollable = true
-          }
-        }
-      }
       ancestors.push({ left: ancestor.scrollLeft, top: ancestor.scrollTop })
-      if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
-      else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
     }
-    const outsideViewport =
-      rect.left < 0 || rect.top < 0 || rect.right > window.innerWidth || rect.bottom > window.innerHeight
-    const needsScroll = outsideScrollable || (!pinned && shifted && outsideViewport)
-    const saved = { ancestors, scrolled: needsScroll, windowX: window.scrollX, windowY: window.scrollY }
-    if (needsScroll) node.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' })
-    return saved
+    return { ancestors, windowX: window.scrollX, windowY: window.scrollY }
   })
-  let bared = false
-  try {
-    const { frame, fullPage, ink, lines, opacity } = await element.evaluate(
+  const measure = () =>
+    element.evaluate(
       (node, { marker, transformable }) => {
         const style = getComputedStyle(node)
         const range = document.createRange()
-        const measure = new OffscreenCanvas(1, 1).getContext('2d')!
+        const measureContext = new OffscreenCanvas(1, 1).getContext('2d')!
         const nonBreakingSpace = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/
         const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[]): void => {
           range.setStart(text, start)
@@ -232,9 +180,21 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
         }
         const axes: Record<string, string> = { '': '0, 0, 1', x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
         const ratio = (value: string): number => Number.parseFloat(value) / (value.endsWith('%') ? 100 : 1)
-        const ownMatrix = (target: Element): DOMMatrixReadOnly | null => {
-          const { display, perspective, rotate, scale, transform, transformStyle, zoom } = getComputedStyle(target)
-          if (perspective !== 'none' || transformStyle === 'preserve-3d') return null
+        const isPlanar = (matrix: DOMMatrixReadOnly): boolean =>
+          Math.abs(matrix.m14) < 1e-6 && Math.abs(matrix.m24) < 1e-6 && matrix.m44 > 1e-6 && Number.isFinite(matrix.m44)
+        const flatten = (matrix: DOMMatrixReadOnly): DOMMatrixReadOnly => {
+          const w = matrix.m44
+          return new DOMMatrixReadOnly([
+            matrix.m11 / w,
+            matrix.m12 / w,
+            matrix.m21 / w,
+            matrix.m22 / w,
+            matrix.m41 / w,
+            matrix.m42 / w
+          ])
+        }
+        const ownMatrix = (targetStyle: CSSStyleDeclaration): DOMMatrixReadOnly => {
+          const { display, rotate, scale, transform, zoom } = targetStyle
           let matrix = new DOMMatrixReadOnly()
           const factor = ratio(zoom)
           if (factor !== 1) matrix = matrix.scale(factor, factor)
@@ -249,7 +209,6 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
             ].filter(part => part !== '')
             if (composed.length > 0) matrix = matrix.multiply(new DOMMatrixReadOnly(composed.join(' ')))
           }
-          if (matrix.m14 !== 0 || matrix.m24 !== 0 || matrix.m34 !== 0 || matrix.m44 !== 1) return null
           return matrix
         }
         const linearMatrix = (target: Element): DOMMatrixReadOnly | null => {
@@ -259,11 +218,23 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
           }
           let matrix = new DOMMatrixReadOnly()
           for (let ancestor: Element | null = target; ancestor; ancestor = ancestor.parentElement) {
-            const own = ownMatrix(ancestor)
-            if (!own) return null
-            matrix = own.multiply(matrix)
+            const ancestorStyle = getComputedStyle(ancestor)
+            if (ancestor !== target) {
+              if (ancestorStyle.perspective !== 'none') {
+                const depth = Number.parseFloat(ancestorStyle.perspective)
+                if (Number.isFinite(depth) && depth > 0) {
+                  matrix = new DOMMatrixReadOnly(`perspective(${depth}px)`).multiply(matrix)
+                } else if (Math.abs(matrix.m13) > 1e-6 || Math.abs(matrix.m23) > 1e-6 || Math.abs(matrix.m43) > 1e-6) {
+                  return null
+                }
+              }
+              if (!isPlanar(matrix)) return null
+              if (ancestorStyle.transformStyle !== 'preserve-3d') matrix = flatten(matrix)
+            }
+            matrix = ownMatrix(ancestorStyle).multiply(matrix)
+            if (!isPlanar(matrix)) return null
           }
-          return matrix
+          return flatten(matrix)
         }
         const toLineBox = (
           rect: DOMRect,
@@ -322,15 +293,15 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
         const texts = [...node.childNodes].filter(
           child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()
         )
-        measure.font = style.font
-        const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
+        measureContext.font = style.font
+        const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measureContext.measureText(
           texts[0]?.textContent ?? ''
         )
         const fontHeight = ascent + descent
         const above = fontHeight > 0 ? ascent / fontHeight : 1
         const matrix = linearMatrix(node)
         const splitWords = style.whiteSpace === 'break-spaces'
-        let rawLines: LineBox[] = texts
+        const rawLines: LineBox[] = texts
           .flatMap(text => {
             const raw = text.textContent ?? ''
             const rects: DOMRect[] = []
@@ -352,21 +323,44 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
           })
           .map(rect => toLineBox(rect, above, fontHeight, matrix))
           .filter(({ height, width }) => width > 0 && height > 0)
-        const scrolled = window.scrollX !== 0 || window.scrollY !== 0
+        const winScrolled = window.scrollX !== 0 || window.scrollY !== 0
         let alpha = 1
+        let hasScrollable = false
         let pinned = false
         let shifted = false
         let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
-        const clipTo = (box: DOMRect, clipX: boolean, clipY: boolean): void => {
-          rawLines = rawLines
-            .map(line => {
+        let tracked = rawLines.map((line, index) => ({ clippedByScroll: false, index, line }))
+        const clipBoxOf = (ancestor: Element): PixelBox => {
+          const box = ancestor.getBoundingClientRect()
+          if (
+            ancestor instanceof HTMLElement &&
+            Math.abs(box.width - ancestor.offsetWidth) < 1 &&
+            Math.abs(box.height - ancestor.offsetHeight) < 1
+          ) {
+            const left = box.left + ancestor.clientLeft
+            const top = box.top + ancestor.clientTop
+            return { bottom: top + ancestor.clientHeight, left, right: left + ancestor.clientWidth, top }
+          }
+          return { bottom: box.bottom, left: box.left, right: box.right, top: box.top }
+        }
+        const clipTo = (box: PixelBox, clipX: boolean, clipY: boolean, scrollX: boolean, scrollY: boolean): void => {
+          tracked = tracked
+            .map(entry => {
+              const { line } = entry
+              const trimmed =
+                (scrollX && (line.x < box.left - 1e-3 || line.x + line.width > box.right + 1e-3)) ||
+                (scrollY && (line.y < box.top - 1e-3 || line.y + line.height > box.bottom + 1e-3))
               const left = clipX ? Math.max(line.x, box.left) : line.x
               const top = clipY ? Math.max(line.y, box.top) : line.y
               const right = clipX ? Math.min(line.x + line.width, box.right) : line.x + line.width
               const bottom = clipY ? Math.min(line.y + line.height, box.bottom) : line.y + line.height
-              return { ...line, height: bottom - top, width: right - left, x: left, y: top }
+              return {
+                clippedByScroll: entry.clippedByScroll || trimmed,
+                index: entry.index,
+                line: { ...line, height: bottom - top, width: right - left, x: left, y: top }
+              }
             })
-            .filter(({ height, width }) => width > 0 && height > 0)
+            .filter(({ line }) => line.width > 0 && line.height > 0)
         }
         const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
           ancestorStyle.transform !== 'none' ||
@@ -381,7 +375,9 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
           const own = Number(ancestorStyle.opacity)
           alpha *= own
           if (own < 1) ancestor.setAttribute(marker, '')
-          if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
+          if (ancestorStyle.position === 'fixed' || (winScrolled && ancestorStyle.position === 'sticky')) {
+            pinned = true
+          }
           if (ancestor === document.documentElement || ancestor === document.body) continue
           if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
           if (ancestor !== node) {
@@ -393,60 +389,228 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
           if (blockMode === 'normal') {
             const clipX = ancestorStyle.overflowX !== 'visible'
             const clipY = ancestorStyle.overflowY !== 'visible'
-            if (clipX || clipY) clipTo(ancestor.getBoundingClientRect(), clipX, clipY)
+            const scrollX =
+              (ancestorStyle.overflowX === 'auto' || ancestorStyle.overflowX === 'scroll') &&
+              ancestor.scrollWidth > ancestor.clientWidth
+            const scrollY =
+              (ancestorStyle.overflowY === 'auto' || ancestorStyle.overflowY === 'scroll') &&
+              ancestor.scrollHeight > ancestor.clientHeight
+            if (scrollX || scrollY) hasScrollable = true
+            if (clipX || clipY) clipTo(clipBoxOf(ancestor), clipX, clipY, scrollX, scrollY)
           }
           if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
           else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
         }
         const useFullPage = !pinned && !shifted
-        const placed = useFullPage
-          ? rawLines.map(box => ({
-              ...box,
-              ...(box.quad
-                ? { quad: { ...box.quad, ox: box.quad.ox + window.scrollX, oy: box.quad.oy + window.scrollY } }
-                : {}),
-              x: box.x + window.scrollX,
-              y: box.y + window.scrollY
-            }))
-          : rawLines
         const { scrollHeight, scrollWidth } = document.documentElement
-        const bounds = useFullPage
-          ? { height: scrollHeight, width: scrollWidth }
-          : { height: window.innerHeight, width: window.innerWidth }
+        const frame: Frame = useFullPage
+          ? { fullPage: true, height: scrollHeight, width: scrollWidth }
+          : { fullPage: false, height: window.innerHeight, width: window.innerWidth }
+        const visible = tracked
+          .map(({ clippedByScroll, index, line }) => {
+            const placed = useFullPage
+              ? {
+                  ...line,
+                  ...(line.quad
+                    ? { quad: { ...line.quad, ox: line.quad.ox + window.scrollX, oy: line.quad.oy + window.scrollY } }
+                    : {}),
+                  x: line.x + window.scrollX,
+                  y: line.y + window.scrollY
+                }
+              : line
+            const outOfViewport =
+              !useFullPage &&
+              !pinned &&
+              (placed.x < -1e-3 ||
+                placed.y < -1e-3 ||
+                placed.x + placed.width > frame.width + 1e-3 ||
+                placed.y + placed.height > frame.height + 1e-3)
+            const left = Math.max(placed.x, 0)
+            const top = Math.max(placed.y, 0)
+            const right = Math.min(placed.x + placed.width, frame.width)
+            const bottom = Math.min(placed.y + placed.height, frame.height)
+            return {
+              clippedByScroll: clippedByScroll || outOfViewport,
+              index,
+              line: { ...placed, height: bottom - top, width: right - left, x: left, y: top }
+            }
+          })
+          .filter(({ line }) => line.width > 0 && line.height > 0)
         return {
-          frame: bounds,
-          fullPage: useFullPage,
+          canScroll: hasScrollable || (!pinned && shifted),
+          count: rawLines.length,
+          frame,
           ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
-          lines: placed,
-          opacity: alpha
+          opacity: alpha,
+          raw: rawLines.map(({ height, width, x, y }) => ({ height, width, x, y })),
+          visible
         }
       },
       { marker: UNDER, transformable: TRANSFORMABLE }
     )
-    if (lines.length === 0) return { ink, opacity, pixels: [] }
+  const scrollLineIntoView = (target: { height: number; width: number; x: number; y: number }): Promise<boolean> =>
+    element.evaluate((node, box) => {
+      const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
+        ancestorStyle.transform !== 'none' ||
+        ancestorStyle.rotate !== 'none' ||
+        ancestorStyle.scale !== 'none' ||
+        ancestorStyle.translate !== 'none' ||
+        ancestorStyle.filter !== 'none' ||
+        ancestorStyle.perspective !== 'none' ||
+        ancestorStyle.backdropFilter !== 'none'
+      const clipBoxOf = (ancestor: Element): PixelBox => {
+        const rect = ancestor.getBoundingClientRect()
+        if (
+          ancestor instanceof HTMLElement &&
+          Math.abs(rect.width - ancestor.offsetWidth) < 1 &&
+          Math.abs(rect.height - ancestor.offsetHeight) < 1
+        ) {
+          const left = rect.left + ancestor.clientLeft
+          const top = rect.top + ancestor.clientTop
+          return { bottom: top + ancestor.clientHeight, left, right: left + ancestor.clientWidth, top }
+        }
+        return { bottom: rect.bottom, left: rect.left, right: rect.right, top: rect.top }
+      }
+      let left = box.x
+      let top = box.y
+      const { height, width } = box
+      const winScrolled = window.scrollX !== 0 || window.scrollY !== 0
+      let moved = false
+      let pinned = false
+      let shifted = false
+      let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
+      const scrollAncestor = (container: Element, containerStyle: CSSStyleDeclaration): void => {
+        const scrollX =
+          (containerStyle.overflowX === 'auto' || containerStyle.overflowX === 'scroll') &&
+          container.scrollWidth > container.clientWidth
+        const scrollY =
+          (containerStyle.overflowY === 'auto' || containerStyle.overflowY === 'scroll') &&
+          container.scrollHeight > container.clientHeight
+        if (!scrollX && !scrollY) return
+        const view = clipBoxOf(container)
+        let nextLeft = container.scrollLeft
+        let nextTop = container.scrollTop
+        if (scrollX && (left < view.left || left + width > view.right)) nextLeft += left - view.left
+        if (scrollY && (top < view.top || top + height > view.bottom)) nextTop += top - view.top
+        if (nextLeft === container.scrollLeft && nextTop === container.scrollTop) return
+        const prevLeft = container.scrollLeft
+        const prevTop = container.scrollTop
+        container.scrollTo({ behavior: 'instant', left: nextLeft, top: nextTop })
+        const dx = container.scrollLeft - prevLeft
+        const dy = container.scrollTop - prevTop
+        if (dx === 0 && dy === 0) return
+        moved = true
+        left -= dx
+        top -= dy
+      }
+      for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+        const ancestorStyle = getComputedStyle(ancestor)
+        if (ancestorStyle.position === 'fixed' || (winScrolled && ancestorStyle.position === 'sticky')) pinned = true
+        if (ancestor === document.documentElement || ancestor === document.body) continue
+        if (ancestor !== node) {
+          if (blockMode === 'fixed' && fixesContaining(ancestorStyle)) blockMode = 'normal'
+          if (blockMode === 'absolute' && (ancestorStyle.position !== 'static' || fixesContaining(ancestorStyle))) {
+            blockMode = 'normal'
+          }
+        }
+        if (blockMode === 'normal') scrollAncestor(ancestor, ancestorStyle)
+        if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
+        if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
+        else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
+      }
+      if (!pinned && shifted) {
+        let nextX = window.scrollX
+        let nextY = window.scrollY
+        if (left < 0 || left + width > window.innerWidth) nextX += left
+        if (top < 0 || top + height > window.innerHeight) nextY += top
+        if (nextX !== window.scrollX || nextY !== window.scrollY) {
+          const prevX = window.scrollX
+          const prevY = window.scrollY
+          window.scrollTo({ behavior: 'instant', left: nextX, top: nextY })
+          if (window.scrollX !== prevX || window.scrollY !== prevY) moved = true
+        }
+      }
+      return moved
+    }, target)
+  let bared = false
+  let scrolled = false
+  const captureLines = async (lines: LineBox[], frame: Frame, opacity: number): Promise<[string, string][]> => {
     const minX = Math.max(0, Math.floor(Math.min(...lines.map(box => box.x))))
     const minY = Math.max(0, Math.floor(Math.min(...lines.map(box => box.y))))
     const maxX = Math.min(frame.width, Math.ceil(Math.max(...lines.map(box => box.x + box.width))))
     const maxY = Math.min(frame.height, Math.ceil(Math.max(...lines.map(box => box.y + box.height))))
     const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
-    if (clip.width <= 0 || clip.height <= 0) return { ink, opacity, pixels: [] }
-    const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
+    if (clip.width <= 0 || clip.height <= 0) return []
+    const options = { animations: 'disabled' as const, clip, fullPage: frame.fullPage, scale: 'css' as const }
     const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
     const shown = await captured()
     await setBare(page, true, [at])
     bared = true
     const bare = await captured()
-    await page.evaluate(marker => {
-      document.querySelectorAll(`[${marker}]`).forEach(faded => {
-        faded.setAttribute(marker, 'opaque')
-      })
-    }, UNDER)
-    const under = opacity < 1 ? await captured() : bare
+    let under = bare
+    if (opacity < 1) {
+      await page.evaluate(marker => {
+        document.querySelectorAll(`[${marker}]`).forEach(faded => {
+          faded.setAttribute(marker, 'opaque')
+        })
+      }, UNDER)
+      under = await captured()
+      await page.evaluate(marker => {
+        document.querySelectorAll(`[${marker}]`).forEach(faded => {
+          faded.setAttribute(marker, '')
+        })
+      }, UNDER)
+    }
     await setBare(page, false, [at])
     bared = false
     const shifted = lines.map(box => shiftLine(box, -minX, -minY))
-    const pixels = await page.evaluate(underInk, { bare, lines: shifted, shown, under })
-    return { ink, opacity, pixels }
+    return page.evaluate(underInk, { bare, lines: shifted, shown, under })
+  }
+  try {
+    let state = await measure()
+    const { ink, opacity } = state
+    if (state.count === 0) return { ink, opacity, pixels: [] }
+    if (!state.canScroll) {
+      if (state.visible.length === 0) return { ink, opacity, pixels: [] }
+      const visibleLines = state.visible.map(item => item.line)
+      const pixels = await captureLines(visibleLines, state.frame, opacity)
+      return { ink, opacity, pixels }
+    }
+    const covered = new Set<number>()
+    const allPixels = new Map<string, [string, string]>()
+    let capturedAny = false
+    const record = async (lines: LineBox[], frame: Frame): Promise<boolean> => {
+      const pixels = await captureLines(lines, frame, opacity)
+      if (pixels.length === 0) return false
+      for (const pair of pixels) allPixels.set(pair.join(), pair)
+      capturedAny = true
+      return true
+    }
+    const initial = state.visible.filter(item => !item.clippedByScroll)
+    if (initial.length > 0) {
+      for (const item of initial) covered.add(item.index)
+      const initialLines = initial.map(item => item.line)
+      if (!(await record(initialLines, state.frame))) return { ink, opacity, pixels: [] }
+    }
+    for (let index = 0; index < state.count; index++) {
+      if (covered.has(index)) continue
+      const target = state.raw[index]
+      if (!target) continue
+      const moved = await scrollLineIntoView(target)
+      if (moved) {
+        scrolled = true
+        state = await measure()
+      }
+      const batch = state.visible.filter(
+        item => !covered.has(item.index) && (!item.clippedByScroll || item.index === index)
+      )
+      covered.add(index)
+      if (batch.length === 0) continue
+      for (const item of batch) covered.add(item.index)
+      const batchLines = batch.map(item => item.line)
+      if (!(await record(batchLines, state.frame))) return { ink, opacity, pixels: [] }
+    }
+    return { ink, opacity, pixels: capturedAny ? [...allPixels.values()] : [] }
   } finally {
     if (bared) await setBare(page, false, [at])
     await page.evaluate(marker => {
@@ -454,16 +618,13 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
         faded.removeAttribute(marker)
       })
     }, UNDER)
-    if (scrollState.scrolled) {
+    if (scrolled) {
       await element.evaluate((node, saved) => {
         let index = 0
         for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
           if (ancestor === document.documentElement || ancestor === document.body) continue
           const prior = saved.ancestors[index++]
-          if (prior) {
-            ancestor.scrollLeft = prior.left
-            ancestor.scrollTop = prior.top
-          }
+          if (prior) ancestor.scrollTo({ behavior: 'instant', left: prior.left, top: prior.top })
         }
         window.scrollTo({ behavior: 'instant', left: saved.windowX, top: saved.windowY })
       }, scrollState)
@@ -711,9 +872,21 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           if (rect.width > 0 && rect.height > 0) into.push(rect)
         }
       }
-      const ownMatrix = (element: Element): DOMMatrixReadOnly | null => {
-        const { display, perspective, rotate, scale, transform, transformStyle, zoom } = getComputedStyle(element)
-        if (perspective !== 'none' || transformStyle === 'preserve-3d') return null
+      const isPlanar = (matrix: DOMMatrixReadOnly): boolean =>
+        Math.abs(matrix.m14) < 1e-6 && Math.abs(matrix.m24) < 1e-6 && matrix.m44 > 1e-6 && Number.isFinite(matrix.m44)
+      const flatten = (matrix: DOMMatrixReadOnly): DOMMatrixReadOnly => {
+        const w = matrix.m44
+        return new DOMMatrixReadOnly([
+          matrix.m11 / w,
+          matrix.m12 / w,
+          matrix.m21 / w,
+          matrix.m22 / w,
+          matrix.m41 / w,
+          matrix.m42 / w
+        ])
+      }
+      const ownMatrix = (elementStyle: CSSStyleDeclaration): DOMMatrixReadOnly => {
+        const { display, rotate, scale, transform, zoom } = elementStyle
         let matrix = new DOMMatrixReadOnly()
         const factor = ratio(zoom)
         if (factor !== 1) matrix = matrix.scale(factor, factor)
@@ -728,7 +901,6 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           ].filter(part => part !== '')
           if (composed.length > 0) matrix = matrix.multiply(new DOMMatrixReadOnly(composed.join(' ')))
         }
-        if (matrix.m14 !== 0 || matrix.m24 !== 0 || matrix.m34 !== 0 || matrix.m44 !== 1) return null
         return matrix
       }
       const linearMatrix = (element: Element): DOMMatrixReadOnly | null => {
@@ -738,11 +910,23 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         }
         let matrix = new DOMMatrixReadOnly()
         for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
-          const own = ownMatrix(ancestor)
-          if (!own) return null
-          matrix = own.multiply(matrix)
+          const ancestorStyle = getComputedStyle(ancestor)
+          if (ancestor !== element) {
+            if (ancestorStyle.perspective !== 'none') {
+              const depth = Number.parseFloat(ancestorStyle.perspective)
+              if (Number.isFinite(depth) && depth > 0) {
+                matrix = new DOMMatrixReadOnly(`perspective(${depth}px)`).multiply(matrix)
+              } else if (Math.abs(matrix.m13) > 1e-6 || Math.abs(matrix.m23) > 1e-6 || Math.abs(matrix.m43) > 1e-6) {
+                return null
+              }
+            }
+            if (!isPlanar(matrix)) return null
+            if (ancestorStyle.transformStyle !== 'preserve-3d') matrix = flatten(matrix)
+          }
+          matrix = ownMatrix(ancestorStyle).multiply(matrix)
+          if (!isPlanar(matrix)) return null
         }
-        return matrix
+        return flatten(matrix)
       }
       const toLineBox = (
         rect: DOMRect,
