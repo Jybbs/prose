@@ -19,8 +19,8 @@ changed() {
 }
 
 incomplete_reason() {
-  local dir="$stage/.git" file missing width
-  local records=() trees=(pristine)
+  local dir="$stage/.git" file missing root width
+  local records=() roots=() trees=(pristine)
   for width in $(delta_widths); do
     records+=("base-$width.ndjson")
     trees+=("base-$width")
@@ -39,11 +39,18 @@ incomplete_reason() {
     }
   done
   for file in "${trees[@]}"; do
-    [[ $(git --git-dir="$dir" cat-file -t "$(< "$dir/$file")") == tree ]] || {
+    root=$(< "$dir/$file")
+    [[ $(git --git-dir="$dir" cat-file -t "$root") == tree ]] || {
       echo "the restored stage lacks the tree named by $file"
       return
     }
+    roots+=("$root")
   done
+  git --git-dir="$dir" fsck \
+    --connectivity-only \
+    --no-dangling \
+    "${roots[@]}" > /dev/null \
+    || echo "the restored stage lacks objects referenced by its trees"
 }
 
 stale_reason() {
