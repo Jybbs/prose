@@ -44,7 +44,7 @@ before any trial or write.
 
 from argparse           import ArgumentParser
 from collections        import defaultdict
-from collections.abc    import Iterator
+from collections.abc    import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses        import dataclass, field, replace
 from datetime           import UTC, datetime, timedelta
@@ -180,6 +180,14 @@ class Pin:
         return ECOSYSTEMS.get(self.source)
 
     @property
+    def minimum_age(self) -> str:
+        """
+        Reads the tool's own release cutoff or the shared mise setting.
+        """
+        option = ("tools", self.package, "minimum_release_age")
+        return nested(option, toml(CONFIG)) or cutoff()
+
+    @property
     def reported(self) -> tuple[str, str, str]:
         """
         Keys this pin as a manager's report lists it, by its source, its
@@ -285,8 +293,7 @@ class Pin:
         if not newer:
             return []
         if self.source == "mise":
-            option = ("tools", self.package, "minimum_release_age")
-            age    = nested(option, toml(CONFIG)) or cutoff()
+            age = self.minimum_age
         else:
             age   = window(self.windowed)
             now   = datetime.now(UTC)
@@ -664,7 +671,8 @@ class Lift:
         Builds the row lifting `pins` to their newest release, giving `None`
         where they already stand at it. The pins carrying a source of their
         own agree on the version they stand at, and where a report covers
-        any of them, the reports alone give the newest release.
+        any of them, the reports give the newest release. A split tool must
+        clear the cutoff on every platform.
         """
         if any(pin.source == "action" for pin in pins):
             return cls.action(pins, name)
@@ -679,6 +687,8 @@ class Lift:
         ]
         origin, newest = max(found, key=lambda each: ordered(each[1].version))
         if ordered(newest.version) <= ordered(current):
+            return None
+        if not eligible(covered, newest.version):
             return None
 
         if covered:
@@ -850,6 +860,23 @@ def fetched(url: str) -> dict:
     return from_json(downloaded(url))
 
 
+def eligible(pins: Iterable[Pin], version: str) -> bool:
+    """
+    Checks a split tool's publication date on every backend, since mise can
+    report an upgrade for the active platform alone. A missing date leaves
+    the release ineligible.
+    """
+    tools = [pin for pin in pins if pin.source == "mise"]
+    if len(tools) < 2:
+        return True
+    now = datetime.now(UTC)
+    return all(
+        (clears := tool.released(version).cleared(tool.minimum_age)) is not None
+        and clears <= now
+        for tool in tools
+    )
+
+
 def flagged(option: str, values: set[str]) -> list[str]:
     """
     Places `option` ahead of each of `values` in sorted order, the way a
@@ -883,6 +910,11 @@ def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[L
         version = (
             max(changed, key=ordered) if changed else versions[matching[0].package]
         )
+        if changed and source == "mise":
+            if len(set(changed)) > 1 or not eligible(lift.pins, version):
+                raise SystemExit(
+                    f"{lift.name} {version} is not eligible on all platforms"
+                )
         left = frozenset(
             each.home for each in matching
             if each.home and each.upgraded
@@ -1397,16 +1429,21 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
     """
     moved = [pin for lift in lifts for pin in lift.pins]
     if tools := {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}:
+        before = read(CONFIG)
         output("mise", "upgrade", "--bump", *sorted(tools))
-        lifts = followed(
-            lifts    = lifts,
-            source   = "mise",
-            versions = {
-                pin.package: pin.written
-                for pin in mise_pins()
-                if pin.package in tools
-            }
-        )
+        try:
+            lifts = followed(
+                lifts    = lifts,
+                source   = "mise",
+                versions = {
+                    pin.package: pin.written
+                    for pin in mise_pins()
+                    if pin.package in tools
+                }
+            )
+        except SystemExit:
+            Path(CONFIG).write_text(before, encoding="utf-8")
+            raise
 
     if actions := {pin.package for pin in moved if pin.source == "action"}:
         output(

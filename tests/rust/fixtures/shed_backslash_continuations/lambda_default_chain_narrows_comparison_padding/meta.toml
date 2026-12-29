@@ -1,7 +1,7 @@
 [docs]
 previewable = false
-title       = "A Joined Chain in a Lambda Default Narrows Its Comparison Padding"
+title       = "Comparison Spacing in a Lambda Default"
 
 description = '''
-`check = lambda ready=loaded_count == 1 \` continues a comparison chain inside a lambda parameter default whose body spans multiple lines. **The backslash is removed and the join narrows the padding ahead of `==` to one space**, since the spanning expression stops at the parameter default rather than extending to the enclosing lambda.
+The default for `ready` joins two independent comparisons, `loaded_count == 1` and `errors == 0`, with `and`. **Removing the backslash brings both comparisons onto one line and leaves one space before the second `==`**, even though the lambda body spans multiple lines.
 '''

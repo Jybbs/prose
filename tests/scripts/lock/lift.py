@@ -1125,6 +1125,41 @@ def test_main_exits_2_on_a_hold_the_table_omits(
     assert "--hold names pins the table omits: nope" in printed.err
 
 
+@mark.parametrize(
+    ("later", "days"),
+    [
+        param("hk", 1, id = "hk published later"),
+        param("cargo:hk", 1, id = "cargo published later"),
+        param("cargo:hk", None, id = "unknown publication date")
+    ]
+)
+def test_of_waits_for_both_publications_of_a_split_tool(
+    days    : int | None,
+    fp      : FakeProcess,
+    later   : str,
+    lift    : ModuleType,
+    workdir : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a release available on one platform stays out of the lifts
+    until three days after its publication on the other platform.
+    """
+    workdir({".mise/config.toml": '[tools]\nhk = "2.19.0"\n"cargo:hk" = "2.19.0"\n'})
+    tools = lift.mise_pins()
+    now   = datetime.now(UTC)
+    fp.register(CUTOFF, stdout="3d")
+    for tool in tools:
+        age       = days if tool.package == later else 4
+        published = (now - timedelta(days=age)).isoformat() if age else None
+        fp.register(
+            [*REMOTE[:-1], tool.package],
+            stdout = dumps([{"version": "2.20.0", "created_at": published}])
+        )
+    earlier = next(tool for tool in tools if tool.package != later)
+
+    assert lift.Lift.of("hk", tools, lift.Reports({earlier.reported: "2.20.0"})) is None
+
+
 def test_of_lifts_every_home_of_a_row_to_its_newest_release(
     lift     : ModuleType,
     released : list[tuple]
@@ -2727,23 +2762,25 @@ def test_write_runs_only_the_relock_for_an_npm_lift(
 
 
 @mark.parametrize(
-    "upgraded_tool",
+    ("upgraded_tool", "days"),
     [
-        param("hk", id = "apple silicon upgrades hk"),
-        param("cargo:hk", id = "intel mac upgrades cargo:hk")
+        param("hk", 4, id = "apple silicon upgrades hk"),
+        param("cargo:hk", 4, id = "intel mac upgrades cargo:hk"),
+        param("hk", 1, id = "cargo still holds the version mise wrote")
     ]
 )
 def test_write_synchronizes_platform_split_mise_tools(
+    days          : int,
     fp            : FakeProcess,
     lift          : ModuleType,
-    released      : list[tuple],
     upgraded_tool : str,
     workdir       : Callable[[dict[str, str]], Path]
 ):
     """
     Pins that when `mise upgrade --bump` moves only the active declaration
     of a platform-split tool, the write rewrites the inactive declaration to
-    that same upgraded version so both homes agree afterward.
+    that same version only if both backends have cleared it. Otherwise, both
+    declarations keep their original versions.
     """
     root = workdir(
         {
@@ -2769,6 +2806,20 @@ def test_write_synchronizes_platform_split_mise_tools(
         )
 
     fp.register(["mise", "upgrade", "--bump", "cargo:hk", "hk"], callback=upgrade)
+    fp.register(CUTOFF, stdout="3d")
+    now  = datetime.now(UTC)
+    when = lambda age: (now - timedelta(days=age)).isoformat()
+    for tool in lift.mise_pins():
+        age = 5 if tool.package == upgraded_tool else days
+        fp.register(
+            [*REMOTE[:-1], tool.package],
+            stdout = dumps(
+                [
+                    {"version": "2.20.0", "created_at": when(4)},
+                    {"version": "2.19.5", "created_at": when(age)}
+                ]
+            )
+        )
     for command in [*TOOLS, SYNC]:
         fp.register(command)
 
@@ -2777,6 +2828,12 @@ def test_write_synchronizes_platform_split_mise_tools(
         lift.mise_pins(),
         lift.Reports({("mise", upgraded_tool, "2.19.0"): "2.20.0"})
     )
+    if days < 3:
+        before = config.read_text()
+        with raises(SystemExit, match="hk 2.19.5"):
+            lift.write([lifted])
+        assert config.read_text() == before
+        return
     lift.write([lifted])
 
     after = lift.mise_pins()
