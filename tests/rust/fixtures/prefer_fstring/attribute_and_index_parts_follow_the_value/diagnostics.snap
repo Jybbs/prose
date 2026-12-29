@@ -1,6 +1,7 @@
 ---
-source: crate/tests/integration.rs
-expression: render(&diagnostics)
-input_file: crate/tests/fixtures/prefer_fstring/attribute_and_index_parts_follow_the_value/input.py
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/prefer_fstring/attribute_and_index_parts_follow_the_value/input.py
 ---
-prefer-fstring@9..51
+prefer-fstring@51..72
+prefer-fstring@9..42

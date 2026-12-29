@@ -1,0 +1,7 @@
+[docs]
+previewable = true
+title       = "A Lookup Ahead of Another Value Keeps the Template as Written"
+
+description = '''
+`str.format()` evaluates every argument before it reads the first attribute or index, whereas an f-string finishes each field before it evaluates the next. In `popped`, the template runs `items.pop()` and then raises `AttributeError`, and its f-string would raise before the call. In `counted`, the lookup can run a `__getitem__` that rebinds `n`, and only the f-string would render the new value. **A template converts only where literals alone follow its first lookup**, so `popped`, `counted`, and `joined` stay as written, and `taken` converts, because its lookup comes last.
+'''

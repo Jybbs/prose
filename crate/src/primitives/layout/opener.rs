@@ -174,7 +174,7 @@ mod tests {
             target_version: Some(PythonVersion::PY310),
             ..Config::default()
         };
-        let source = parse("x = \"%s %s\" % ([a, b], c)\n");
+        let source = parse("x = \"%s %s\" % ([a, b], 1)\n");
         let rewrites = config.fstrings().forecast(&source);
         let operands = first_value(&source)
             .as_bin_op_expr()

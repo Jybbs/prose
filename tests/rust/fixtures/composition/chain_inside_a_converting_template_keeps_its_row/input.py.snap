@@ -6,5 +6,5 @@ input_file: crate/tests/fixtures/composition/chain_inside_a_converting_template_
 result = advise(
     alpha_value,
     beta_value,
-    f"{gamma.get(key).strip()}:{delta}"
+    f"{gamma.get(key).strip()}:{10000}"
 )

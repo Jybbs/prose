@@ -1,1 +1,1 @@
-rows = fetch("%s=%s" % (field.name.strip().lower(), value)).order_by(name).all()
+rows = fetch("%s=%s" % (field.name.strip().lower(), 10000)).order_by(name).all()

@@ -13,9 +13,7 @@ use lsp_types::{
 use ruff_source_file::PositionEncoding;
 
 use super::send;
-use crate::server::{
-    analysis, config_cache::ConfigCache, conversion::source_type_of, documents::DocumentStore,
-};
+use crate::server::{analysis, config_cache::ConfigCache, documents::DocumentStore};
 
 /// `notification`'s params where its method is `N`'s, and otherwise the
 /// notification handed back for the next method to read.
@@ -90,7 +88,7 @@ fn publish(
     let doc = documents.get(uri);
     let diagnostics = doc
         .map(|doc| match configs.resolve(uri, &doc.text) {
-            Ok(config) => analysis::diagnostics(&doc.text, source_type_of(uri), encoding, &config),
+            Ok(config) => analysis::diagnostics(&doc.text, uri, encoding, &config),
             Err(error) => vec![lsp_types::Diagnostic {
                 message: format!("{error:#}"),
                 severity: Some(lsp_types::DiagnosticSeverity::ERROR),

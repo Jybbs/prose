@@ -1,15 +1,15 @@
 //! Rewrites a printf-style `%` interpolation as an f-string.
 
-use std::{borrow::Cow, slice, str::FromStr};
+use std::{borrow::Cow, str::FromStr};
 
 use ruff_python_ast::{DictItem, Expr, ExprBinOp, ExprDict, Operator};
-use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString};
+use ruff_python_literal::cformat::{CFormatPart, CFormatSpec, CFormatString, CFormatType};
 use ruff_python_stdlib::identifiers::is_identifier;
 use rustc_hash::FxHashMap;
 
 use crate::{
-    primitives::effect::value_is_effectful,
     rules::prefer_fstring::{
+        FieldRead, evaluates_in_order,
         field::{Placement, field_text},
         literal::{Template, escape_braces},
         spec::suffix,
@@ -67,53 +67,66 @@ fn bind<'src>(
     match right {
         Expr::Dict(dict) if all_keyed => bind_dict(source, specs, dict),
         Expr::Tuple(tuple) if none_keyed && tuple.elts.len() == specs.len() => {
-            rendered_fields(source, &tuple.elts)
+            let values: Vec<&Expr> = tuple.elts.iter().collect();
+            let reads: Vec<FieldRead> = specs.iter().copied().enumerate().map(read).collect();
+            rendered_fields(source, &values, &reads)
         }
-        _ if none_keyed && specs.len() == 1 && right.as_literal_expr().is_some() => {
-            rendered_fields(source, slice::from_ref(right))
+        _ if none_keyed && right.is_literal_expr() => {
+            let &[spec] = specs else { return None };
+            rendered_fields(source, &[right], &[read((0, spec))])
         }
         _ => None,
     }
 }
 
 /// Binds each spec to the entry its mapping key names, `None` unless
-/// the keys and the entries pair one to one under identifier-shaped
-/// string keys. A key two specs read declines an effectful value.
+/// every entry has a distinct identifier key.
 fn bind_dict<'src>(
     source: &'src Source,
     specs: &[&CFormatSpec],
     dict: &ExprDict,
 ) -> Option<Vec<Cow<'src, str>>> {
-    let mut entries: FxHashMap<&str, &Expr> = FxHashMap::default();
-    for DictItem { key, value } in &dict.items {
+    let mut entries: FxHashMap<&str, usize> = FxHashMap::default();
+    for (index, DictItem { key, .. }) in dict.items.iter().enumerate() {
         let name = key.as_ref()?.as_string_literal_expr()?.value.to_str();
-        let reads = specs
-            .iter()
-            .filter(|spec| spec.mapping_key.as_deref() == Some(name))
-            .count();
-        if !is_identifier(name)
-            || reads == 0
-            || (reads > 1 && value_is_effectful(value))
-            || entries.insert(name, value).is_some()
-        {
+        if !is_identifier(name) || entries.insert(name, index).is_some() {
             return None;
         }
     }
-    let ordered = specs
+    let reads = specs
         .iter()
-        .map(|spec| entries.get(spec.mapping_key.as_deref()?).copied())
-        .collect::<Option<Vec<&Expr>>>()?;
-    rendered_fields(source, ordered)
+        .map(|&spec| {
+            let index = *entries.get(spec.mapping_key.as_deref()?)?;
+            Some(read((index, spec)))
+        })
+        .collect::<Option<Vec<FieldRead>>>()?;
+    let values: Vec<&Expr> = dict.items.iter().map(|item| &item.value).collect();
+    rendered_fields(source, &values, &reads)
 }
 
-/// Every value rendered as a replacement field, in the order given,
-/// `None` when any one of them cannot be carried.
-fn rendered_fields<'src, 'ast>(
+/// The read `spec` makes of the value at `index`. Every spec but a
+/// string conversion carries a format spec into its field.
+fn read((index, spec): (usize, &CFormatSpec)) -> FieldRead {
+    FieldRead {
+        accessed: false,
+        formatted: !matches!(spec.format_type, CFormatType::String(_)),
+        index,
+    }
+}
+
+/// The value each of `reads` names rendered as a replacement field,
+/// `None` when any one of them cannot be carried or the fields would not
+/// evaluate `values` as the interpolation does.
+fn rendered_fields<'src>(
     source: &'src Source,
-    values: impl IntoIterator<Item = &'ast Expr>,
+    values: &[&Expr],
+    reads: &[FieldRead],
 ) -> Option<Vec<Cow<'src, str>>> {
-    values
-        .into_iter()
-        .map(|value| field_text(source, value, Placement::Whole))
+    if !evaluates_in_order(values, reads) {
+        return None;
+    }
+    reads
+        .iter()
+        .map(|read| field_text(source, values[read.index], Placement::Whole))
         .collect()
 }

@@ -8,6 +8,6 @@ def collect(results, exc):
         {
             "faultCode": 1,
             "faultString":
-                f"{type(exc)}:{exc}"
+                f"{type(exc)}:{500}"
         }
     )

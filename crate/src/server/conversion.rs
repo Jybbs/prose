@@ -1,8 +1,10 @@
 //! Maps Prose's byte-offset model onto the protocol's line/character
 //! positions and diagnostic shape, and the protocol's document URIs
-//! onto filesystem paths.
+//! onto filesystem paths and the names their buffers read under.
 
 pub(super) use crate::file_uri::to_path;
+
+use std::path::PathBuf;
 
 use lsp_types::{
     Diagnostic as LspDiagnostic, DiagnosticSeverity, NumberOrString, Position, Range, Uri,
@@ -13,7 +15,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::{
     diagnostics::{Diagnostic, Severity},
-    source::{Refusal, Source, Target},
+    source::{BUFFER_NAME, Refusal, Source, Target},
 };
 
 /// The `code` a refused buffer's diagnostic carries.
@@ -60,10 +62,33 @@ pub(super) fn refusal_to_lsp(
     }
 }
 
+/// Returns the path the document at `uri` is classified by, its
+/// filesystem path where `uri` names a file and otherwise the decoded
+/// path of a URI naming a Python file under another scheme. The path may
+/// name nothing on disk, so it only ever labels a buffer.
+fn document_path(uri: &Uri) -> Option<PathBuf> {
+    to_path(uri).or_else(|| {
+        let decoded = uri
+            .path()
+            .as_estr()
+            .decode()
+            .into_string_lossy()
+            .into_owned();
+        Some(PathBuf::from(decoded)).filter(|path| PySourceType::try_from_path(path).is_some())
+    })
+}
+
+/// Returns the name the document at `uri` reads under, its path where it
+/// has one per [`document_path`] and the `<source>` buffer name where it
+/// has none.
+pub(super) fn name_of(uri: &Uri) -> String {
+    document_path(uri).map_or_else(|| BUFFER_NAME.to_owned(), |path| path.display().to_string())
+}
+
 /// Returns the parse mode the document at `uri` reads in, a stub for a
 /// `.pyi` path and a plain module for any other.
 pub(super) fn source_type_of(uri: &Uri) -> PySourceType {
-    to_path(uri)
+    document_path(uri)
         .and_then(PySourceType::try_from_path)
         .filter(|source_type| !source_type.is_ipynb())
         .unwrap_or_default()
@@ -99,7 +124,6 @@ fn severity_of(severity: Severity) -> DiagnosticSeverity {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::{server::uri, testing::parse};
@@ -192,11 +216,44 @@ mod tests {
     #[case::a_stub("file:///pkg/a.pyi", PySourceType::Stub)]
     #[case::a_notebook_document("file:///pkg/a.ipynb", PySourceType::Python)]
     #[case::a_scheme_naming_no_file("untitled:Untitled-1", PySourceType::Python)]
+    #[case::a_virtual_module("memfs:///pkg/a.py", PySourceType::Python)]
+    #[case::a_virtual_stub("memfs:///pkg/a.pyi", PySourceType::Stub)]
+    #[case::a_virtual_stub_with_an_encoded_dot("memfs:///pkg/a%2Epyi", PySourceType::Stub)]
+    #[case::a_virtual_notebook_cell("vscode-notebook-cell:/pkg/a.ipynb#W0", PySourceType::Python)]
     fn source_type_of_reads_the_parse_mode_off_the_path(
         #[case] document: &str,
         #[case] expected: PySourceType,
     ) {
         assert_eq!(source_type_of(&uri(document)), expected);
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::a_file_document("file:///pkg/__init__.py", "/pkg/__init__.py")]
+    #[case::a_scheme_naming_no_file("untitled:Untitled-1", "<source>")]
+    fn name_of_reads_the_document_path(#[case] document: &str, #[case] expected: &str) {
+        assert_eq!(name_of(&uri(document)), expected);
+    }
+
+    #[rstest]
+    #[case::a_virtual_path("memfs:///pkg/__init__.py", "/pkg/__init__.py")]
+    #[case::a_virtual_stub("memfs:///pkg/__init__.pyi", "/pkg/__init__.pyi")]
+    #[case::an_authority("vscode-vfs://github/pkg/__init__.py", "/pkg/__init__.py")]
+    #[case::a_query("git:/pkg/__init__.py?ref=main", "/pkg/__init__.py")]
+    #[case::an_encoded_space("memfs:///my%20pkg/__init__.py", "/my pkg/__init__.py")]
+    #[case::an_encoded_file_name("memfs:///pkg/%5F%5Finit__%2Epy", "/pkg/__init__.py")]
+    #[case::an_encoded_separator("memfs:///pkg%2F__init__.py", "/pkg/__init__.py")]
+    #[case::a_non_utf8_directory("memfs:///%FF/__init__.py", "/\u{fffd}/__init__.py")]
+    #[case::an_archive_member(
+        "jar:file:///lib.jar!/pkg/__init__.py",
+        "file:///lib.jar!/pkg/__init__.py"
+    )]
+    #[case::an_unsaved_file("untitled:/pkg/__init__.py", "/pkg/__init__.py")]
+    #[case::an_unsaved_buffer("untitled:Untitled-1", "<source>")]
+    #[case::an_empty_path("memfs://host", "<source>")]
+    fn name_of_reads_a_virtual_document_path(#[case] document: &str, #[case] expected: &str) {
+        assert_eq!(name_of(&uri(document)), expected);
+        assert!(to_path(&uri(document)).is_none());
     }
 
     #[test]

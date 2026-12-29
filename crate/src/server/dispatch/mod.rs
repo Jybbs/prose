@@ -225,13 +225,13 @@ mod tests {
         response
     }
 
-    /// The formatting request every formatting test sends.
-    fn formatting_message() -> Message {
+    /// A formatting request for the document at `uri`.
+    fn formatting_message(uri: Uri) -> Message {
         req(
             2,
             Formatting::METHOD,
             DocumentFormattingParams {
-                text_document: TextDocumentIdentifier { uri: uri() },
+                text_document: TextDocumentIdentifier { uri },
                 options: FormattingOptions::default(),
                 work_done_progress_params: WorkDoneProgressParams::default(),
             },
@@ -289,13 +289,17 @@ mod tests {
     }
 
     fn did_open(client: &Connection, text: &str) {
+        did_open_at(client, uri(), text);
+    }
+
+    fn did_open_at(client: &Connection, uri: Uri, text: &str) {
         client
             .sender
             .send(note(
                 DidOpenTextDocument::METHOD,
                 DidOpenTextDocumentParams {
                     text_document: TextDocumentItem {
-                        uri: uri(),
+                        uri,
                         language_id: "python".to_owned(),
                         version: 1,
                         text: text.to_owned(),
@@ -305,10 +309,10 @@ mod tests {
             .expect("send didOpen");
     }
 
-    fn formatting_request(client: &Connection) -> Vec<TextEdit> {
+    fn formatting_request(client: &Connection, uri: Uri) -> Vec<TextEdit> {
         client
             .sender
-            .send(formatting_message())
+            .send(formatting_message(uri))
             .expect("send formatting");
         let response = response(client);
         serde_json::from_value::<Option<Vec<TextEdit>>>(
@@ -464,7 +468,7 @@ mod tests {
         let (client, handle, _) = boot();
         client
             .sender
-            .send(formatting_message())
+            .send(formatting_message(uri()))
             .expect("send formatting");
         let response = response(&client);
         assert_matches!(response.response_result, Ok(Value::Null));
@@ -478,7 +482,7 @@ mod tests {
         let (client, handle, _) = boot();
         did_open(&client, source);
         let _ = published(&client);
-        let edits = formatting_request(&client);
+        let edits = formatting_request(&client, uri());
         match expected {
             None => assert!(edits.is_empty(), "formatted buffer needs no edits"),
             Some(needle) => {
@@ -648,6 +652,49 @@ mod tests {
             response.response_result.expect_err("error").code,
             ErrorCode::MethodNotFound as i32
         );
+        teardown(&client, handle);
+    }
+
+    /// Opens a package `__init__`, a module, and an unsaved buffer over
+    /// one text, then a second scheme naming the same path over another.
+    #[rstest]
+    #[case::a_module_file("memfs:///pkg/__init__.py", "memfs:///pkg/module.py")]
+    #[case::a_stub_file("memfs:///pkg/__init__.pyi", "memfs:///pkg/module.pyi")]
+    #[case::an_encoded_path("memfs:///my%20pkg/__init__%2Epy", "memfs:///my%20pkg/module%2Epy")]
+    fn virtual_documents_format_under_their_own_paths(#[case] package: &str, #[case] module: &str) {
+        let export = "from .api import Widget\n\nvalue = 1\n";
+        let elsewhere = package.replace("memfs:", "vscode-vfs:");
+        let (client, handle, _) = boot();
+        let open = |document: &str, text: &str| {
+            did_open_at(&client, server::uri(document), text);
+            let params = published(&client);
+            assert_eq!(params.uri, server::uri(document));
+            let slug = Some(lsp_types::NumberOrString::String(
+                "prune-inert-imports".to_owned(),
+            ));
+            params
+                .diagnostics
+                .into_iter()
+                .filter(|diagnostic| diagnostic.code == slug)
+                .map(|diagnostic| diagnostic.severity)
+                .collect::<Vec<_>>()
+        };
+        let formatted = |document: &str| formatting_request(&client, server::uri(document));
+        let warned = vec![Some(lsp_types::DiagnosticSeverity::WARNING)];
+
+        assert_eq!(open(package, export), warned);
+        assert_ne!(open(module, export), warned);
+        assert_ne!(open("untitled:Untitled-1", export), warned);
+        assert!(open(&elsewhere, "value = 2\n").is_empty());
+
+        assert!(formatted(package).is_empty());
+        assert!(formatted(&elsewhere).is_empty());
+        for document in [module, "untitled:Untitled-1"] {
+            assert_matches!(
+                formatted(document).as_slice(),
+                [edit] if edit.new_text == "value = 1\n"
+            );
+        }
         teardown(&client, handle);
     }
 

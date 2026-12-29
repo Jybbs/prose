@@ -16,7 +16,7 @@ pub(super) fn edits_for(source: &Source, expr: &Expr, plan: &Plan) -> Option<Vec
     let edits = match plan {
         Plan::Collapse { ctor, iter } => wrapping_edits(
             expr,
-            iter.range(),
+            collapsed_range(iter),
             padded(source, expr.start(), format!("{}(", ctor.as_str())),
             ")".to_owned(),
         ),
@@ -37,6 +37,17 @@ pub(super) fn edits_for(source: &Source, expr: &Expr, plan: &Plan) -> Option<Vec
                 .is_empty()
         })
         .then_some(edits)
+}
+
+/// The text of `iter` a collapsed call carries between its parentheses,
+/// which stand in for a generator's own pair.
+fn collapsed_range(iter: &Expr) -> TextRange {
+    if iter.is_generator_expr() {
+        let width = delimiter(iter);
+        TextRange::new(iter.start() + width, iter.end() - width)
+    } else {
+        iter.range()
+    }
 }
 
 /// The byte width of the delimiter opening and closing `inner`, `0` for

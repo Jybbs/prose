@@ -1,0 +1,6 @@
+---
+source: crate/../tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/prefer_fstring/a_lookup_ahead_of_another_value_holds/input.py
+---
+prefer-fstring@151..185
