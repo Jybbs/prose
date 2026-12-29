@@ -17,10 +17,12 @@ A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
 and so do the `ruff_*` crates with the `ruff` tool and the release
 `[package.metadata.ruff]` names. The reports of mise, Cargo, uv, and bun
-give the newest release of the pins they cover, and a registry gives it
-for every other pin. A release any of these cooldowns holds back stays out
-of the newest release a row lifts to, so no row or write takes one until
-it clears.
+give the newest release of the pins they cover, and a registry gives it for
+every other pin. A release any of these cooldowns holds back stays out of
+the newest release a row lifts to, so no row or write takes one until it
+clears. For a tool with separate platform declarations, the newest common
+release must clear every backend's window. The held table gives the last
+clearance time, or leaves it blank if any date is unknown.
 
 `--try` lifts every pin in a scratch clone carrying the checkout's
 uncommitted and untracked files and runs `mise ci` there, logging each
@@ -32,14 +34,15 @@ left to hold back, ends the trial with a report that the failure remains
 with every major lift held back. Where holding back two or more major lifts
 passes, it retries with each one held back in turn and stops at the first
 that passes, keeping every major lift held back where none does. `--write`
-moves each tool through `mise upgrade --bump`, each site package through
-`bun update --latest`, and each action not written through a YAML anchor
-through `pinact`, each under its own release window, then writes every other
-pin into its homes, locks and installs each tool a lifted mise pin names,
-moves each lifted package in its manager's lockfile, and runs `mise relock`,
-taking the holds the trial settles on when `--try` is given too. `--hold
-<pin>` leaves a pin where it stands, and a name the table omits exits 2
-before any trial or write.
+moves tools through `mise upgrade --bump`, each site package through `bun
+update --latest`, and each action not written through a YAML anchor through
+`pinact`, each under its own release window. Where a split tool needs an
+earlier common release, the write pins it directly on every platform. It
+writes the remaining pins, locks and installs the lifted tools, moves each
+lifted package in its manager's lockfile, and runs `mise relock`, taking the
+holds the trial settles on when `--try` is given too. `--hold <pin>` leaves
+a pin where it stands, and a name the table omits exits 2 before any trial
+or write.
 """
 
 from argparse           import ArgumentParser
@@ -72,7 +75,6 @@ from typing         import TextIO
 from urllib.parse   import quote
 from urllib.request import Request, urlopen
 
-AGE          = "24h"
 AGENT        = "prose lock:lift (https://github.com/Jybbs/prose)"
 CARGO_REPORT = ("cargo", "update", "--dry-run", "--verbose")
 CONFIG       = ".mise/config.toml"
@@ -688,13 +690,26 @@ class Lift:
         origin, newest = max(found, key=lambda each: ordered(each[1].version))
         if ordered(newest.version) <= ordered(current):
             return None
-        if not eligible(covered, newest.version):
-            return None
 
-        if covered:
+        left = frozenset()
+        if tools := split_tools(covered):
+            ceiling      = ordered(newest.version)
+            available, _ = platform_releases(tools)
+            version      = max(
+                (each for each in available if ordered(each) <= ceiling),
+                default = None,
+                key     = ordered
+            )
+            if not version:
+                return None
+            if version != newest.version:
+                left = frozenset(tool.home for tool in tools if tool.home)
+            newest = available[version]
+        elif covered:
             newest = origin.released(newest.version)
         return cls(
             current   = current,
+            left      = left,
             name      = name,
             newest    = newest.version,
             pins      = tuple(pins),
@@ -830,15 +845,19 @@ def window(source: str) -> str:
 @cache
 def cutoff() -> str:
     """
-    Reads the `minimum_release_age` mise's settings name, or mise's own
-    `24h` default where no setting names one.
+    Reads mise's effective release window, falling back to the project's
+    setting if the command fails or prints no value.
     """
     read = run(
         ["mise", "settings", "get", "minimum_release_age"],
         capture_output = True,
         text           = True
     )
-    return read.stdout.strip() if read.returncode == 0 else AGE
+    if read.returncode == 0 and read.stdout.strip():
+        return read.stdout.strip()
+    if age := nested(("settings", "minimum_release_age"), toml(CONFIG)):
+        return age
+    raise SystemExit("cannot determine mise's minimum_release_age")
 
 
 def downloaded(url: str) -> bytes:
@@ -860,21 +879,44 @@ def fetched(url: str) -> dict:
     return from_json(downloaded(url))
 
 
-def eligible(pins: Iterable[Pin], version: str) -> bool:
+def split_tools(pins: Iterable[Pin]) -> tuple[Pin, ...]:
     """
-    Checks a split tool's publication date on every backend, since mise can
-    report an upgrade for the active platform alone. A missing date leaves
-    the release ineligible.
+    Returns the mise declarations of a tool split across platforms.
     """
-    tools = [pin for pin in pins if pin.source == "mise"]
-    if len(tools) < 2:
-        return True
-    now = datetime.now(UTC)
-    return all(
-        (clears := tool.released(version).cleared(tool.minimum_age)) is not None
-        and clears <= now
-        for tool in tools
-    )
+    tools = tuple(pin for pin in pins if pin.source == "mise")
+    return tools if len(tools) > 1 else ()
+
+
+@cache
+def platform_releases(tools: tuple[Pin, ...]) -> tuple[dict[str, Release], list[Held]]:
+    """
+    Separates a split tool's available releases from those still waiting
+    for a backend. Both the publication and the end of the cooldown use the
+    latest date across platforms. A missing date keeps the release on hold
+    indefinitely.
+    """
+    listings = defaultdict(dict)
+    for tool in tools:
+        age = tool.minimum_age
+        for release in tool.releases():
+            listings[release.version][tool] = release, release.cleared(age)
+    first     = tools[0]
+    current   = ordered(first.written)
+    available = {}
+    held      = []
+    now       = datetime.now(UTC)
+    for version, backends in listings.items():
+        key = ordered(version)
+        if key <= current or (key.is_prerelease and not current.is_prerelease):
+            continue
+        dates  = [date for _, date in backends.values() if date is not None]
+        clears = max(dates) if len(dates) == len(tools) else None
+        if clears is None or clears > now:
+            held.append(Held(clears, first.name, version))
+        else:
+            published = max(release.published for release, _ in backends.values())
+            available[version] = Release(version, published)
+    return available, held
 
 
 def flagged(option: str, values: set[str]) -> list[str]:
@@ -911,7 +953,11 @@ def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[L
             max(changed, key=ordered) if changed else versions[matching[0].package]
         )
         if changed and source == "mise":
-            if len(set(changed)) > 1 or not eligible(lift.pins, version):
+            tools = split_tools(lift.pins)
+            if (
+                len(set(changed)) > 1
+                or (tools and version not in platform_releases(tools)[0])
+            ):
                 raise SystemExit(
                     f"{lift.name} {version} is not eligible on all platforms"
                 )
@@ -1293,7 +1339,8 @@ def table() -> tuple[list[Lift], list[Held]]:
     by name, each carrying the open Dependabot alerts its lift clears,
     beside each newer release a cooldown holds back from a tool, a crate, a
     docs-site package, or a crate package, sorted by name and version, one
-    entry per row and release at the earliest time any of its pins clears.
+    entry per row and release. Split tools wait for every platform, while
+    other rows give the earliest time any of their pins clears.
     """
     found   = pins()
     reports = Reports.read(sorted({pin.script for pin in found} - {None}))
@@ -1301,12 +1348,20 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.windowed in {
-        "action", "bun", "cargo", "mise", "uv"
-    }}
+    split = {
+        name: tools for name, group in grouped.items() if (tools := split_tools(group))
+    }
+    cooled = {pin.reported: pin for pin in found
+        if not (pin.source == "mise" and pin.name in split)
+        if pin.windowed in {
+            "action", "bun", "cargo", "mise", "uv"
+        }}
     with ThreadPoolExecutor() as pool:
-        newer = pool.map(lambda pin: pin.held(reports), cooled.values())
-        held  = sorted(
+        newer = chain(
+            pool.map(lambda pin: pin.held(reports), cooled.values()),
+            pool.map(lambda tools: platform_releases(tools)[1], split.values())
+        )
+        held = sorted(
             {
                 (each.name, each.version): each
                 for each in sorted(
@@ -1428,10 +1483,15 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
     and a site package's manifest keeps its own layout.
     """
     moved = [pin for lift in lifts for pin in lift.pins]
-    if tools := {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}:
-        before = read(CONFIG)
-        output("mise", "upgrade", "--bump", *sorted(tools))
+    tools = {
+        pin.package for lift in lifts for pin in lift.pins
+        if pin.source == "mise" and pin.upgraded and pin.home not in lift.left
+    }
+    if tools:
+        files = (Path(CONFIG), Path(".mise/mise.lock"))
+        saved = {path: path.read_bytes() for path in files if path.exists()}
         try:
+            output("mise", "upgrade", "--bump", *sorted(tools))
             lifts = followed(
                 lifts    = lifts,
                 source   = "mise",
@@ -1441,8 +1501,9 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
                     if pin.package in tools
                 }
             )
-        except SystemExit:
-            Path(CONFIG).write_text(before, encoding="utf-8")
+        except (Exception, SystemExit):
+            for path, contents in saved.items():
+                path.write_bytes(contents)
             raise
 
     if actions := {pin.package for pin in moved if pin.source == "action"}:
