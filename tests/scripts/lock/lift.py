@@ -2724,3 +2724,64 @@ def test_write_runs_only_the_relock_for_an_npm_lift(
     )
 
     assert [list(call) for call in fp.calls] == [BUN, SYNC]
+
+
+@mark.parametrize(
+    "upgraded_tool",
+    [
+        param("hk", id = "apple silicon upgrades hk"),
+        param("cargo:hk", id = "intel mac upgrades cargo:hk")
+    ]
+)
+def test_write_synchronizes_platform_split_mise_tools(
+    fp            : FakeProcess,
+    lift          : ModuleType,
+    released      : list[tuple],
+    upgraded_tool : str,
+    workdir       : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that when `mise upgrade --bump` moves only the active declaration
+    of a platform-split tool, the write rewrites the inactive declaration to
+    that same upgraded version so both homes agree afterward.
+    """
+    root = workdir(
+        {
+            ".mise/config.toml": (
+                "[tools]\n"
+                '"cargo:hk" = { version = "2.19.0", os = ["macos/x64"] }\n'
+                'hk         = { version = "2.19.0", '
+                'os = ["linux", "macos/arm64", "windows"] }\n'
+            )
+        }
+    )
+    config = root / ".mise/config.toml"
+
+    def upgrade(_: object):
+        """
+        Rewrites only the active declaration of `hk` to `"2.19.5"`, leaving
+        the other platform's declaration at `"2.19.0"`.
+        """
+        home = lift.Home(".mise/config.toml", keys=("tools", upgraded_tool))
+        config.write_text(
+            home.rewrite("2.19.5", "2.19.0", config.read_text()),
+            encoding = "utf-8"
+        )
+
+    fp.register(["mise", "upgrade", "--bump", "cargo:hk", "hk"], callback=upgrade)
+    for command in [*TOOLS, SYNC]:
+        fp.register(command)
+
+    lifted = lift.Lift.of(
+        "hk",
+        lift.mise_pins(),
+        lift.Reports({("mise", upgraded_tool, "2.19.0"): "2.20.0"})
+    )
+    lift.write([lifted])
+
+    after = lift.mise_pins()
+    assert lift.agreed("hk", after) == "2.19.5"
+    assert {each.package: each.written for each in after} == {
+        "cargo:hk" : "2.19.5",
+        "hk"       : "2.19.5"
+    }

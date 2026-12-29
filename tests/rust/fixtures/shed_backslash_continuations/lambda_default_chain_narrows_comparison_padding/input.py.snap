@@ -1,0 +1,9 @@
+---
+source: tests/rust/integration.rs
+expression: snapshot
+input_file: tests/rust/fixtures/shed_backslash_continuations/lambda_default_chain_narrows_comparison_padding/input.py
+---
+check = lambda ready=loaded_count == 1 and errors == 0: (
+    ready,
+    flag
+)

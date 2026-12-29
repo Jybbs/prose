@@ -66,14 +66,16 @@ pub(super) fn wrap_edits(
     splice_preserves_tree(source, wrapped, &candidate).then_some((wrapped, edits))
 }
 
-/// The range of the outermost expression spanning `span`, `None` where
-/// no expression spans it.
+/// The range of the outermost contiguous expression spanning `span`,
+/// stopping at the first non-expression ancestor, or `None` where no
+/// expression spans it.
 fn spanning_expression(source: &Source, span: TextRange) -> Option<TextRange> {
     let root = AnyNodeRef::from(source.ast());
     let node = covering_node(root, span)
         .ancestors()
-        .rev()
-        .find(|&node| node.is_expression())?;
+        .skip_while(|node| !node.is_expression())
+        .take_while(|node| node.is_expression())
+        .last()?;
     Some(node.range())
 }
 

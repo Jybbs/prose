@@ -546,17 +546,19 @@ class Lift:
     published : datetime | None
     targets   : dict[str, str]
     alerts    : tuple[int, ...] = ()
+    left      : frozenset[Home] = frozenset()
 
     @property
     def edits(self) -> set[tuple[Home, str, str]]:
         """
         Lists each home this row moves beside the text its written version
-        becomes and that version.
+        becomes and that version, including any upgraded home its command
+        left behind for another platform.
         """
         return {
             (pin.home, self.targets[pin.written], pin.written)
             for pin in self.pins
-            if pin.home and not pin.upgraded
+            if pin.home and (not pin.upgraded or pin.home in self.left)
         }
 
     @property
@@ -639,13 +641,18 @@ class Lift:
         )
         return replace(self, alerts=cleared)
 
-    def moved_to(self, version: str) -> "Lift":
+    def moved_to(
+        self,
+        version : str,
+        left    : frozenset[Home] = frozenset()
+    ) -> "Lift":
         """
         Builds this row with every home of its pins moving to `version`, as
-        each home writes it.
+        each home writes it, keeping each of `left` in its edits.
         """
         return replace(
             self,
+            left    = self.left | left,
             targets = {
                 pin.written: pin.home.shown(version) for pin in self.pins if pin.home
             }
@@ -854,23 +861,35 @@ def flagged(option: str, values: set[str]) -> list[str]:
 def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[Lift]:
     """
     Moves each of `lifts` holding a pin of `source` whose package `versions`
-    names to that version, so every home of the row follows the version the
-    command of that source wrote.
+    names to that version, so every home of the row follows the version
+    the command of that source wrote. Where a row carries several homes of
+    `source`, as platform-split mise tools do, the version that moved leads
+    and any home the command left at its old version stays for the lift
+    to write.
     """
-    return [
-        lift.moved_to(versions[pin.package])
-        if (
-            pin := next(
-                (
-                    each for each in lift.pins
-                    if each.source == source and each.package in versions
-                ),
-                None
-            )
+    updated = []
+    for lift in lifts:
+        matching = [
+            each for each in lift.pins
+            if each.source == source and each.package in versions
+        ]
+        if not matching:
+            updated.append(lift)
+            continue
+        changed = [
+            versions[each.package] for each in matching
+            if versions[each.package] != each.written
+        ]
+        version = (
+            max(changed, key=ordered) if changed else versions[matching[0].package]
         )
-        else lift
-        for lift in lifts
-    ]
+        left = frozenset(
+            each.home for each in matching
+            if each.home and each.upgraded
+            if versions[each.package] == each.written != version
+        )
+        updated.append(lift.moved_to(version, left))
+    return updated
 
 
 def index(crate: str) -> str:
