@@ -33,7 +33,22 @@ interface GroundProbe {
   reach: LineBox
 }
 
-type LineBox = Pick<DOMRectReadOnly, 'height' | 'width' | 'x' | 'y'>
+interface LineBox {
+  height: number
+  quad?: LineQuad
+  width: number
+  x: number
+  y: number
+}
+
+interface LineQuad {
+  ox: number
+  oy: number
+  ux: number
+  uy: number
+  vx: number
+  vy: number
+}
 
 type PixelBox = Record<'bottom' | 'left' | 'right' | 'top', number>
 
@@ -141,61 +156,8 @@ function axeDom(): JSDOM {
 // opaque.
 async function groundOf(page: Page, at: number): Promise<Ground> {
   const element = page.locator(`[${GROUND}="${at}"]`)
-  const needsScroll = await element.evaluate(node => {
+  const scrollState = await element.evaluate(node => {
     const scrolled = window.scrollX !== 0 || window.scrollY !== 0
-    let pinned = false
-    let shifted = false
-    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
-      const { position } = getComputedStyle(ancestor)
-      if (position === 'fixed' || (scrolled && position === 'sticky')) pinned = true
-      if (ancestor === document.documentElement || ancestor === document.body) continue
-      if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
-    }
-    return !pinned && shifted
-  })
-  if (needsScroll) await element.scrollIntoViewIfNeeded()
-  const { frame, fullPage, ink, lines, opacity } = await element.evaluate((node, marker) => {
-    const style = getComputedStyle(node)
-    const range = document.createRange()
-    const measure = new OffscreenCanvas(1, 1).getContext('2d')!
-    const texts = [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
-    measure.font = style.font
-    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
-      texts[0]?.textContent ?? ''
-    )
-    const above = ascent + descent > 0 ? ascent / (ascent + descent) : 1
-    let rawLines = texts
-      .flatMap(text => {
-        const raw = text.textContent ?? ''
-        const start = raw.search(/[^ \t\r\n\f]/)
-        if (start === -1) return []
-        const end = raw.replace(/[ \t\r\n\f]+$/, '').length
-        range.setStart(text, start)
-        range.setEnd(text, end)
-        return [...range.getClientRects()].map(({ height, width, x, y }) => ({
-          height: height * above,
-          width,
-          x,
-          y
-        }))
-      })
-      .filter(({ height, width }) => width > 0 && height > 0)
-    const scrolled = window.scrollX !== 0 || window.scrollY !== 0
-    let alpha = 1
-    let pinned = false
-    let shifted = false
-    let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
-    const clipTo = (box: DOMRect, clipX: boolean, clipY: boolean): void => {
-      rawLines = rawLines
-        .map(line => {
-          const left = clipX ? Math.max(line.x, box.left) : line.x
-          const top = clipY ? Math.max(line.y, box.top) : line.y
-          const right = clipX ? Math.min(line.x + line.width, box.right) : line.x + line.width
-          const bottom = clipY ? Math.min(line.y + line.height, box.bottom) : line.y + line.height
-          return { height: bottom - top, width: right - left, x: left, y: top }
-        })
-        .filter(({ height, width }) => width > 0 && height > 0)
-    }
     const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
       ancestorStyle.transform !== 'none' ||
       ancestorStyle.rotate !== 'none' ||
@@ -204,11 +166,14 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
       ancestorStyle.filter !== 'none' ||
       ancestorStyle.perspective !== 'none' ||
       ancestorStyle.backdropFilter !== 'none'
+    const rect = node.getBoundingClientRect()
+    let pinned = false
+    let shifted = false
+    let outsideScrollable = false
+    let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
+    const ancestors: { left: number; top: number }[] = []
     for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
       const ancestorStyle = getComputedStyle(ancestor)
-      const own = Number(ancestorStyle.opacity)
-      alpha *= own
-      if (own < 1) ancestor.setAttribute(marker, '')
       if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
       if (ancestor === document.documentElement || ancestor === document.body) continue
       if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
@@ -219,31 +184,245 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
         }
       }
       if (blockMode === 'normal') {
-        const clipX = ancestorStyle.overflowX !== 'visible'
-        const clipY = ancestorStyle.overflowY !== 'visible'
-        if (clipX || clipY) clipTo(ancestor.getBoundingClientRect(), clipX, clipY)
+        const scrollX =
+          (ancestorStyle.overflowX === 'auto' || ancestorStyle.overflowX === 'scroll') &&
+          ancestor.scrollWidth > ancestor.clientWidth
+        const scrollY =
+          (ancestorStyle.overflowY === 'auto' || ancestorStyle.overflowY === 'scroll') &&
+          ancestor.scrollHeight > ancestor.clientHeight
+        if (scrollX || scrollY) {
+          const box = ancestor.getBoundingClientRect()
+          const viewLeft = box.left + ancestor.clientLeft
+          const viewTop = box.top + ancestor.clientTop
+          const viewRight = viewLeft + ancestor.clientWidth
+          const viewBottom = viewTop + ancestor.clientHeight
+          if (
+            (scrollX && (rect.left < viewLeft || rect.right > viewRight)) ||
+            (scrollY && (rect.top < viewTop || rect.bottom > viewBottom))
+          ) {
+            outsideScrollable = true
+          }
+        }
       }
+      ancestors.push({ left: ancestor.scrollLeft, top: ancestor.scrollTop })
       if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
       else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
     }
-    const useFullPage = !pinned && !shifted
-    const placed = useFullPage
-      ? rawLines.map(box => ({ ...box, x: box.x + window.scrollX, y: box.y + window.scrollY }))
-      : rawLines
-    const { scrollHeight, scrollWidth } = document.documentElement
-    const bounds = useFullPage
-      ? { height: scrollHeight, width: scrollWidth }
-      : { height: window.innerHeight, width: window.innerWidth }
-    return {
-      frame: bounds,
-      fullPage: useFullPage,
-      ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
-      lines: placed,
-      opacity: alpha
-    }
-  }, UNDER)
+    const outsideViewport =
+      rect.left < 0 || rect.top < 0 || rect.right > window.innerWidth || rect.bottom > window.innerHeight
+    const needsScroll = outsideScrollable || (!pinned && shifted && outsideViewport)
+    const saved = { ancestors, scrolled: needsScroll, windowX: window.scrollX, windowY: window.scrollY }
+    if (needsScroll) node.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' })
+    return saved
+  })
   let bared = false
   try {
+    const { frame, fullPage, ink, lines, opacity } = await element.evaluate(
+      (node, { marker, transformable }) => {
+        const style = getComputedStyle(node)
+        const range = document.createRange()
+        const measure = new OffscreenCanvas(1, 1).getContext('2d')!
+        const nonBreakingSpace = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/
+        const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[]): void => {
+          range.setStart(text, start)
+          range.setEnd(text, end)
+          for (const rect of range.getClientRects()) {
+            if (rect.width > 0 && rect.height > 0) into.push(rect)
+          }
+        }
+        const axes: Record<string, string> = { '': '0, 0, 1', x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
+        const ratio = (value: string): number => Number.parseFloat(value) / (value.endsWith('%') ? 100 : 1)
+        const ownMatrix = (target: Element): DOMMatrixReadOnly | null => {
+          const { display, perspective, rotate, scale, transform, transformStyle, zoom } = getComputedStyle(target)
+          if (perspective !== 'none' || transformStyle === 'preserve-3d') return null
+          let matrix = new DOMMatrixReadOnly()
+          const factor = ratio(zoom)
+          if (factor !== 1) matrix = matrix.scale(factor, factor)
+          if (transformable.includes(display)) {
+            const turn = rotate.split(' ')
+            const angle = turn.pop()
+            const [x = '1', y = x, z = '1'] = scale.split(' ')
+            const composed = [
+              rotate === 'none' ? '' : `rotate3d(${axes[turn.join()] ?? turn.join(', ')}, ${angle})`,
+              scale === 'none' ? '' : `scale3d(${[x, y, z].map(ratio).join(', ')})`,
+              transform === 'none' ? '' : transform
+            ].filter(part => part !== '')
+            if (composed.length > 0) matrix = matrix.multiply(new DOMMatrixReadOnly(composed.join(' ')))
+          }
+          if (matrix.m14 !== 0 || matrix.m24 !== 0 || matrix.m34 !== 0 || matrix.m44 !== 1) return null
+          return matrix
+        }
+        const linearMatrix = (target: Element): DOMMatrixReadOnly | null => {
+          if (target instanceof SVGGraphicsElement) {
+            const ctm = target.getScreenCTM()
+            return ctm ? DOMMatrixReadOnly.fromMatrix(ctm) : null
+          }
+          let matrix = new DOMMatrixReadOnly()
+          for (let ancestor: Element | null = target; ancestor; ancestor = ancestor.parentElement) {
+            const own = ownMatrix(ancestor)
+            if (!own) return null
+            matrix = own.multiply(matrix)
+          }
+          return matrix
+        }
+        const toLineBox = (
+          rect: DOMRect,
+          above: number,
+          fontHeight: number,
+          matrix: DOMMatrixReadOnly | null
+        ): LineBox => {
+          if (!matrix) return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+          const { m11: a, m12: b, m21: c, m22: d } = matrix
+          const area = a * d - b * c
+          const axisAligned = Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6 && d > 0
+          if (axisAligned || Math.abs(area) < 1e-6) {
+            return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+          }
+          const absA = Math.abs(a)
+          const absB = Math.abs(b)
+          const absC = Math.abs(c)
+          const absD = Math.abs(d)
+          const det = absA * absD - absB * absC
+          const scale = absA * absD + absB * absC
+          let localW: number
+          let localH: number
+          if (Math.abs(det) > 1e-3 * scale) {
+            localW = (absD * rect.width - absC * rect.height) / det
+            localH = (absA * rect.height - absB * rect.width) / det
+          } else {
+            const maxH = Math.min(absC > 0 ? rect.width / absC : Infinity, absD > 0 ? rect.height / absD : Infinity)
+            localH = fontHeight > 0 ? Math.min(fontHeight, maxH) : maxH / 2
+            const wFromX = absA > 1e-6 ? (rect.width - absC * localH) / absA : 0
+            const wFromY = absB > 1e-6 ? (rect.height - absD * localH) / absB : 0
+            localW = absA >= absB ? wFromX : wFromY
+          }
+          if (!(localW > 0 && localH > 0)) {
+            return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+          }
+          const cx = rect.x + rect.width / 2
+          const cy = rect.y + rect.height / 2
+          const ox = cx - 0.5 * (a * localW + c * localH)
+          const oy = cy - 0.5 * (b * localW + d * localH)
+          const ux = a * localW
+          const uy = b * localW
+          const vx = c * localH * above
+          const vy = d * localH * above
+          const xs = [ox, ox + ux, ox + vx, ox + ux + vx]
+          const ys = [oy, oy + uy, oy + vy, oy + uy + vy]
+          const minX = Math.min(...xs)
+          const minY = Math.min(...ys)
+          return {
+            height: Math.max(...ys) - minY,
+            quad: { ox, oy, ux, uy, vx, vy },
+            width: Math.max(...xs) - minX,
+            x: minX,
+            y: minY
+          }
+        }
+        const texts = [...node.childNodes].filter(
+          child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()
+        )
+        measure.font = style.font
+        const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
+          texts[0]?.textContent ?? ''
+        )
+        const fontHeight = ascent + descent
+        const above = fontHeight > 0 ? ascent / fontHeight : 1
+        const matrix = linearMatrix(node)
+        const splitWords = style.whiteSpace === 'break-spaces'
+        let rawLines: LineBox[] = texts
+          .flatMap(text => {
+            const raw = text.textContent ?? ''
+            const rects: DOMRect[] = []
+            for (const line of raw.matchAll(/[^\r\n]+/g)) {
+              const segment = line[0]
+              const lead = segment.search(/\S/)
+              if (lead === -1) continue
+              const lineIndex = line.index ?? 0
+              if (splitWords || nonBreakingSpace.test(segment)) {
+                for (const word of segment.matchAll(/\S+/g)) {
+                  const wordIndex = word.index ?? 0
+                  pushRange(text, lineIndex + wordIndex, lineIndex + wordIndex + word[0].length, rects)
+                }
+                continue
+              }
+              pushRange(text, lineIndex + lead, lineIndex + segment.replace(/\s+$/, '').length, rects)
+            }
+            return rects
+          })
+          .map(rect => toLineBox(rect, above, fontHeight, matrix))
+          .filter(({ height, width }) => width > 0 && height > 0)
+        const scrolled = window.scrollX !== 0 || window.scrollY !== 0
+        let alpha = 1
+        let pinned = false
+        let shifted = false
+        let blockMode: 'absolute' | 'fixed' | 'normal' = 'normal'
+        const clipTo = (box: DOMRect, clipX: boolean, clipY: boolean): void => {
+          rawLines = rawLines
+            .map(line => {
+              const left = clipX ? Math.max(line.x, box.left) : line.x
+              const top = clipY ? Math.max(line.y, box.top) : line.y
+              const right = clipX ? Math.min(line.x + line.width, box.right) : line.x + line.width
+              const bottom = clipY ? Math.min(line.y + line.height, box.bottom) : line.y + line.height
+              return { ...line, height: bottom - top, width: right - left, x: left, y: top }
+            })
+            .filter(({ height, width }) => width > 0 && height > 0)
+        }
+        const fixesContaining = (ancestorStyle: CSSStyleDeclaration): boolean =>
+          ancestorStyle.transform !== 'none' ||
+          ancestorStyle.rotate !== 'none' ||
+          ancestorStyle.scale !== 'none' ||
+          ancestorStyle.translate !== 'none' ||
+          ancestorStyle.filter !== 'none' ||
+          ancestorStyle.perspective !== 'none' ||
+          ancestorStyle.backdropFilter !== 'none'
+        for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+          const ancestorStyle = getComputedStyle(ancestor)
+          const own = Number(ancestorStyle.opacity)
+          alpha *= own
+          if (own < 1) ancestor.setAttribute(marker, '')
+          if (ancestorStyle.position === 'fixed' || (scrolled && ancestorStyle.position === 'sticky')) pinned = true
+          if (ancestor === document.documentElement || ancestor === document.body) continue
+          if (ancestor.scrollTop !== 0 || ancestor.scrollLeft !== 0) shifted = true
+          if (ancestor !== node) {
+            if (blockMode === 'fixed' && fixesContaining(ancestorStyle)) blockMode = 'normal'
+            if (blockMode === 'absolute' && (ancestorStyle.position !== 'static' || fixesContaining(ancestorStyle))) {
+              blockMode = 'normal'
+            }
+          }
+          if (blockMode === 'normal') {
+            const clipX = ancestorStyle.overflowX !== 'visible'
+            const clipY = ancestorStyle.overflowY !== 'visible'
+            if (clipX || clipY) clipTo(ancestor.getBoundingClientRect(), clipX, clipY)
+          }
+          if (ancestorStyle.position === 'fixed') blockMode = 'fixed'
+          else if (ancestorStyle.position === 'absolute') blockMode = 'absolute'
+        }
+        const useFullPage = !pinned && !shifted
+        const placed = useFullPage
+          ? rawLines.map(box => ({
+              ...box,
+              ...(box.quad
+                ? { quad: { ...box.quad, ox: box.quad.ox + window.scrollX, oy: box.quad.oy + window.scrollY } }
+                : {}),
+              x: box.x + window.scrollX,
+              y: box.y + window.scrollY
+            }))
+          : rawLines
+        const { scrollHeight, scrollWidth } = document.documentElement
+        const bounds = useFullPage
+          ? { height: scrollHeight, width: scrollWidth }
+          : { height: window.innerHeight, width: window.innerWidth }
+        return {
+          frame: bounds,
+          fullPage: useFullPage,
+          ink: node instanceof SVGElement ? style.fill : style.webkitTextFillColor,
+          lines: placed,
+          opacity: alpha
+        }
+      },
+      { marker: UNDER, transformable: TRANSFORMABLE }
+    )
     if (lines.length === 0) return { ink, opacity, pixels: [] }
     const minX = Math.max(0, Math.floor(Math.min(...lines.map(box => box.x))))
     const minY = Math.max(0, Math.floor(Math.min(...lines.map(box => box.y))))
@@ -265,7 +444,7 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
     const under = opacity < 1 ? await captured() : bare
     await setBare(page, false, [at])
     bared = false
-    const shifted = lines.map(box => ({ ...box, x: box.x - minX, y: box.y - minY }))
+    const shifted = lines.map(box => shiftLine(box, -minX, -minY))
     const pixels = await page.evaluate(underInk, { bare, lines: shifted, shown, under })
     return { ink, opacity, pixels }
   } finally {
@@ -275,6 +454,20 @@ async function groundOf(page: Page, at: number): Promise<Ground> {
         faded.removeAttribute(marker)
       })
     }, UNDER)
+    if (scrollState.scrolled) {
+      await element.evaluate((node, saved) => {
+        let index = 0
+        for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+          if (ancestor === document.documentElement || ancestor === document.body) continue
+          const prior = saved.ancestors[index++]
+          if (prior) {
+            ancestor.scrollLeft = prior.left
+            ancestor.scrollTop = prior.top
+          }
+        }
+        window.scrollTo({ behavior: 'instant', left: saved.windowX, top: saved.windowY })
+      }, scrollState)
+    }
   }
 }
 
@@ -323,19 +516,38 @@ async function underInk({
     return context.getImageData(0, 0, bitmap.width, bitmap.height)
   }
   const [ground, drawn, beneath] = await Promise.all([decode(bare), decode(shown), decode(under)])
+  const inQuad = ({ ox, oy, ux, uy, vx, vy }: LineQuad, px: number, py: number, inclusive: boolean): boolean => {
+    const det = ux * vy - uy * vx
+    if (det === 0) return false
+    const dx = px - ox
+    const dy = py - oy
+    const s = (dx * vy - dy * vx) / det
+    const t = (ux * dy - uy * dx) / det
+    return inclusive ? s >= 0 && s <= 1 && t >= 0 && t <= 1 : s >= 0 && s < 1 && t >= 0 && t < 1
+  }
+  const inLine = (line: LineBox, px: number, py: number): boolean => {
+    if (px < line.x || px >= line.x + line.width || py < line.y || py >= line.y + line.height) return false
+    return line.quad ? inQuad(line.quad, px, py, false) : true
+  }
   const colors = new Map<string, [string, string]>()
-  for (const { height, width, x, y } of lines) {
+  for (const [index, { height, quad, width, x, y }] of lines.entries()) {
     const bottom = Math.min(ground.height, Math.ceil(y + height))
     const right = Math.min(ground.width, Math.ceil(x + width))
     let changed = false
     for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
       for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
+        if (quad && !inQuad(quad, column + 0.5, row + 0.5, true)) continue
         const at = (row * ground.width + column) * 4
-        const inked = ground.data.subarray(at, at + 3).some((channel, index) => channel !== drawn.data[at + index])
+        const inked = ground.data.subarray(at, at + 3).some((channel, part) => channel !== drawn.data[at + part])
         if (!inked) continue
-        changed = true
         const pair: [string, string] = [color(ground, at), color(beneath, at)]
         colors.set(pair.join(), pair)
+        if (
+          !changed &&
+          !lines.some((other, otherIndex) => otherIndex !== index && inLine(other, column + 0.5, row + 0.5))
+        ) {
+          changed = true
+        }
       }
     }
     if (!changed) return []
@@ -365,20 +577,39 @@ async function underInkBatch({
   const [drawn, ...grounds] = await Promise.all([decode(shown), ...bare.map(decode)])
   const inked = (ground: ImageData, pixel: number): boolean =>
     ground.data.subarray(pixel, pixel + 3).some((channel, index) => channel !== drawn.data[pixel + index])
+  const inQuad = ({ ox, oy, ux, uy, vx, vy }: LineQuad, px: number, py: number, inclusive: boolean): boolean => {
+    const det = ux * vy - uy * vx
+    if (det === 0) return false
+    const dx = px - ox
+    const dy = py - oy
+    const s = (dx * vy - dy * vx) / det
+    const t = (ux * dy - uy * dx) / det
+    return inclusive ? s >= 0 && s <= 1 && t >= 0 && t <= 1 : s >= 0 && s < 1 && t >= 0 && t < 1
+  }
+  const inLine = (line: LineBox, px: number, py: number): boolean => {
+    if (px < line.x || px >= line.x + line.width || py < line.y || py >= line.y + line.height) return false
+    return line.quad ? inQuad(line.quad, px, py, false) : true
+  }
   return groups.map(({ hidden, lines }) => {
     const ground = grounds[hidden]!
     const colors = new Map<string, [string, string]>()
-    for (const { height, width, x, y } of lines) {
+    for (const [index, { height, quad, width, x, y }] of lines.entries()) {
       const bottom = Math.min(ground.height, Math.ceil(y + height))
       const right = Math.min(ground.width, Math.ceil(x + width))
       let changed = false
       for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
         for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
+          if (quad && !inQuad(quad, column + 0.5, row + 0.5, true)) continue
           const pixel = (row * ground.width + column) * 4
           if (!inked(ground, pixel)) continue
-          changed = true
           const shade = color(ground, pixel)
           colors.set(shade, [shade, shade])
+          if (
+            !changed &&
+            !lines.some((other, otherIndex) => otherIndex !== index && inLine(other, column + 0.5, row + 0.5))
+          ) {
+            changed = true
+          }
         }
       }
       if (!changed) return []
@@ -472,22 +703,156 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         stretches.set(element, stretch)
         return stretch
       }
-      const textRects = (element: Element): DOMRect[] =>
-        [...element.childNodes]
+      const nonBreakingSpace = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/
+      const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[]): void => {
+        range.setStart(text, start)
+        range.setEnd(text, end)
+        for (const rect of range.getClientRects()) {
+          if (rect.width > 0 && rect.height > 0) into.push(rect)
+        }
+      }
+      const ownMatrix = (element: Element): DOMMatrixReadOnly | null => {
+        const { display, perspective, rotate, scale, transform, transformStyle, zoom } = getComputedStyle(element)
+        if (perspective !== 'none' || transformStyle === 'preserve-3d') return null
+        let matrix = new DOMMatrixReadOnly()
+        const factor = ratio(zoom)
+        if (factor !== 1) matrix = matrix.scale(factor, factor)
+        if (transformable.includes(display)) {
+          const turn = rotate.split(' ')
+          const angle = turn.pop()
+          const [x = '1', y = x, z = '1'] = scale.split(' ')
+          const composed = [
+            rotate === 'none' ? '' : `rotate3d(${axes[turn.join()] ?? turn.join(', ')}, ${angle})`,
+            scale === 'none' ? '' : `scale3d(${[x, y, z].map(ratio).join(', ')})`,
+            transform === 'none' ? '' : transform
+          ].filter(part => part !== '')
+          if (composed.length > 0) matrix = matrix.multiply(new DOMMatrixReadOnly(composed.join(' ')))
+        }
+        if (matrix.m14 !== 0 || matrix.m24 !== 0 || matrix.m34 !== 0 || matrix.m44 !== 1) return null
+        return matrix
+      }
+      const linearMatrix = (element: Element): DOMMatrixReadOnly | null => {
+        if (element instanceof SVGGraphicsElement) {
+          const ctm = element.getScreenCTM()
+          return ctm ? DOMMatrixReadOnly.fromMatrix(ctm) : null
+        }
+        let matrix = new DOMMatrixReadOnly()
+        for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+          const own = ownMatrix(ancestor)
+          if (!own) return null
+          matrix = own.multiply(matrix)
+        }
+        return matrix
+      }
+      const toLineBox = (
+        rect: DOMRect,
+        above: number,
+        fontHeight: number,
+        matrix: DOMMatrixReadOnly | null
+      ): LineBox => {
+        if (!matrix) return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+        const { m11: a, m12: b, m21: c, m22: d } = matrix
+        const area = a * d - b * c
+        const axisAligned = Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6 && d > 0
+        if (axisAligned || Math.abs(area) < 1e-6) {
+          return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+        }
+        const absA = Math.abs(a)
+        const absB = Math.abs(b)
+        const absC = Math.abs(c)
+        const absD = Math.abs(d)
+        const det = absA * absD - absB * absC
+        const scale = absA * absD + absB * absC
+        let localW: number
+        let localH: number
+        if (Math.abs(det) > 1e-3 * scale) {
+          localW = (absD * rect.width - absC * rect.height) / det
+          localH = (absA * rect.height - absB * rect.width) / det
+        } else {
+          const maxH = Math.min(absC > 0 ? rect.width / absC : Infinity, absD > 0 ? rect.height / absD : Infinity)
+          localH = fontHeight > 0 ? Math.min(fontHeight, maxH) : maxH / 2
+          const wFromX = absA > 1e-6 ? (rect.width - absC * localH) / absA : 0
+          const wFromY = absB > 1e-6 ? (rect.height - absD * localH) / absB : 0
+          localW = absA >= absB ? wFromX : wFromY
+        }
+        if (!(localW > 0 && localH > 0)) {
+          return { height: rect.height * above, width: rect.width, x: rect.x, y: rect.y }
+        }
+        const cx = rect.x + rect.width / 2
+        const cy = rect.y + rect.height / 2
+        const ox = cx - 0.5 * (a * localW + c * localH)
+        const oy = cy - 0.5 * (b * localW + d * localH)
+        const ux = a * localW
+        const uy = b * localW
+        const vx = c * localH * above
+        const vy = d * localH * above
+        const xs = [ox, ox + ux, ox + vx, ox + ux + vx]
+        const ys = [oy, oy + uy, oy + vy, oy + uy + vy]
+        const minX = Math.min(...xs)
+        const minY = Math.min(...ys)
+        return {
+          height: Math.max(...ys) - minY,
+          quad: { ox, oy, ux, uy, vx, vy },
+          width: Math.max(...xs) - minX,
+          x: minX,
+          y: minY
+        }
+      }
+      const textRects = (element: Element, style: CSSStyleDeclaration): DOMRect[] => {
+        const splitWords = style.whiteSpace === 'break-spaces'
+        return [...element.childNodes]
           .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
           .flatMap(text => {
             const raw = text.textContent ?? ''
-            const start = raw.search(/[^ \t\r\n\f]/)
-            if (start === -1) return []
-            const end = raw.replace(/[ \t\r\n\f]+$/, '').length
-            range.setStart(text, start)
-            range.setEnd(text, end)
-            return [...range.getClientRects()].filter(({ height, width }) => width > 0 && height > 0)
+            const rects: DOMRect[] = []
+            for (const line of raw.matchAll(/[^\r\n]+/g)) {
+              const segment = line[0]
+              const lead = segment.search(/\S/)
+              if (lead === -1) continue
+              const lineIndex = line.index ?? 0
+              if (splitWords || nonBreakingSpace.test(segment)) {
+                for (const word of segment.matchAll(/\S+/g)) {
+                  const wordIndex = word.index ?? 0
+                  pushRange(text, lineIndex + wordIndex, lineIndex + wordIndex + word[0].length, rects)
+                }
+                continue
+              }
+              pushRange(text, lineIndex + lead, lineIndex + segment.replace(/\s+$/, '').length, rects)
+            }
+            return rects
           })
+      }
       // Sums every length a computed value names, an upper bound on how far
       // each shadow, filter, outline, or offset it sets draws past its box.
       const extent = (value: string): number =>
         (value.match(/-?[\d.]+px/g) ?? []).reduce((sum, length) => sum + Math.abs(Number.parseFloat(length)), 0)
+      // Resolves an SVG `stroke-width`, turning percentages into lengths
+      // against the normalized viewport diagonal `sqrt((w^2 + h^2) / 2)` per
+      // SVG 2.
+      const strokeWidth = (element: SVGElement, style: CSSStyleDeclaration): number => {
+        const value = style.strokeWidth
+        const px = extent(value)
+        const percent = (value.match(/-?[\d.]+%/g) ?? []).reduce(
+          (sum, part) => sum + Math.abs(Number.parseFloat(part)),
+          0
+        )
+        if (percent === 0) return px
+        const viewport =
+          element.viewportElement ?? (element instanceof SVGSVGElement ? element : element.ownerSVGElement)
+        if (!viewport) return Infinity
+        const viewBox = viewport instanceof SVGSVGElement ? viewport.viewBox.baseVal : null
+        const viewBoxDiag =
+          viewBox && viewBox.width > 0 && viewBox.height > 0
+            ? Math.hypot(viewBox.width, viewBox.height) / Math.SQRT2
+            : 0
+        const vpStyle = getComputedStyle(viewport)
+        const cssDiag =
+          Math.hypot(Number.parseFloat(vpStyle.width) || 0, Number.parseFloat(vpStyle.height) || 0) / Math.SQRT2
+        let diag = cssDiag
+        if (style.vectorEffect === 'non-scaling-stroke') diag = Math.max(viewBoxDiag, cssDiag)
+        else if (viewBoxDiag > 0) diag = viewBoxDiag
+        return diag > 0 ? px + (percent / 100) * diag : Infinity
+      }
       // A thick underline can start below the text box. Allow one thickness
       // for the gap and one for the line. Capture double and wavy lines on
       // their own, along with explicit thicknesses unresolved in pixels.
@@ -536,7 +901,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           const past = extent(drawn.join(' ')) + decorationExtent(style)
           let strokeBy = 0
           if (element instanceof SVGElement) {
-            const stroke = extent(style.strokeWidth)
+            const stroke = strokeWidth(element, style)
             if (stroke > 0) {
               // A non-scaling stroke stays unscaled by its SVG CTM.
               const strokeStretch =
@@ -549,7 +914,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             bounded = false
             continue
           }
-          for (const box of [element.getBoundingClientRect(), ...textRects(element)]) {
+          for (const box of [element.getBoundingClientRect(), ...textRects(element, style)]) {
             bottom = Math.max(bottom, box.bottom + by)
             left = Math.min(left, box.left - by)
             right = Math.max(right, box.right + by)
@@ -575,9 +940,11 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
         const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measure.measureText(
           first?.textContent ?? ''
         )
-        const above = ascent + descent > 0 ? ascent / (ascent + descent) : 1
-        const rects = textRects(node)
-          .map(({ height, width, x, y }) => ({ height: height * above, width, x, y }))
+        const fontHeight = ascent + descent
+        const above = fontHeight > 0 ? ascent / fontHeight : 1
+        const matrix = linearMatrix(node)
+        const rects = textRects(node, style)
+          .map(rect => toLineBox(rect, above, fontHeight, matrix))
           .filter(({ height, width }) => width > 0 && height > 0)
         const reach = reachOf(node)
         let alpha = 1
@@ -601,7 +968,15 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           }
         }
         const frame = pinned ? view : doc
-        const place = (box: LineBox): LineBox => (pinned ? box : { ...box, x: box.x + sx, y: box.y + sy })
+        const place = (box: LineBox): LineBox =>
+          pinned
+            ? box
+            : {
+                ...box,
+                ...(box.quad ? { quad: { ...box.quad, ox: box.quad.ox + sx, oy: box.quad.oy + sy } } : {}),
+                x: box.x + sx,
+                y: box.y + sy
+              }
         const lines = rects.map(place)
         if (
           lines.some(
@@ -660,6 +1035,15 @@ function crosses(text: GroundProbe, other: GroundProbe): boolean {
 
 function pixelBox({ height, width, x, y }: LineBox): PixelBox {
   return { bottom: Math.ceil(y + height), left: Math.floor(x), right: Math.ceil(x + width), top: Math.floor(y) }
+}
+
+function shiftLine(box: LineBox, dx: number, dy: number): LineBox {
+  return {
+    ...box,
+    ...(box.quad ? { quad: { ...box.quad, ox: box.quad.ox + dx, oy: box.quad.oy + dy } } : {}),
+    x: box.x + dx,
+    y: box.y + dy
+  }
 }
 
 // Splits `items` into parts each hidden by one capture, placing a text in the
@@ -779,7 +1163,7 @@ async function captureBand(
   }
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
-  const shift = (box: LineBox): LineBox => ({ ...box, x: box.x - minX, y: box.y - minY })
+  const shift = (box: LineBox): LineBox => shiftLine(box, -minX, -minY)
   const groups = parts.flatMap((part, hidden) =>
     part.map(item => ({
       hidden,

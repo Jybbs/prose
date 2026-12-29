@@ -75,6 +75,30 @@ const FALLBACK = [
     fails: true,
     html: `${onGradient('color: #000')}${onGradient('color: #777')}`,
     text: 'one failing opaque element batched beside a passing one'
+  },
+  {
+    fails: false,
+    html:
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; line-height: 20px; ' +
+      'margin: 0; transform: skewY(45deg); transform-origin: 0 0; width: min-content">LongerFirstWord Short</p>',
+    text: 'skewed wrapped text whose second line AABB falls inside the first'
+  },
+  {
+    fails: false,
+    html: onGradient('color: #000; white-space: pre', 'First\n   \nSecond'),
+    text: 'preformatted text with a whitespace-only interior line'
+  },
+  {
+    fails: false,
+    html: `<div style="opacity: .9">${onGradient('color: #000; white-space: pre', 'First\n   \nSecond')}</div>`,
+    text: 'faded preformatted text with a whitespace-only interior line'
+  },
+  {
+    fails: false,
+    html:
+      '<div style="height: 40px; overflow: auto"><div style="height: 80px"></div>' +
+      `<div style="opacity: .9">${onGradient('color: #000')}</div></div>`,
+    text: 'faded text below the fold of an unscrolled scroll container'
   }
 ]
 
@@ -467,6 +491,47 @@ const BATCHED = [
     name: 'a text whose client rect has zero area'
   },
   {
+    // A faded wrapped black text whose first line sits on white and whose
+    // second line wraps onto a black ground where it changes no pixel.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 24px; left: 0; position: absolute; top: 20px; width: 200px"></div>' +
+      '<div style="opacity: .9">' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
+      'left: 0; line-height: 20px; margin: 0; position: absolute; top: 0; width: min-content">First Second</p></div>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a faded wrapped text whose second line disappears onto a black ground'
+  },
+  {
+    // A wrapped black text under `skewY(45deg)` whose first line sits on white
+    // and whose second line falls onto a skewed black ground; line 1's changed
+    // pixels fall inside line 2's axis-aligned bounding box.
+    expected: '#under at 0.00:1',
+    html:
+      '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 20px; ' +
+      'transform: skewY(45deg); transform-origin: 0 0; width: 200px"></div>' +
+      '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
+      'left: 0; line-height: 20px; margin: 0; position: absolute; top: 0; transform: skewY(45deg); ' +
+      'transform-origin: 0 0; width: min-content">First Second</p>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a skewed wrapped text whose second line disappears onto a black ground'
+  },
+  {
+    // A faded gray text below the visible fold of an initially unscrolled
+    // scroll container, holding 3.71:1 on white once scrolled into view.
+    expected: '#under at 3.71:1',
+    html:
+      '<div style="height: 40px; overflow: auto; width: 200px"><div style="height: 80px"></div>' +
+      '<div style="opacity: .9">' +
+      '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #767676; margin: 0">Text</p>' +
+      '</div></div>' +
+      '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
+      'position: absolute; top: 0">Text apart from the first</p>',
+    name: 'a faded text below the fold of an unscrolled scroll container'
+  },
+  {
     // A stroke under a shrinking SVG transform whose `non-scaling-stroke`
     // keeps its 40px width unscaled so it still reaches the white text below.
     expected: '#under at 1.09:1',
@@ -480,6 +545,21 @@ const BATCHED = [
       '</g></svg></div>' +
       WHITE_TEXT,
     name: 'a fixed text over a non-scaling stroke under a shrinking SVG transform'
+  },
+  {
+    // A percentage `stroke-width` (`100%` on a 40x40 SVG -> 40px) under a
+    // shrinking SVG transform with `non-scaling-stroke` reaches the white text below.
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<div id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 16px; left: 0; ' +
+      'line-height: 1.5; position: fixed; top: 0; width: 100px">Label' +
+      '<svg height="40" width="40" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      '<g transform="scale(.1)">' +
+      '<path d="M0 380h1500" stroke="#f5f5f5" stroke-width="100%" vector-effect="non-scaling-stroke"/>' +
+      '</g></svg></div>' +
+      WHITE_TEXT,
+    name: 'a fixed text over a percentage non-scaling stroke under a shrinking SVG transform'
   }
 ]
 // Sets two texts `top` pixels down whose line boxes meet.
