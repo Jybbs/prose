@@ -131,7 +131,7 @@ jobs:
 
       - name : Restore the OG card cache
         id   : og-cards
-        uses : &cache-restore actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key          : &og-key og-cards-${{ runner.os }}-${{ github.sha }}
           path         : &og-path .cache/og
@@ -139,7 +139,7 @@ jobs:
 
       - name : Restore the highlight cache
         id   : highlights
-        uses : *cache-restore
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key          : &highlight-key highlights-${{ runner.os }}-${{ github.sha }}
           path         : &highlight-path .cache/highlight
@@ -151,21 +151,21 @@ jobs:
 
       - name : Save the wasm module
         if   : ${{ github.event_name != 'pull_request' && steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : ${{ steps.wasm-module.outputs.key }}
           path : site/public/wasm
 
       - name : Save the OG card cache
         if   : ${{ github.event_name != 'pull_request' && steps.og-cards.outputs.cache-hit != 'true' }}
-        uses : *cache-save
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *og-key
           path : *og-path
 
       - name : Save the highlight cache
         if   : ${{ github.event_name != 'pull_request' && steps.highlights.outputs.cache-hit != 'true' }}
-        uses : *cache-save
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *highlight-key
           path : *highlight-path
@@ -192,8 +192,9 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: bun node }
 
-      - name : Download the site bundle
-        uses : &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - &download
+        name : Download the site bundle
+        uses : actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with : { name: *bundle, path: *dist }
 
       - name : Restore the WebKit system packages
@@ -215,9 +216,7 @@ jobs:
     timeout-minutes : *timeout
 
     steps: &publish
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download
 
       - name : Deploy to Cloudflare Pages
         id   : publish
@@ -275,9 +274,7 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download
 
       - name : Check every built page
         env:
@@ -302,9 +299,7 @@ jobs:
         uses : $/.github/actions/provision-cargo
         with : { save: *no-save, shared-key: '', tools: agent-browser bun node }
 
-      - name : Download the site bundle
-        uses : *download
-        with : { name: *bundle, path: *dist }
+      - *download
 
       - name : Check every built page at each width
         env  : { MISE_TASK_SKIP_DEPENDS: 'true' }
