@@ -80,9 +80,10 @@ const FALLBACK = [
 
 const BLACK_GROUND =
   '<div style="background: #000; height: 120px; left: 0; position: fixed; top: 0; width: 300px"></div>'
-const WHITE_TEXT =
+const whiteTextAt = (top: number): string =>
   '<p id="under" style="background: linear-gradient(transparent, transparent); color: #fff; ' +
-  'left: 0; margin: 0; position: fixed; top: 44px">Text</p>'
+  `left: 0; margin: 0; position: fixed; top: ${top}px">Text</p>`
+const WHITE_TEXT = whiteTextAt(44)
 
 // Sets a fixed label `left` pixels in, whose outer shadow in `color` covers
 // the text `WHITE_TEXT` places.
@@ -192,6 +193,23 @@ const BATCHED = [
       'left: 0; margin: 0; position: fixed; top: 24px">Text over an SVG</p>',
     name: 'a fixed text over a nested SVG'
   },
+  // Both strokes extend 20px on either side of a line 6px above the white
+  // text. In the second case, the same element sets both zoom and scale.
+  ...[
+    { name: 'a fixed text over a scaled-down stroke', zoom: 1 },
+    { name: 'a fixed text over a stroke under both scale and zoom', zoom: 10 }
+  ].map(({ name, zoom }) => ({
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<div id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; ' +
+      `font-size: ${160 / zoom}px; left: 0; line-height: 1.5; position: fixed; top: 0; ` +
+      `transform: scale(.1); transform-origin: 0 0; width: ${1000 / zoom}px; zoom: ${zoom}">Label` +
+      '<svg height="1" width="1" style="left: 0; overflow: visible; position: absolute; top: 0">' +
+      `<path d="M0 ${380 / zoom}h${1500 / zoom}" stroke="#f5f5f5" stroke-width="${400 / zoom}"/></svg></div>` +
+      WHITE_TEXT,
+    name
+  })),
   {
     expected: '#under at 1.09:1',
     html:
@@ -231,6 +249,24 @@ const BATCHED = [
       WHITE_TEXT,
     name: 'a fixed text over an outer shadow in its color'
   },
+  // The label ends at 36px. The 40px, double, and wavy underlines reach
+  // the white text more than one line thickness below that edge.
+  ...[
+    { line: '24px', name: 'a thick underline', top: 44 },
+    { line: '40px', name: 'an underline separated from its box by a gap', top: 77 },
+    { line: 'double 16px', name: 'a double underline', top: 53 },
+    { line: 'wavy 10px', name: 'a wavy underline', top: 47 },
+    { line: '120%', name: 'an underline with a percentage thickness', top: 44 }
+  ].map(({ line, name, top }) => ({
+    expected: '#under at 1.09:1',
+    html:
+      BLACK_GROUND +
+      '<p id="over" style="background: linear-gradient(#fff, #fefefe); color: #000; font-size: 20px; ' +
+      `left: 0; line-height: 1.4; margin: 0; position: fixed; text-decoration: underline ${line} #f5f5f5; ` +
+      'text-decoration-skip-ink: none; top: 8px">Label</p>' +
+      whiteTextAt(top),
+    name: `a fixed text over ${name}`
+  })),
   {
     // A black text that changes no pixel of its black ground, whose line box
     // ends 0.4px into the pixel column the first glyph of a passing text inks.
@@ -399,6 +435,11 @@ const CAPTURED = [
   { captures: 3, html: COVERED, name: 'two fixed texts whose line boxes meet' },
   { captures: 3, html: `${crossing(0)}${crossing(400)}`, name: 'two pairs of texts whose line boxes meet' },
   { captures: 2, html: STROKED, name: 'two texts holding a stroked icon' },
+  {
+    captures: 2,
+    html: onGradient('color: #000; text-decoration: underline 1px').repeat(2),
+    name: 'two texts with separate underlines'
+  },
   {
     captures: 2,
     html: `<style>p::before { content: "\\2022" }</style>${onGradient('color: #000').repeat(2)}`,

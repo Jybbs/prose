@@ -309,13 +309,13 @@ async function underInkBatch({
 // banded where a band capture over its whole line boxes reads it. The reach
 // bounds the paint hiding the element drops, its own and that of each
 // descendant sharing its paint, each box and text grown by the shadows, filter,
-// outline, stroke, and underline offset drawn around it, stretched by every
-// `transform`, `rotate`, `scale`, and `zoom` from the element up to the root.
+// outline, stroke, underline offset, and text decoration thickness drawn around
+// it, stretched by every `transform`, `rotate`, `scale`, and `zoom` from the
+// element up to the root.
 // A `::before` or `::after` stays drawn while its element is hidden, so it adds
 // no reach. An element is unbounded where it or a descendant sharing its paint
-// draws a text decoration across an in-flow `::before` or `::after`, or draws
-// past its box under a perspective or a preserved 3D space, since no reach the
-// probe measures holds that paint.
+// draws a decoration of uncertain extent or across an in-flow `::before` or
+// `::after`, or draws past its box under a perspective or a preserved 3D space.
 function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: GroundProbe[]; view: Frame }> {
   return page.evaluate(
     ({ marker, pseudos, read, total, transformable }) => {
@@ -362,6 +362,8 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       // product of each `ownStretch` from the element up to the root. An SVG
       // element takes the matrix `getScreenCTM` gives in place of its SVG
       // ancestors, since that matrix holds each `viewBox` and SVG transform.
+      // Scaling down an ancestor outside the SVG already shrinks the screen
+      // matrix, so applying that scale again would understate the stroke.
       const stretchOf = (element: Element | null): number => {
         if (!element) return 1
         const known = stretches.get(element)
@@ -373,7 +375,8 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
           // Chromium gives an `SVGMatrix`, which holds `a` through `f` and none
           // of the `m11` through `m44` entries `largest` reads.
           const screen = DOMMatrixReadOnly.fromMatrix(element.getScreenCTM() ?? undefined)
-          stretch = largest(screen) * ownStretch(outer) * stretchOf(outer.parentElement)
+          const ancestor = ownStretch(outer) * stretchOf(outer.parentElement)
+          stretch = Number.isFinite(ancestor) ? largest(screen) * Math.max(1, ancestor) : Infinity
         } else {
           stretch = ownStretch(element) * stretchOf(element.parentElement)
         }
@@ -391,6 +394,16 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
       // each shadow, filter, outline, or offset it sets draws past its box.
       const extent = (value: string): number =>
         (value.match(/-?[\d.]+px/g) ?? []).reduce((sum, length) => sum + Math.abs(Number.parseFloat(length)), 0)
+      // A thick underline can start below the text box. Allow one thickness
+      // for the gap and one for the line. Capture double and wavy lines on
+      // their own, along with explicit thicknesses unresolved in pixels.
+      const decorationExtent = (style: CSSStyleDeclaration): number => {
+        if (style.textDecorationLine === 'none') return 0
+        const { textDecorationStyle: kind, textDecorationThickness: thickness } = style
+        if (kind === 'double' || kind === 'wavy') return Infinity
+        if (thickness === 'auto') return 0
+        return thickness.endsWith('px') ? 2 * Math.ceil(Number.parseFloat(thickness)) : Infinity
+      }
       // Checks whether `element`, or an ancestor of it up to `node`, draws a
       // text decoration across an in-flow pseudo-element of `element`.
       const decorates = (node: Element, element: Element): boolean => {
@@ -427,7 +440,7 @@ function probeGrounds(page: Page, count: number): Promise<{ doc: Frame; items: G
             style.outlineStyle === 'none' ? '' : `${style.outlineWidth} ${style.outlineOffset}`,
             element instanceof SVGElement ? style.strokeWidth : ''
           ]
-          const past = extent(drawn.join(' '))
+          const past = extent(drawn.join(' ')) + decorationExtent(style)
           const by = past === 0 ? 0 : past * stretchOf(element)
           if (!Number.isFinite(by)) {
             bounded = false
