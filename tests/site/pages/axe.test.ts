@@ -778,6 +778,19 @@ describe(`the pixel fallback in the ${SCHEME} scheme`, () => {
     })
   })
 
+  it('removes contrast markers and styles between scoped audits', async () => {
+    await rendered(onGradient('color: #777') + onGradient('color: #111'), async page => {
+      const styles = page.locator('style')
+      const before = await styles.count()
+      for (const scope of ['p:first-child', 'p:last-child']) {
+        const findings = await audit(page, { runOnly: ['color-contrast'], scope })
+        expect(findings).toHaveLength(scope === 'p:first-child' ? 1 : 0)
+        await expect(page.locator('[data-ground], [data-ground-read]').count()).resolves.toBe(0)
+        await expect(styles.count()).resolves.toBe(before)
+      }
+    })
+  })
+
   it('reads the far end of a scaled line and restores its horizontal scroll offset', async () => {
     const html =
       '<div style="transform: scale(1.5); transform-origin: 0 0">' +

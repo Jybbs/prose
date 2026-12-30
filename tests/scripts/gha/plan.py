@@ -211,6 +211,12 @@ def test_badges_read_family_metadata(
         ),
         param(
             "pull_request",
+            ["tests/site/wasm/smoke.test.ts"],
+            {"deploy"},
+            id = "site-wasm-suite"
+        ),
+        param(
+            "pull_request",
             ["vendor/a/b.md"],
             {"browser", "check", "release"},
             id = "vendored"

@@ -499,9 +499,8 @@ async function underInkBatch({
 // An element is pinned where it or an ancestor is `position: fixed`, or
 // `sticky` on a scrolled page, and its lines are measured from the viewport,
 // as are lines in a scrolled container. Other lines are measured from the
-// document. An element is
-// banded where a band capture over its whole line boxes reads it. The reach
-// bounds the paint hiding the element drops, its own and that of each
+// document. A band can include an element when the capture covers all of
+// its line boxes. The reach bounds the paint hidden with the element and each
 // descendant sharing its paint, each box and text grown by the shadows, filter,
 // outline, stroke, underline offset, and text decoration thickness drawn around
 // it, stretched by every `transform`, `rotate`, `scale`, and `zoom` from the
@@ -1167,9 +1166,11 @@ async function captureBand(
   const transparent = async (held: GroundProbe[]): Promise<string> => {
     const list = held.map(item => item.at)
     await setBare(page, true, list)
-    const png = await captured()
-    await setBare(page, false, list)
-    return png
+    try {
+      return await captured()
+    } finally {
+      await setBare(page, false, list)
+    }
   }
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
@@ -1208,23 +1209,38 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     const grounds = contrast(run.incomplete).filter(node =>
       node.any.some(({ data }) => settings.reasons.includes(data?.messageKey) && !decoration(node, data.messageKey))
     )
-    document.querySelectorAll(`[${settings.marker}], [${settings.read}]`).forEach(stale => {
-      stale.removeAttribute(settings.marker)
-      stale.removeAttribute(settings.read)
-    })
-    for (const node of [run.incomplete, run.passes, run.violations].flatMap(contrast)) {
-      node.element?.setAttribute(settings.read, '')
+    if (grounds.length > 0) {
+      for (const node of [run.incomplete, run.passes, run.violations].flatMap(contrast)) {
+        node.element?.setAttribute(settings.read, '')
+      }
+      grounds.forEach((node, at) => {
+        node.element?.setAttribute(settings.marker, String(at))
+      })
     }
-    grounds.forEach((node, at) => {
-      node.element?.setAttribute(settings.marker, String(at))
-    })
     return {
       findings: run.violations.map(result => ({ id: result.id, targets: targets(result.nodes) })),
       unresolved: targets(grounds)
     }
   }, options)
   if (unresolved.length === 0) return findings
-  await page.addStyleTag({ content: captureStyles })
+  const style = await page.addStyleTag({ content: captureStyles })
+  try {
+    const failed = await contrastFailures(page, unresolved)
+    return failed.length > 0 ? [...findings, { id: 'color-contrast', targets: failed }] : findings
+  } finally {
+    await style.evaluate(
+      (sheet, markers) => {
+        if (sheet instanceof HTMLStyleElement) sheet.remove()
+        for (const marker of markers) {
+          for (const node of document.querySelectorAll(`[${marker}]`)) node.removeAttribute(marker)
+        }
+      },
+      [GROUND, READ]
+    )
+  }
+}
+
+async function contrastFailures(page: Page, unresolved: string[]): Promise<string[]> {
   const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
   const banded = items.filter(item => item.banded)
@@ -1243,7 +1259,7 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
     const ratio = lowestContrast(ground)
     if (ratio < textFloor) failed.push(`${target} at ${ratio.toFixed(2)}:1`)
   }
-  return failed.length > 0 ? [...findings, { id: 'color-contrast', targets: failed }] : findings
+  return failed
 }
 
 export async function expectAccessible(html: string, ignore: readonly string[] = []): Promise<void> {
