@@ -91,4 +91,4 @@ For the architecture, the [**architecture section**](https://prose.fyi/architect
 
 ## ©️ License
 
-*Prose* is available under the [**MIT License**](../LICENSE).
+*Prose* is available under the [**MIT License**](https://opensource.org/license/mit).
