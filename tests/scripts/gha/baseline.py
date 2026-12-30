@@ -246,12 +246,12 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     tmp_path     : Path
 ):
     """
-    Checks that a matching key with an empty file, a record cut off before
-    its summary or inside a line, a record holding a bare JSON value, a
-    summary of another schema version or whose visit or rule counts are
-    missing or malformed, a fix naming no file or no code, a counted fix
-    the record leaves out, or a missing tree leads to a fresh stage that the
-    head can use, and that the log names which of these the stage held.
+    Pins that a matching key with an empty file, a record cut off before its
+    summary or inside a line, a record holding a bare JSON value, a summary
+    of another schema version or whose visit or rule counts are missing or
+    malformed, a fix naming no file or no code, a counted fix the record
+    leaves out, or a missing tree leads to a fresh stage that the head can
+    use, and that the log names which of these the stage held.
     """
     parent = git(tmp_path / "clone", "rev-parse", "main")
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")
@@ -265,6 +265,41 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     assert served.returncode == 0, served.stderr
     assert f"rebaking the baseline at {parent}" in served.stdout
     assert f"the restored stage lacks {missing} {file}" in served.stdout
+    reported = delta("rust/delta", PROSE_DELTA_STAGE=str(cached_stage))
+    assert reported.returncode == 0, reported.stderr
+    assert "module.py" in reported.stdout.splitlines()
+
+
+@mark.parametrize("file", ["pristine", "base-88"])
+def test_the_row_rebakes_a_tree_missing_a_blob(
+    cached_stage : Path,
+    delta        : Callable[..., CompletedProcess],
+    file         : str,
+    tmp_path     : Path
+):
+    """
+    Asserts that a missing blob in either tree triggers a fresh bake at the
+    parent before the comparison reads the tree.
+    """
+    parent = git(tmp_path / "clone", "rev-parse", "main")
+    blob   = git(cached_stage, "hash-object", "--stdin", stdin="missing\n")
+    tree   = git(
+        cached_stage,
+        "mktree",
+        "--missing",
+        stdin = f"100644 blob {blob}\tmodule.py\n"
+    )
+    (cached_stage / ".git" / file).write_text(f"{tree}\n", encoding="utf-8")
+    served = delta(
+        "gha/baseline",
+        PARENT   = parent,
+        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        STAGE    = str(cached_stage)
+    )
+
+    assert served.returncode == 0, served.stderr
+    assert f"rebaking the baseline at {parent}" in served.stdout
+    assert "the restored stage lacks objects referenced by its trees" in served.stdout
     reported = delta("rust/delta", PROSE_DELTA_STAGE=str(cached_stage))
     assert reported.returncode == 0, reported.stderr
     assert "module.py" in reported.stdout.splitlines()

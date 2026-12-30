@@ -301,49 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn cycle_reads_the_counts_and_the_refused_file_record_writes() {
-        let cycle = recorded();
-        let slugs = ["align-equals", "band-constants", "miscased-constants"];
-
-        assert_eq!(
-            cycle.counts,
-            slugs.map(|slug| (slug.to_owned(), 1)).into_iter().collect()
-        );
-        assert_eq!(cycle.fired.len(), slugs.len() + 1);
-        assert_eq!(
-            cycle.fired[REFUSED],
-            BTreeSet::from(["refused.py".to_owned()])
-        );
-    }
-
-    #[test]
-    fn diffstat_reads_base_to_head_and_caps_the_files() {
-        let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
-        fs_err::create_dir_all(&stage).unwrap();
-        let _scratch = Scratch(stage.clone());
-        git(&stage, &["init", "-q"]).unwrap();
-        for (side, text) in [("base", "x\n"), ("head", "x\ny\nz\n")] {
-            for name in ["a", "b", "c", "d", "e", "f"] {
-                fs_err::write(stage.join(format!("{name}.py")), text).unwrap();
-            }
-            git(&stage, &["add", "--all"]).unwrap();
-            let tree = git(&stage, &["write-tree"]).unwrap();
-            fs_err::write(stage.join(format!(".git/{side}-88")), tree).unwrap();
-        }
-        let report = Report {
-            base: Cycle::default(),
-            head: Cycle::default(),
-            stage: stage.clone(),
-            width: "88".to_owned(),
-        };
-        let stat = report.diffstat().unwrap();
-
-        assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
-        assert!(!stat.contains("(-)"), "{stat}");
-        assert_eq!(stat.matches(".py").count(), 5);
-    }
-
-    #[test]
     fn counts_render_each_move_across_the_unsigned_range() {
         let halfway = 1 << 63;
         for (before, after, delta) in [
@@ -384,6 +341,49 @@ mod tests {
             slugs.collect_vec(),
             ["align-equals", "wrap-docstrings", "align-colons"]
         );
+    }
+
+    #[test]
+    fn cycle_reads_the_counts_and_the_refused_file_record_writes() {
+        let cycle = recorded();
+        let slugs = ["align-equals", "band-constants", "miscased-constants"];
+
+        assert_eq!(
+            cycle.counts,
+            slugs.map(|slug| (slug.to_owned(), 1)).into_iter().collect()
+        );
+        assert_eq!(cycle.fired.len(), slugs.len() + 1);
+        assert_eq!(
+            cycle.fired[REFUSED],
+            BTreeSet::from(["refused.py".to_owned()])
+        );
+    }
+
+    #[test]
+    fn diffstat_reads_base_to_head_and_caps_the_files() {
+        let stage = std::env::temp_dir().join(format!("delta-diffstat-{}", std::process::id()));
+        fs_err::create_dir_all(&stage).unwrap();
+        let _scratch = Scratch(stage.clone());
+        git(&stage, &["init", "-q"]).unwrap();
+        for (side, text) in [("base", "x\n"), ("head", "x\ny\nz\n")] {
+            for name in ["a", "b", "c", "d", "e", "f"] {
+                fs_err::write(stage.join(format!("{name}.py")), text).unwrap();
+            }
+            git(&stage, &["add", "--all"]).unwrap();
+            let tree = git(&stage, &["write-tree"]).unwrap();
+            fs_err::write(stage.join(format!(".git/{side}-88")), tree).unwrap();
+        }
+        let report = Report {
+            base: Cycle::default(),
+            head: Cycle::default(),
+            stage: stage.clone(),
+            width: "88".to_owned(),
+        };
+        let stat = report.diffstat().unwrap();
+
+        assert!(stat.contains("6 files changed, 12 insertions(+)"), "{stat}");
+        assert!(!stat.contains("(-)"), "{stat}");
+        assert_eq!(stat.matches(".py").count(), 5);
     }
 
     #[test]
