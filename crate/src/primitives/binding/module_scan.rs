@@ -4,7 +4,7 @@
 
 use ruff_python_ast::{
     Comprehension, ExceptHandler, Expr, ExprContext, ExprName, Pattern, PatternMatchAs,
-    PatternMatchMapping, PatternMatchStar, Stmt, StmtClassDef, StmtFunctionDef,
+    PatternMatchStar, Stmt, StmtClassDef, StmtFunctionDef,
     helpers::is_mutable_iterable_initializer,
     statement_visitor::{StatementVisitor, walk_stmt},
     visitor::{self, Visitor},
@@ -71,10 +71,12 @@ impl<'src> Visitor<'src> for BindingWalker<'src> {
             })
             | Pattern::MatchStar(PatternMatchStar {
                 name: Some(name), ..
-            })
-            | Pattern::MatchMapping(PatternMatchMapping {
-                rest: Some(name), ..
             }) => self.names.push(name.as_str()),
+            Pattern::MatchMapping(mapping) => {
+                if let Some(name) = mapping.rest() {
+                    self.names.push(name.as_str());
+                }
+            }
             _ => {}
         }
         visitor::walk_pattern(self, pattern);

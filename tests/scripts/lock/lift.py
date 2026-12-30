@@ -462,22 +462,30 @@ def test_carry_copies_every_change_and_untracked_file(
     ("result", "age"),
     [
         param({"stdout": "7d\n"}, "7d", id = "set"),
-        param({"returncode": 1}, "24h", id = "unset")
+        param({"returncode": 1}, "3d", id = "failed"),
+        param({"stdout": "\n"}, "3d", id = "empty"),
+        param({"returncode": 1}, None, id = "no known cutoff")
     ]
 )
-def test_cutoff_reads_the_setting_or_takes_the_default(
-    age    : str,
-    fp     : FakeProcess,
-    lift   : ModuleType,
-    result : dict
+def test_cutoff_reads_the_setting_or_the_project_window(
+    age     : str | None,
+    fp      : FakeProcess,
+    lift    : ModuleType,
+    result  : dict,
+    workdir : Callable[[dict[str, str]], Path]
 ):
     """
-    Pins that the cutoff is the `minimum_release_age` mise's settings name,
-    and mise's `24h` default where `mise settings get` finds none set, read
-    once however many tools ask for it.
+    Pins that the cutoff comes from mise's settings or the project window
+    when the command gives no value, read once across tools.
     """
+    config = '[settings]\nminimum_release_age = "3d"\n' if age else ""
+    workdir({".mise/config.toml": config})
     fp.register(CUTOFF, **result)
 
+    if age is None:
+        with raises(SystemExit, match="minimum_release_age"):
+            lift.cutoff()
+        return
     assert (lift.cutoff(), lift.cutoff()) == (age, age)
 
 
@@ -517,7 +525,7 @@ def test_held_lists_each_stable_release_newer_than_the_report(
         {"version": "1.99.2"}
     ]
     fp.register(REMOTE, stdout=dumps(listed))
-    fp.register(CUTOFF, occurrences=asked, returncode=1)
+    fp.register(CUTOFF, occurrences=asked, stdout="24h")
 
     tool = pin(
         lift    = lift,
@@ -1125,6 +1133,49 @@ def test_main_exits_2_on_a_hold_the_table_omits(
     assert "--hold names pins the table omits: nope" in printed.err
 
 
+@mark.parametrize(
+    ("later", "days"),
+    [
+        param("hk", 1, id = "hk published later"),
+        param("cargo:hk", 1, id = "cargo published later"),
+        param("cargo:hk", 2, id = "settings lookup fails"),
+        param("cargo:hk", None, id = "unknown publication date")
+    ]
+)
+def test_of_waits_for_both_publications_of_a_split_tool(
+    days    : int | None,
+    fp      : FakeProcess,
+    later   : str,
+    lift    : ModuleType,
+    workdir : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that a release available on one platform stays out of the lifts
+    until three days after its publication on the other platform.
+    """
+    workdir(
+        {
+            ".mise/config.toml": (
+                '[settings]\nminimum_release_age = "3d"\n'
+                '[tools]\nhk = "2.19.0"\n"cargo:hk" = "2.19.0"\n'
+            )
+        }
+    )
+    tools = lift.mise_pins()
+    now   = datetime.now(UTC)
+    fp.register(CUTOFF, returncode=1)
+    for tool in tools:
+        age       = days if tool.package == later else 4
+        published = (now - timedelta(days=age)).isoformat() if age else None
+        fp.register(
+            [*REMOTE[:-1], tool.package],
+            stdout = dumps([{"version": "2.20.0", "created_at": published}])
+        )
+    earlier = next(tool for tool in tools if tool.package != later)
+
+    assert lift.Lift.of("hk", tools, lift.Reports({earlier.reported: "2.20.0"})) is None
+
+
 def test_of_lifts_every_home_of_a_row_to_its_newest_release(
     lift     : ModuleType,
     released : list[tuple]
@@ -1303,6 +1354,16 @@ def test_of_stops_where_the_homes_of_a_row_disagree(lift: ModuleType):
     assert stopped.value.code == (
         "the homes of insta disagree: a lockfile at 1.47.0, config at 1.48.0"
     )
+
+
+def test_output_keeps_warnings_out_of_json(fp: FakeProcess, lift: ModuleType):
+    """
+    A global tool warning leaves the JSON report readable.
+    """
+    command = ["mise", "outdated", "--bump", "--json"]
+    fp.register(command, stderr="mise WARN  No release found\n", stdout="{}\n")
+
+    assert lift.output(*command) == "{}\n"
 
 
 def test_output_stops_with_everything_a_failing_command_printed(
@@ -2067,6 +2128,73 @@ def test_table_groups_the_pins_and_reads_alerts_only_for_a_lift(
     assert asked == [[".mise/tasks/repo/audit.py"], *(["alerts"] if read else [])]
 
 
+@mark.parametrize("active", ["hk", "cargo:hk"])
+def test_table_uses_both_platform_windows_for_lifts_and_holds(
+    active      : str,
+    fp          : FakeProcess,
+    lift        : ModuleType,
+    monkeypatch : MonkeyPatch,
+    workdir     : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that the newest common release moves both declarations, even when
+    the active backend reports a newer version. A release waits for the last
+    platform to clear, with no clearance date if one is missing.
+    """
+    workdir(
+        {
+            ".mise/config.toml": (
+                '[tools]\nhk = "2.19.0"\n'
+                '"cargo:hk" = { version = "2.19.0", minimum_release_age = "5d" }\n'
+            )
+        }
+    )
+    tools = lift.mise_pins()
+    now   = datetime.now(UTC)
+    fp.register(CUTOFF, stdout="3d")
+    for tool in tools:
+        ages = {
+            "2.19.1"        : 10,
+            "2.19.5"        : 7 if tool.package == active else 6,
+            "2.20.0"        : 7 if tool.package == active else 2,
+            "2.20.1"        : 1,
+            "2.21.0-beta.1" : 1
+        }
+        if tool.package == active:
+            ages["2.20.2"] = 1
+        fp.register(
+            [*REMOTE[:-1], tool.package],
+            stdout = dumps(
+                [
+                    {
+                        "version"    : version,
+                        "created_at" : (now - timedelta(days=age)).isoformat()
+                    }
+                    for version, age in ages.items()
+                ]
+            )
+        )
+    reports = lift.Reports({("mise", active, "2.19.0"): "2.20.0"})
+    monkeypatch.setattr(lift, "pins", lambda: tools)
+    monkeypatch.setattr(lift, "alerts", lambda: [])
+    monkeypatch.setattr(lift.Reports, "read", lambda scripts: reports)
+
+    lifts, held = lift.table()
+
+    assert [(each.newest, each.published) for each in lifts] == [
+        ("2.19.5", now - timedelta(days=6))
+    ]
+    assert held == [
+        lift.Held(now + timedelta(days=3 if active == "hk" else 1), "hk", "2.20.0"),
+        lift.Held(now + timedelta(days=4), "hk", "2.20.1"),
+        lift.Held(None, "hk", "2.20.2")
+    ]
+    for command in [*TOOLS, SYNC]:
+        fp.register(command)
+    lift.write(lifts)
+    assert lift.agreed("hk", lift.mise_pins()) == "2.19.5"
+
+
 def test_table_holds_back_each_tool_past_the_newest_its_report_gives(
     lift        : ModuleType,
     monkeypatch : MonkeyPatch,
@@ -2714,3 +2842,89 @@ def test_write_runs_only_the_relock_for_an_npm_lift(
     )
 
     assert [list(call) for call in fp.calls] == [BUN, SYNC]
+
+
+@mark.parametrize(
+    ("upgraded_tool", "days"),
+    [
+        param("hk", 4, id = "apple silicon upgrades hk"),
+        param("cargo:hk", 4, id = "intel mac upgrades cargo:hk"),
+        param("hk", 1, id = "cargo still holds the version mise wrote")
+    ]
+)
+def test_write_synchronizes_platform_split_mise_tools(
+    days          : int,
+    fp            : FakeProcess,
+    lift          : ModuleType,
+    upgraded_tool : str,
+    workdir       : Callable[[dict[str, str]], Path]
+):
+    """
+    Pins that when `mise upgrade --bump` moves only the active declaration
+    of a platform-split tool, the write rewrites the inactive declaration to
+    that same version only if both backends have cleared it. Otherwise, both
+    the config and lockfile retain their original contents.
+    """
+    root = workdir(
+        {
+            ".mise/config.toml": (
+                "[tools]\n"
+                '"cargo:hk" = { version = "2.19.0", os = ["macos/x64"] }\n'
+                'hk         = { version = "2.19.0", '
+                'os = ["linux", "macos/arm64", "windows"] }\n'
+            )
+        }
+    )
+    config = root / ".mise/config.toml"
+    lock   = root / ".mise/mise.lock"
+    lock.write_bytes(b'[[tools.hk]]\r\nversion = "2.19.0"\r\n')
+
+    def upgrade(_: object):
+        """
+        Rewrites only the active declaration of `hk` to `"2.19.5"`, leaving
+        the other platform's declaration at `"2.19.0"`.
+        """
+        home = lift.Home(".mise/config.toml", keys=("tools", upgraded_tool))
+        lock.write_bytes(b'[[tools.hk]]\nversion = "2.19.5"\n')
+        config.write_text(
+            home.rewrite("2.19.5", "2.19.0", config.read_text()),
+            encoding = "utf-8"
+        )
+
+    fp.register(["mise", "upgrade", "--bump", "cargo:hk", "hk"], callback=upgrade)
+    fp.register(CUTOFF, stdout="3d")
+    now  = datetime.now(UTC)
+    when = lambda age: (now - timedelta(days=age)).isoformat()
+    for tool in lift.mise_pins():
+        age = 5 if tool.package == upgraded_tool else days
+        fp.register(
+            [*REMOTE[:-1], tool.package],
+            stdout = dumps(
+                [
+                    {"version": "2.20.0", "created_at": when(4)},
+                    {"version": "2.19.5", "created_at": when(age)}
+                ]
+            )
+        )
+    for command in [*TOOLS, SYNC]:
+        fp.register(command)
+
+    lifted = lift.Lift.of(
+        "hk",
+        lift.mise_pins(),
+        lift.Reports({("mise", upgraded_tool, "2.19.0"): "2.20.0"})
+    )
+    if days < 3:
+        before = config.read_bytes(), lock.read_bytes()
+        with raises(SystemExit, match="hk 2.19.5"):
+            lift.write([lifted])
+        assert (config.read_bytes(), lock.read_bytes()) == before
+        return
+    lift.write([lifted])
+
+    after = lift.mise_pins()
+    assert lift.agreed("hk", after) == "2.19.5"
+    assert {each.package: each.written for each in after} == {
+        "cargo:hk" : "2.19.5",
+        "hk"       : "2.19.5"
+    }

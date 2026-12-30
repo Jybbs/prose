@@ -1,7 +1,7 @@
 <div align="center">
 <img src="../site/public/nameplate.svg" alt="Prose, a Python typesetter for the reader." width="900">
 
-[![Rust](../site/public/badges/rust.svg)![1.100+](https://img.shields.io/badge/1.100+-8a80cb?style=for-the-badge)](https://www.rust-lang.org/)
+[![Rust](../site/public/badges/rust.svg)![1.101+](https://img.shields.io/badge/1.101+-8a80cb?style=for-the-badge)](https://www.rust-lang.org/)
 [![Python](../site/public/badges/python.svg)![3.10+](https://img.shields.io/badge/3.10+-8a80cb?style=for-the-badge)](https://www.python.org/)
 [![Coverage](../site/public/badges/coverage.svg)![percent](https://img.shields.io/codecov/c/github/Jybbs/prose?style=for-the-badge&label=&color=8a80cb)](https://codecov.io/gh/Jybbs/prose)
 [![Documentation](../site/public/badges/docs.svg)![Docs](https://img.shields.io/badge/Docs-8a80cb?style=for-the-badge)](https://prose.fyi/)
@@ -31,7 +31,7 @@ The trade-offs minimalist formatters were built to avoid (*wider diffs, more ver
 
 ---
 
-## 🪄 Install & Usage
+## ⌨️ Install & Usage
 
 ```bash
 uv tool install prose-formatter
@@ -86,3 +86,9 @@ Once mise's shell hook has put `.mise/bin` on the path, a bare `prose` inside th
 `mise tasks` lists every available task, and `mise ci` runs the full local sweep that mirrors GitHub Actions. The contributor guide at `.github/CONTRIBUTING.md` walks a change from setting up a clone and filing or picking up an issue, through the fixture case a fix is reviewed against and the commit, to the pull request and the checks that run on it.
 
 For the architecture, the [**architecture section**](https://prose.fyi/architecture/) walks the types and modules *Prose* is built from, setting the public `Source`, `Pipeline`, and `RuleId` beside the shared pieces every rule is composed from, and the [**pipeline order**](https://prose.fyi/reference/pipeline-order) sets out the fixed order the rules run in and why each rule sits where it does.
+
+---
+
+## ©️ License
+
+*Prose* is available under the [**MIT License**](https://opensource.org/license/mit).

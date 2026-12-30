@@ -21,7 +21,7 @@ jobs:
   plan:
     name            : 🗺️ Plan
     if              : ${{ !github.event.pull_request.draft }}
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     outputs:

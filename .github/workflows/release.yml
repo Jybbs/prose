@@ -23,7 +23,7 @@ jobs:
   plan:
     name            : 🗺️ Plan
     if              : &ready ${{ !github.event.pull_request.draft }}
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     outputs:
@@ -146,7 +146,7 @@ jobs:
         with : { show-summary: false, subject-path: "dist/*" }
 
       - name : Attest PEP 740 provenance to PyPI
-        uses : astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        uses : astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
 
       - name : Publish to PyPI
         run  : mise run gha:publish

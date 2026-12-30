@@ -53,7 +53,7 @@ jobs:
     name            : 🗺️ Plan
     if              : &ready ${{ !github.event.pull_request.draft }}
     outputs         : { matrix: "${{ steps.matrix.outputs.matrix }}" }
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     steps:
@@ -102,7 +102,7 @@ jobs:
 
       - name : Look up the mutation set
         id   : mutations
-        uses : &cache-restore actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key         : &mutations-key ${{ steps.python.outputs.mutations }}${{ hashFiles('Cargo.lock', 'corpus/Cargo.toml', 'corpus/src/bin/mutate.rs') }}
           lookup-only : true
@@ -116,14 +116,14 @@ jobs:
         run  : mise run rust:bake
 
       - name : Save the baseline stage
-        uses : &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : ${{ steps.python.outputs.stage }}${{ github.sha }}
           path : &stage-git ${{ runner.temp }}/stage/.git
 
       - name : Save the mutation set
         if   : ${{ steps.mutations.outputs.cache-hit != 'true' }}
-        uses : *cache-save
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *mutations-key
           path : *mutations-dir
@@ -173,7 +173,7 @@ jobs:
       - *interpreter
 
       - name : Restore the mutation set
-        uses : *cache-restore
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *mutations-key
           path : *mutations-dir
@@ -199,7 +199,7 @@ jobs:
 
       - name : Restore the baseline stage
         id   : stage
-        uses : *cache-restore
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key          : ${{ steps.python.outputs.stage }}${{ env.PARENT }}
           path         : *stage-git

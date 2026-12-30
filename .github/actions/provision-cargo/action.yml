@@ -43,7 +43,7 @@ runs:
       uses : $/.github/actions/mise-floor
 
     - name : Install mise tools
-      uses : jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      uses : jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       with:
         cache_max_age_days : 0
         cache_save         : ${{ inputs.shared-key != '' && inputs.save != 'false' && inputs.exclusive != 'true' }}
@@ -58,7 +58,7 @@ runs:
     - name : Restore the mbx cache
       env  : { NODE_OPTIONS: "${{ inputs.summary == 'false' && '--import=data:text/javascript,delete%20process.env.GITHUB_STEP_SUMMARY' || '' }}" }
       if   : ${{ contains(inputs.tools, 'mr-boxington') }}
-      uses : jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
+      uses : jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
       with:
         backend                   : ${{ inputs.shared-key == '' && 'local' || 'github' }}
         cache-key                 : mbx-${{ runner.os }}-${{ inputs.save == 'false' && 'ro-' || 'warm-' }}${{ inputs.shared-key }}-${{ github.sha }}
@@ -68,4 +68,4 @@ runs:
           mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-
           ${{ inputs.exclusive != 'true' && format('mbx-{0}-warm-', runner.os) || '' }}
         save-on-workflow-dispatch : ${{ inputs.save != 'false' }}
-        version                   : 2.2.0
+        version                   : 2.6.0

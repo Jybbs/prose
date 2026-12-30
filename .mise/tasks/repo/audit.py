@@ -4,7 +4,7 @@
 # MISE description="Audit the CI invariants no other gate covers"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml==6.0.3"]
+# dependencies = ["pyyaml==6.0.5"]
 # ///
 """
 Audits the CI invariants no other gate covers, exiting nonzero if any of

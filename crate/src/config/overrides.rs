@@ -145,13 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn matches_a_separator_through_a_negated_class() {
-        let parsed = overrides("[[overrides]]\npaths = [\"src[!_]mod.py\"]\n").expect("parses");
-
-        assert!(parsed[0].matches(Path::new("/proj/src/mod.py"), Path::new("/proj")));
-    }
-
-    #[test]
     fn matches_anchors_to_the_declaring_directory() {
         let parsed = overrides("[[overrides]]\npaths = [\"tests/**\"]\n").expect("parses");
         let anchor = Path::new("/proj");
@@ -200,6 +193,13 @@ mod tests {
         let parsed = overrides("[[overrides]]\npaths = [\"**\"]\n").expect("parses");
 
         assert!(!parsed[0].matches(Path::new("/other/mod.py"), Path::new("/proj")));
+    }
+
+    #[test]
+    fn matches_rejects_a_separator_through_a_negated_class() {
+        let parsed = overrides("[[overrides]]\npaths = [\"src[!_]mod.py\"]\n").expect("parses");
+
+        assert!(!parsed[0].matches(Path::new("/proj/src/mod.py"), Path::new("/proj")));
     }
 
     #[test]

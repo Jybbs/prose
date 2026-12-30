@@ -57,7 +57,7 @@ jobs:
   checks:
     name            : ${{ matrix.name }}
     if              : &ready ${{ !github.event.pull_request.draft }}
-    runs-on         : &ubuntu ubuntu-24.04
+    runs-on         : &ubuntu ubuntu-26.04
     timeout-minutes : &timeout 15
 
     strategy:
@@ -156,13 +156,13 @@ jobs:
 
       - name : Save the wasm module
         if   : ${{ github.event_name != 'pull_request' && steps.wasm-module.outputs.cache-hit != 'true' }}
-        uses : &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : ${{ steps.wasm-module.outputs.key }}
           path : &module-path site/public/wasm
 
       - name : Upload the wasm module
-        uses : &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found : error
           name              : &module wasm-module
@@ -184,7 +184,7 @@ jobs:
 
       - name : Restore the OG card cache
         id   : og-cards
-        uses : &cache-restore actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key          : &og-key og-cards-${{ runner.os }}-${{ github.sha }}
           path         : &og-path .cache/og
@@ -192,7 +192,7 @@ jobs:
 
       - name : Restore the highlight cache
         id   : highlights
-        uses : *cache-restore
+        uses : actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key          : &highlight-key highlights-${{ runner.os }}-${{ github.sha }}
           path         : &highlight-path .cache/highlight
@@ -204,20 +204,20 @@ jobs:
 
       - name : Save the OG card cache
         if   : ${{ github.event_name != 'pull_request' && steps.og-cards.outputs.cache-hit != 'true' }}
-        uses : *cache-save
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *og-key
           path : *og-path
 
       - name : Save the highlight cache
         if   : ${{ github.event_name != 'pull_request' && steps.highlights.outputs.cache-hit != 'true' }}
-        uses : *cache-save
+        uses : actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key  : *highlight-key
           path : *highlight-path
 
       - name : Upload the site bundle
-        uses : *upload
+        uses : actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           if-no-files-found : error
           name              : &bundle site-bundle
@@ -240,12 +240,12 @@ jobs:
 
       - &download-bundle
         name : Download the site bundle
-        uses : &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses : actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with : { name: *bundle, path: *dist }
 
       - &download-module
         name : Download the wasm module
-        uses : *download
+        uses : actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with : { name: *module, path: site/.vitepress/dist/wasm }
 
       - name : Restore the WebKit system packages
@@ -278,7 +278,7 @@ jobs:
           accountId       : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           apiToken        : ${{ secrets.CLOUDFLARE_TOKEN }}
           command         : pages deploy site/.vitepress/dist --project-name=prose --branch=${{ env.REF }} --commit-dirty=true
-          wranglerVersion : "4.164.0"
+          wranglerVersion : "4.177.0"
 
   deploy:
     name            : 🪁 Deploy
