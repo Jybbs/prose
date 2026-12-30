@@ -2,7 +2,7 @@
 # MISE description="Emit the matrix for the wheel build or the corpus subset probe"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml==6.0.3"]
+# dependencies = ["pyyaml==6.0.5"]
 # ///
 """
 Plans a workflow run, emitting the matrix its jobs fan out over.

@@ -3,7 +3,7 @@
 # MISE description="List, try, and write every outdated pin"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["packaging==26.3", "tomlkit==0.15.2"]
+# dependencies = ["packaging==26.4", "tomlkit==0.15.3"]
 # ///
 """
 Lists every pin behind its newest release as one Markdown table, then
@@ -17,10 +17,12 @@ A pin is read from each home it is written in. Pins sharing a name, which
 covers every set `repo:audit` holds equal, take one row and move together,
 and so do the `ruff_*` crates with the `ruff` tool and the release
 `[package.metadata.ruff]` names. The reports of mise, Cargo, uv, and bun
-give the newest release of the pins they cover, and a registry gives it
-for every other pin. A release any of these cooldowns holds back stays out
-of the newest release a row lifts to, so no row or write takes one until
-it clears.
+give the newest release of the pins they cover, and a registry gives it for
+every other pin. A release any of these cooldowns holds back stays out of
+the newest release a row lifts to, so no row or write takes one until it
+clears. For a tool with separate platform declarations, the newest common
+release must clear every backend's window. The held table gives the last
+clearance time, or leaves it blank if any date is unknown.
 
 `--try` lifts every pin in a scratch clone carrying the checkout's
 uncommitted and untracked files and runs `mise ci` there, logging each
@@ -32,19 +34,20 @@ left to hold back, ends the trial with a report that the failure remains
 with every major lift held back. Where holding back two or more major lifts
 passes, it retries with each one held back in turn and stops at the first
 that passes, keeping every major lift held back where none does. `--write`
-moves each tool through `mise upgrade --bump`, each site package through
-`bun update --latest`, and each action not written through a YAML anchor
-through `pinact`, each under its own release window, then writes every other
-pin into its homes, locks and installs each tool a lifted mise pin names,
-moves each lifted package in its manager's lockfile, and runs `mise relock`,
-taking the holds the trial settles on when `--try` is given too. `--hold
-<pin>` leaves a pin where it stands, and a name the table omits exits 2
-before any trial or write.
+moves tools through `mise upgrade --bump`, each site package through `bun
+update --latest`, and each action not written through a YAML anchor through
+`pinact`, each under its own release window. Where a split tool needs an
+earlier common release, the write pins it directly on every platform. It
+writes the remaining pins, locks and installs the lifted tools, moves each
+lifted package in its manager's lockfile, and runs `mise relock`, taking the
+holds the trial settles on when `--try` is given too. `--hold <pin>` leaves
+a pin where it stands, and a name the table omits exits 2 before any trial
+or write.
 """
 
 from argparse           import ArgumentParser
 from collections        import defaultdict
-from collections.abc    import Iterator
+from collections.abc    import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses        import dataclass, field, replace
 from datetime           import UTC, datetime, timedelta
@@ -72,7 +75,6 @@ from typing         import TextIO
 from urllib.parse   import quote
 from urllib.request import Request, urlopen
 
-AGE          = "24h"
 AGENT        = "prose lock:lift (https://github.com/Jybbs/prose)"
 CARGO_REPORT = ("cargo", "update", "--dry-run", "--verbose")
 CONFIG       = ".mise/config.toml"
@@ -180,6 +182,14 @@ class Pin:
         return ECOSYSTEMS.get(self.source)
 
     @property
+    def minimum_age(self) -> str:
+        """
+        Reads the tool's own release cutoff or the shared mise setting.
+        """
+        option = ("tools", self.package, "minimum_release_age")
+        return nested(option, toml(CONFIG)) or cutoff()
+
+    @property
     def reported(self) -> tuple[str, str, str]:
         """
         Keys this pin as a manager's report lists it, by its source, its
@@ -285,8 +295,7 @@ class Pin:
         if not newer:
             return []
         if self.source == "mise":
-            option = ("tools", self.package, "minimum_release_age")
-            age    = nested(option, toml(CONFIG)) or cutoff()
+            age = self.minimum_age
         else:
             age   = window(self.windowed)
             now   = datetime.now(UTC)
@@ -546,17 +555,19 @@ class Lift:
     published : datetime | None
     targets   : dict[str, str]
     alerts    : tuple[int, ...] = ()
+    left      : frozenset[Home] = frozenset()
 
     @property
     def edits(self) -> set[tuple[Home, str, str]]:
         """
         Lists each home this row moves beside the text its written version
-        becomes and that version.
+        becomes and that version, including any upgraded home its command
+        left behind for another platform.
         """
         return {
             (pin.home, self.targets[pin.written], pin.written)
             for pin in self.pins
-            if pin.home and not pin.upgraded
+            if pin.home and (not pin.upgraded or pin.home in self.left)
         }
 
     @property
@@ -639,13 +650,18 @@ class Lift:
         )
         return replace(self, alerts=cleared)
 
-    def moved_to(self, version: str) -> "Lift":
+    def moved_to(
+        self,
+        version : str,
+        left    : frozenset[Home] = frozenset()
+    ) -> "Lift":
         """
         Builds this row with every home of its pins moving to `version`, as
-        each home writes it.
+        each home writes it, keeping each of `left` in its edits.
         """
         return replace(
             self,
+            left    = self.left | left,
             targets = {
                 pin.written: pin.home.shown(version) for pin in self.pins if pin.home
             }
@@ -657,7 +673,8 @@ class Lift:
         Builds the row lifting `pins` to their newest release, giving `None`
         where they already stand at it. The pins carrying a source of their
         own agree on the version they stand at, and where a report covers
-        any of them, the reports alone give the newest release.
+        any of them, the reports give the newest release. A split tool must
+        clear the cutoff on every platform.
         """
         if any(pin.source == "action" for pin in pins):
             return cls.action(pins, name)
@@ -674,10 +691,25 @@ class Lift:
         if ordered(newest.version) <= ordered(current):
             return None
 
-        if covered:
+        left = frozenset()
+        if tools := split_tools(covered):
+            ceiling      = ordered(newest.version)
+            available, _ = platform_releases(tools)
+            version      = max(
+                (each for each in available if ordered(each) <= ceiling),
+                default = None,
+                key     = ordered
+            )
+            if not version:
+                return None
+            if version != newest.version:
+                left = frozenset(tool.home for tool in tools if tool.home)
+            newest = available[version]
+        elif covered:
             newest = origin.released(newest.version)
         return cls(
             current   = current,
+            left      = left,
             name      = name,
             newest    = newest.version,
             pins      = tuple(pins),
@@ -813,15 +845,19 @@ def window(source: str) -> str:
 @cache
 def cutoff() -> str:
     """
-    Reads the `minimum_release_age` mise's settings name, or mise's own
-    `24h` default where no setting names one.
+    Reads mise's effective release window, falling back to the project's
+    setting if the command fails or prints no value.
     """
     read = run(
         ["mise", "settings", "get", "minimum_release_age"],
         capture_output = True,
         text           = True
     )
-    return read.stdout.strip() if read.returncode == 0 else AGE
+    if read.returncode == 0 and read.stdout.strip():
+        return read.stdout.strip()
+    if age := nested(("settings", "minimum_release_age"), toml(CONFIG)):
+        return age
+    raise SystemExit("cannot determine mise's minimum_release_age")
 
 
 def downloaded(url: str) -> bytes:
@@ -843,6 +879,46 @@ def fetched(url: str) -> dict:
     return from_json(downloaded(url))
 
 
+def split_tools(pins: Iterable[Pin]) -> tuple[Pin, ...]:
+    """
+    Returns the mise declarations of a tool split across platforms.
+    """
+    tools = tuple(pin for pin in pins if pin.source == "mise")
+    return tools if len(tools) > 1 else ()
+
+
+@cache
+def platform_releases(tools: tuple[Pin, ...]) -> tuple[dict[str, Release], list[Held]]:
+    """
+    Separates a split tool's available releases from those still waiting
+    for a backend. Both the publication and the end of the cooldown use the
+    latest date across platforms. A missing date keeps the release on hold
+    indefinitely.
+    """
+    listings = defaultdict(dict)
+    for tool in tools:
+        age = tool.minimum_age
+        for release in tool.releases():
+            listings[release.version][tool] = release, release.cleared(age)
+    first     = tools[0]
+    current   = ordered(first.written)
+    available = {}
+    held      = []
+    now       = datetime.now(UTC)
+    for version, backends in listings.items():
+        key = ordered(version)
+        if key <= current or (key.is_prerelease and not current.is_prerelease):
+            continue
+        dates  = [date for _, date in backends.values() if date is not None]
+        clears = max(dates) if len(dates) == len(tools) else None
+        if clears is None or clears > now:
+            held.append(Held(clears, first.name, version))
+        else:
+            published = max(release.published for release, _ in backends.values())
+            available[version] = Release(version, published)
+    return available, held
+
+
 def flagged(option: str, values: set[str]) -> list[str]:
     """
     Places `option` ahead of each of `values` in sorted order, the way a
@@ -854,23 +930,44 @@ def flagged(option: str, values: set[str]) -> list[str]:
 def followed(lifts: list[Lift], source: str, versions: dict[str, str]) -> list[Lift]:
     """
     Moves each of `lifts` holding a pin of `source` whose package `versions`
-    names to that version, so every home of the row follows the version the
-    command of that source wrote.
+    names to that version, so every home of the row follows the version
+    the command of that source wrote. Where a row carries several homes of
+    `source`, as platform-split mise tools do, the version that moved leads
+    and any home the command left at its old version stays for the lift
+    to write.
     """
-    return [
-        lift.moved_to(versions[pin.package])
-        if (
-            pin := next(
-                (
-                    each for each in lift.pins
-                    if each.source == source and each.package in versions
-                ),
-                None
-            )
+    updated = []
+    for lift in lifts:
+        matching = [
+            each for each in lift.pins
+            if each.source == source and each.package in versions
+        ]
+        if not matching:
+            updated.append(lift)
+            continue
+        changed = [
+            versions[each.package] for each in matching
+            if versions[each.package] != each.written
+        ]
+        version = (
+            max(changed, key=ordered) if changed else versions[matching[0].package]
         )
-        else lift
-        for lift in lifts
-    ]
+        if changed and source == "mise":
+            tools = split_tools(lift.pins)
+            if (
+                len(set(changed)) > 1
+                or (tools and version not in platform_releases(tools)[0])
+            ):
+                raise SystemExit(
+                    f"{lift.name} {version} is not eligible on all platforms"
+                )
+        left = frozenset(
+            each.home for each in matching
+            if each.home and each.upgraded
+            if versions[each.package] == each.written != version
+        )
+        updated.append(lift.moved_to(version, left))
+    return updated
 
 
 def index(crate: str) -> str:
@@ -1000,10 +1097,11 @@ def ordered(version: str) -> Version:
 
 def output(*command: str, cwd: str | Path | None = None) -> str:
     """
-    Runs `command` and captures everything it prints, stderr included,
-    stopping the task with that output where the command exits nonzero.
+    Keeps diagnostics separate from JSON reports. Text reports include
+    stderr because Cargo prints its updates there.
     """
-    ran = run([*command], cwd=cwd, stderr=STDOUT, stdout=PIPE, text=True)
+    diagnostics = None if "--json" in command else STDOUT
+    ran         = run([*command], cwd=cwd, stderr=diagnostics, stdout=PIPE, text=True)
     if ran.returncode:
         raise SystemExit(f"{join(command)} exited {ran.returncode}:\n{ran.stdout}")
     return ran.stdout
@@ -1241,7 +1339,8 @@ def table() -> tuple[list[Lift], list[Held]]:
     by name, each carrying the open Dependabot alerts its lift clears,
     beside each newer release a cooldown holds back from a tool, a crate, a
     docs-site package, or a crate package, sorted by name and version, one
-    entry per row and release at the earliest time any of its pins clears.
+    entry per row and release. Split tools wait for every platform, while
+    other rows give the earliest time any of their pins clears.
     """
     found   = pins()
     reports = Reports.read(sorted({pin.script for pin in found} - {None}))
@@ -1249,12 +1348,20 @@ def table() -> tuple[list[Lift], list[Held]]:
     for pin in found:
         grouped[pin.name].append(pin)
 
-    cooled = {pin.reported: pin for pin in found if pin.windowed in {
-        "action", "bun", "cargo", "mise", "uv"
-    }}
+    split = {
+        name: tools for name, group in grouped.items() if (tools := split_tools(group))
+    }
+    cooled = {pin.reported: pin for pin in found
+        if not (pin.source == "mise" and pin.name in split)
+        if pin.windowed in {
+            "action", "bun", "cargo", "mise", "uv"
+        }}
     with ThreadPoolExecutor() as pool:
-        newer = pool.map(lambda pin: pin.held(reports), cooled.values())
-        held  = sorted(
+        newer = chain(
+            pool.map(lambda pin: pin.held(reports), cooled.values()),
+            pool.map(lambda tools: platform_releases(tools)[1], split.values())
+        )
+        held = sorted(
             {
                 (each.name, each.version): each
                 for each in sorted(
@@ -1376,17 +1483,28 @@ def upgraded(lifts: list[Lift]) -> list[Lift]:
     and a site package's manifest keeps its own layout.
     """
     moved = [pin for lift in lifts for pin in lift.pins]
-    if tools := {pin.package for pin in moved if pin.source == "mise" and pin.upgraded}:
-        output("mise", "upgrade", "--bump", *sorted(tools))
-        lifts = followed(
-            lifts    = lifts,
-            source   = "mise",
-            versions = {
-                pin.package: pin.written
-                for pin in mise_pins()
-                if pin.package in tools
-            }
-        )
+    tools = {
+        pin.package for lift in lifts for pin in lift.pins
+        if pin.source == "mise" and pin.upgraded and pin.home not in lift.left
+    }
+    if tools:
+        files = (Path(CONFIG), Path(".mise/mise.lock"))
+        saved = {path: path.read_bytes() for path in files if path.exists()}
+        try:
+            output("mise", "upgrade", "--bump", *sorted(tools))
+            lifts = followed(
+                lifts    = lifts,
+                source   = "mise",
+                versions = {
+                    pin.package: pin.written
+                    for pin in mise_pins()
+                    if pin.package in tools
+                }
+            )
+        except (Exception, SystemExit):
+            for path, contents in saved.items():
+                path.write_bytes(contents)
+            raise
 
     if actions := {pin.package for pin in moved if pin.source == "action"}:
         output(

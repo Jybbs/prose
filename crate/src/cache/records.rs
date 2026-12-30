@@ -46,14 +46,14 @@ impl RenderedText {
     pub fn new(block: &[u8], color: bool) -> Self {
         Self {
             color,
-            compressed: lz4_flex::compress_prepend_size(block),
+            compressed: lz4_flex::block::compress_prepend_size(block),
         }
     }
 
     /// The rendered block, `None` where the stored bytes do not decompress.
     #[must_use]
     pub fn block(&self) -> Option<Vec<u8>> {
-        lz4_flex::decompress_size_prepended(&self.compressed).ok()
+        lz4_flex::block::decompress_size_prepended(&self.compressed).ok()
     }
 }
 

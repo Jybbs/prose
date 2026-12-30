@@ -9,9 +9,9 @@ use indexmap::IndexMap;
 use ruff_python_ast::{
     CmpOp, ExceptHandler, Expr, ExprCompare, ExprDictComp, ExprGenerator, ExprLambda, ExprList,
     ExprListComp, ExprNamed, ExprSetComp, ExprTuple, Identifier, MatchCase, Operator, Parameters,
-    Pattern, PatternMatchAs, PatternMatchMapping, PatternMatchStar, Stmt, StmtAnnAssign,
-    StmtAssign, StmtAugAssign, StmtClassDef, StmtDelete, StmtFor, StmtFunctionDef, StmtGlobal,
-    StmtIf, StmtImport, StmtImportFrom, StmtTry, StmtWhile, StmtWith, UnaryOp,
+    Pattern, PatternMatchAs, PatternMatchStar, Stmt, StmtAnnAssign, StmtAssign, StmtAugAssign,
+    StmtClassDef, StmtDelete, StmtFor, StmtFunctionDef, StmtGlobal, StmtIf, StmtImport,
+    StmtImportFrom, StmtTry, StmtWhile, StmtWith, UnaryOp,
     name::Name,
     visitor::{Visitor, walk_arguments, walk_expr, walk_parameters, walk_pattern},
 };
@@ -676,10 +676,12 @@ impl<'a> Visitor<'a> for Builder {
             })
             | Pattern::MatchStar(PatternMatchStar {
                 name: Some(name), ..
-            })
-            | Pattern::MatchMapping(PatternMatchMapping {
-                rest: Some(name), ..
             }) => self.record_identifier(name, BindingKind::Assignment),
+            Pattern::MatchMapping(mapping) => {
+                if let Some(name) = mapping.rest() {
+                    self.record_identifier(name, BindingKind::Assignment);
+                }
+            }
             _ => {}
         }
         walk_pattern(self, pattern);

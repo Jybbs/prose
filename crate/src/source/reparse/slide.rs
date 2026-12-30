@@ -414,11 +414,19 @@ impl<M: Mode> Transformer for Slide<M> {
             MatchStar,
             MatchValue,
         );
-        if let Pattern::MatchAs(ast::PatternMatchAs { name, .. })
-        | Pattern::MatchStar(ast::PatternMatchStar { name, .. })
-        | Pattern::MatchMapping(ast::PatternMatchMapping { rest: name, .. }) = &mut *pattern
-        {
-            self.slide_names(name.as_mut());
+        match &mut *pattern {
+            Pattern::MatchAs(ast::PatternMatchAs { name, .. })
+            | Pattern::MatchStar(ast::PatternMatchStar { name, .. }) => {
+                self.slide_names(name.as_mut());
+            }
+            Pattern::MatchMapping(mapping) => {
+                for item in &mut mapping.items {
+                    if let ast::MappingPatternItem::Rest(name) = item {
+                        self.slide_names(Some(name));
+                    }
+                }
+            }
+            _ => {}
         }
         walk_pattern(self, pattern);
     }

@@ -91,7 +91,7 @@ pub(super) struct Effects<'src> {
 /// visiting a store expression. Such writes use source order alone.
 #[derive(Default)]
 struct Writes {
-    ordered: SmallVec<[Action; 1]>,
+    ordered: SmallVec<Action, 1>,
     other: Vec<TextSize>,
 }
 

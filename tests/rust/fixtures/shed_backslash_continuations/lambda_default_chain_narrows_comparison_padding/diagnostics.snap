@@ -1,0 +1,6 @@
+---
+source: tests/rust/integration.rs
+expression: render(diagnostics)
+input_file: tests/rust/fixtures/shed_backslash_continuations/lambda_default_chain_narrows_comparison_padding/input.py
+---
+shed-backslash-continuations@39..75

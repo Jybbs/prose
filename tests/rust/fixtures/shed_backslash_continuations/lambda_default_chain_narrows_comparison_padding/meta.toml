@@ -1,0 +1,7 @@
+[docs]
+previewable = false
+title       = "Comparison Spacing in a Lambda Default"
+
+description = '''
+The default for `ready` joins two independent comparisons, `loaded_count == 1` and `errors == 0`, with `and`. **Removing the backslash brings both comparisons onto one line and leaves one space before the second `==`**, even though the lambda body spans multiple lines.
+'''

@@ -54,7 +54,7 @@ function brandImage(file: string, read: (file: string) => Buffer): BrandImage {
 
 function fontFile(face: Omit<Font, 'data'>): string {
   const id = face.name.toLowerCase().replaceAll(' ', '-')
-  return require.resolve(`@fontsource/${id}/files/${id}-latin-${face.weight}-${face.style}.woff`)
+  return require.resolve(`@fontsource/${id}/files/${id}-latin-${face.weight}-${face.style}.woff2`)
 }
 
 function dataUri(svg: Buffer): string {

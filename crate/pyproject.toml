@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "maturin"
-requires      = ["maturin==1.16.0"]
+requires      = ["maturin==1.17.1"]
 
 [project]
 authors = [{ name = "Jybbs" }]

@@ -3,7 +3,7 @@
 # MISE description="Move the crate to a later version, by part or exactly"
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tomlkit==0.15.2"]
+# dependencies = ["tomlkit==0.15.3"]
 # ///
 """
 Moves `crate/Cargo.toml` and the `prose` entry of `Cargo.lock` to a later
