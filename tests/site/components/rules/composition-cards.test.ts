@@ -116,6 +116,14 @@ describe('CompositionCards', () => {
     expect(wrapper.get('#beta_case').attributes('data-open')).toBe('true')
   })
 
+  it('keeps the body of each closed card out of the tab order', async () => {
+    const wrapper = render()
+    const inert = () => wrapper.findAll('.fixture-card-body').map(body => (body.element as HTMLElement).inert)
+    expect(inert()).toStrictEqual([true, true, true])
+    await wrapper.get('#beta_case .fixture-card-summary').trigger('click')
+    expect(inert()).toStrictEqual([true, false, true])
+  })
+
   it('shows the toggle bar on the open card alone', async () => {
     const wrapper = render()
     await wrapper.get('#beta_case').trigger('click')

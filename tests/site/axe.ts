@@ -538,12 +538,19 @@ function probeGrounds(
         return stretch
       }
       const nonBreakingSpace = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/
+      const inside = (rect: DOMRect, other: DOMRect): boolean =>
+        rect.left >= other.left && rect.right <= other.right && rect.top >= other.top && rect.bottom <= other.bottom
+      // Chromium gives a run that `text-overflow: ellipsis` cuts short two
+      // client rects on its one line, the whole run and the part ahead of the
+      // ellipsis, so a rect inside another rect of the same range is dropped,
+      // the first of two equal rects staying.
       const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[]): void => {
         range.setStart(text, start)
         range.setEnd(text, end)
-        for (const rect of range.getClientRects()) {
-          if (rect.width > 0 && rect.height > 0) into.push(rect)
-        }
+        const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
+        const outer = (rect: DOMRect, index: number): boolean =>
+          rects.every((other, at) => at === index || !inside(rect, other) || (inside(other, rect) && at > index))
+        into.push(...rects.filter(outer))
       }
       const isPlanar = (matrix: DOMMatrixReadOnly): boolean =>
         Math.abs(matrix.m14) < 1e-6 && Math.abs(matrix.m24) < 1e-6 && matrix.m44 > 1e-6 && Number.isFinite(matrix.m44)
@@ -1132,6 +1139,45 @@ async function captureBand(page: Page, parts: GroundProbe[][], frame: Frame): Pr
   return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: pixels[index]! }]))
 }
 
+// Reads the `Ground` of the text `probe` names again once it sits at the center
+// of each scroll container holding it, clear of a strip a container draws at
+// its edge, and restores each container's scroll offset afterward.
+async function centered(page: Page, probe: GroundProbe): Promise<Ground> {
+  const element = page.locator(`[${GROUND}="${probe.at}"]`)
+  const views = probe.ports.filter(port => port.depth >= 0)
+  const saved = await element.evaluate((node, ports) => {
+    const ancestors: Element[] = []
+    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) ancestors.push(ancestor)
+    // Measures the travel in the container's own pixels, `scale` to a viewport
+    // pixel, from the middle of its client area to the middle of the text, zero
+    // along an axis the container does not scroll.
+    const travel = (text: number, middle: number, scale: number): number => (scale ? (text - middle) / scale : 0)
+    return ports.map(({ depth, scaleX, scaleY }) => {
+      const container = ancestors[depth]!
+      const { clientHeight, clientLeft, clientTop, clientWidth, scrollLeft, scrollTop } = container
+      const box = container.getBoundingClientRect()
+      const rect = node.getBoundingClientRect()
+      const middleX = (scaleX < 0 ? box.right : box.left) + (clientLeft + clientWidth / 2) * scaleX
+      const middleY = (scaleY < 0 ? box.bottom : box.top) + (clientTop + clientHeight / 2) * scaleY
+      container.scrollBy({
+        behavior: 'instant',
+        left: travel(rect.x + rect.width / 2, middleX, scaleX),
+        top: travel(rect.y + rect.height / 2, middleY, scaleY)
+      })
+      return { depth, left: scrollLeft, top: scrollTop }
+    })
+  }, views)
+  try {
+    return await groundOf(page, (await probeGrounds(page, 1, probe.at)).items[0]!)
+  } finally {
+    await element.evaluate((node, offsets) => {
+      const ancestors: Element[] = []
+      for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) ancestors.push(ancestor)
+      for (const { depth, left, top } of offsets) ancestors[depth]!.scrollTo({ behavior: 'instant', left, top })
+    }, saved)
+  }
+}
+
 // Runs `axe-core` over the page, or over the elements the Playwright selector
 // `scope` matches, limited to the rules `runOnly` names where it names any. A
 // text whose contrast `axe-core` leaves unresolved, a glyph `aria-hidden` hides
@@ -1202,7 +1248,10 @@ async function contrastFailures(page: Page, unresolved: string[]): Promise<strin
   }
   const failed: string[] = []
   for (const [at, target] of unresolved.entries()) {
-    const ground = grounds.get(at) ?? (await groundOf(page, items[at]!))
+    const item = items[at]!
+    const read = grounds.get(at) ?? (await groundOf(page, item))
+    const contained = item.ports.some(port => port.depth >= 0)
+    const ground = read.pixels.length === 0 && contained ? await centered(page, item) : read
     const ratio = lowestContrast(ground)
     if (ratio < textFloor) failed.push(`${target} at ${ratio.toFixed(2)}:1`)
   }

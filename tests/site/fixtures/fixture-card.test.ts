@@ -78,6 +78,16 @@ describe('FixtureCard', () => {
     expect(w.get('.fixture-card').attributes('data-open')).toBe('true')
   })
 
+  it('keeps the body of a closed card out of the tab order', async () => {
+    const w = card()
+    const inert = () => (w.get('.fixture-card-body').element as HTMLElement).inert
+    expect(inert()).toBe(true)
+    await w.get('.fixture-card-summary').trigger('click')
+    expect(inert()).toBe(false)
+    await w.get('.fixture-card-summary').trigger('click')
+    expect(inert()).toBe(true)
+  })
+
   // `FixtureNoChange` reserves the toggle's footprint with an inert clone, so the
   // interactive tablist is what tells the two apart.
   it('shows the no-change chip in place of the toggle for a settled case', () => {

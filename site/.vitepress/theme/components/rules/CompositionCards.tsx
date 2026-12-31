@@ -135,6 +135,7 @@ export const CompositionCards = defineComponent({
                     {...mergeProps(disclosure.content, { onClick: (event: MouseEvent) => event.stopPropagation() })}
                     class="fixture-card-body transition-grid-template-rows duration-grow ease-morph"
                     hidden={undefined}
+                    inert={activeCase.value !== row.case}
                   >
                     <div class="fixture-card-body-inner">
                       <div class="fixture-card-body-content">

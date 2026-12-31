@@ -17,6 +17,8 @@ interface State {
   trigger: (page: Page) => Locator
 }
 
+// The example cards holding an element, outermost first.
+const CARD = 'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " fixture-card ")]'
 const KICKER_BUTTON = 'button:has(> .kicker)'
 const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n'))!.slice(1)
 
@@ -24,8 +26,18 @@ const SANDBOX = (await seedUrl('[rules.align-equals]\nmax-shfit = 4\n', 'x = 1\n
 const first = (selector: string) => (page: Page) => page.locator(selector).filter({ visible: true }).first()
 
 const opensCard = (act: 'click' | 'hover') => async (control: Locator) => {
+  await unfold(control)
   await control[act]()
   await control.page().locator(OPEN_CARD).waitFor()
+}
+
+// Opens the example card holding `control`, since a closed card keeps its body
+// in place at zero height, where a reader cannot reach the control.
+const unfold = async (control: Locator) => {
+  const card = control.locator(CARD).last()
+  if ((await card.count()) === 0 || (await card.getAttribute('data-open')) !== null) return
+  await card.locator('.fixture-card-summary').first().click()
+  await card.and(control.page().locator('[data-open]')).waitFor()
 }
 
 // Each state has a required example, so a missing control fails its test even
@@ -57,7 +69,7 @@ const STATES: readonly State[] = [
     name: 'a lint card',
     reach: opensCard('click'),
     scope: OPEN_CARD,
-    trigger: first('.lint-flag[data-rule]')
+    trigger: first('.lint-flag[data-rule][tabindex="0"]')
   },
   {
     file: SANDBOX,

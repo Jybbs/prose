@@ -195,6 +195,23 @@ const OVERFLOWING =
   '<rect fill="#000" height="8" width="8" x="40"/></svg></p>' +
   '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 55px; margin: 0; ' +
   'position: absolute; top: 0">Text over the end of the first</p>'
+// Sets a text in `color` inside a span that its 80px paragraph on #333 cuts
+// short with an ellipsis the paragraph draws, the span's 8px letter spacing
+// keeping each glyph's edge clear of the ellipsis.
+const ellipsized = (color: string): string =>
+  '<p style="background: linear-gradient(#333, #333); color: #000; font: 16px/20px monospace; margin: 0; ' +
+  'overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 80px">' +
+  `<span id="under" style="color: ${color}; letter-spacing: 8px">${'M'.repeat(20)}</span></p>`
+// Sets a black text on #333 below the fold of a 100px scroll container whose
+// top `strip` pixels a sticky white strip covers, with room below the text to
+// scroll it up to that edge, where the strip hides it.
+const underStrip = (strip: number): string =>
+  '<div style="height: 100px; overflow: auto; width: 200px">' +
+  `<div style="background: #fff; height: ${strip}px; position: sticky; top: 0"></div>` +
+  '<div style="height: 200px"></div>' +
+  '<p id="under" style="background: linear-gradient(#333, #333); color: #000; ' +
+  'font: 16px/20px monospace; margin: 0; width: min-content">Text</p>' +
+  '<div style="height: 200px"></div></div>'
 // Texts the audit reads alone and in a batch with others, each failing at a
 // ratio that a capture hiding every text of the batch, or line boxes measured
 // off the pixels of their capture, would miss.
@@ -656,6 +673,34 @@ const BATCHED = [
       '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
       'position: fixed; top: 0">Text apart from the first</p>',
     name: 'a fixed two-line paragraph whose first line sits above the viewport'
+  },
+  {
+    // A black text on #333 whose run an ellipsis cuts short, which changes
+    // pixels only ahead of the ellipsis its paragraph draws.
+    expected: '#under at 1.66:1',
+    html: ellipsized('#000'),
+    name: 'a text an ellipsis cuts short'
+  },
+  {
+    // A #333 text on its own #333 ground whose run an ellipsis cuts short, so
+    // it changes no pixel ahead of the ellipsis either.
+    expected: '#under at 0.00:1',
+    html: ellipsized('#333'),
+    name: 'a text an ellipsis cuts short that changes no pixel'
+  },
+  {
+    // A text on #333 that the strip at its scroll container's top edge hides
+    // once scrolled to that edge, read at the center of the container instead.
+    expected: '#under at 1.66:1',
+    html: underStrip(30),
+    name: 'a text in a scroll container hidden at its edge by a sticky strip'
+  },
+  {
+    // A text a sticky strip as tall as its scroll container hides at every
+    // offset, the center included, so it changes no pixel.
+    expected: '#under at 0.00:1',
+    html: underStrip(100),
+    name: 'a text in a scroll container hidden at every offset by a sticky strip'
   }
 ]
 // Sets two texts `top` pixels down whose line boxes meet.
