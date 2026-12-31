@@ -212,6 +212,17 @@ const underStrip = (strip: number): string =>
   '<p id="under" style="background: linear-gradient(#333, #333); color: #000; ' +
   'font: 16px/20px monospace; margin: 0; width: min-content">Text</p>' +
   '<div style="height: 200px"></div></div>'
+// Sets a black text `content` in a 100px scroll container, `down` pixels below
+// a sticky white strip `strip` pixels tall at the container's top edge, with
+// room below the text to scroll it up to that edge. The container draws the
+// bands `ground` lists on its own box, where they stay while its content
+// scrolls under them.
+const overBands = (down: number, ground: string, content = 'Text', strip = 0): string =>
+  `<div style="background: linear-gradient(${ground}); height: 100px; overflow: auto; width: 200px">` +
+  (strip ? `<div style="background: #fff; height: ${strip}px; position: sticky; top: 0"></div>` : '') +
+  `<div style="height: ${down}px"></div>` +
+  `<p id="under" style="color: #000; font: 16px/20px monospace; margin: 0; width: min-content">${content}</p>` +
+  '<div style="height: 200px"></div></div>'
 // Texts the audit reads alone and in a batch with others, each failing at a
 // ratio that a capture hiding every text of the batch, or line boxes measured
 // off the pixels of their capture, would miss.
@@ -565,22 +576,26 @@ const BATCHED = [
       'position: absolute; top: 0">Text apart from the first</p>',
     name: 'a faded wrapped text whose second line disappears onto a black ground'
   },
-  {
-    // A wrapped black text under `skewY(45deg)` whose first line sits on white
-    // and whose second line falls onto a skewed black ground, while the pixels
-    // the first line changes fall inside the second line's axis-aligned
-    // bounding box.
+  // A wrapped black text under `skewY(45deg)` whose first line sits on white
+  // and whose second line falls onto a skewed black ground. With the longer
+  // second line, the pixels the first line changes fall inside the second
+  // line's axis-aligned bounding box. With the shorter one, the second line's
+  // bounding box lies inside the first line's.
+  ...[
+    { line: 'second line', text: 'First Second' },
+    { line: 'shorter second line', text: 'LongerFirstWord Short' }
+  ].map(({ line, text }) => ({
     expected: '#under at 0.00:1',
     html:
       '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 20px; ' +
       'transform: skewY(45deg); transform-origin: 0 0; width: 200px"></div>' +
       '<p id="under" style="background: linear-gradient(transparent, transparent); color: #000; font-size: 16px; ' +
       'left: 0; line-height: 20px; margin: 0; position: absolute; top: 0; transform: skewY(45deg); ' +
-      'transform-origin: 0 0; width: min-content">First Second</p>' +
+      `transform-origin: 0 0; width: min-content">${text}</p>` +
       '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 220px; margin: 0; ' +
       'position: absolute; top: 0">Text apart from the first</p>',
-    name: 'a skewed wrapped text whose second line disappears onto a black ground'
-  },
+    name: `a skewed wrapped text whose ${line} disappears onto a black ground`
+  })),
   {
     // A faded gray text below the visible fold of an initially unscrolled
     // scroll container, holding 3.71:1 on white once scrolled into view.
@@ -701,6 +716,36 @@ const BATCHED = [
     expected: '#under at 0.00:1',
     html: underStrip(100),
     name: 'a text in a scroll container hidden at every offset by a sticky strip'
+  },
+  {
+    // A text in view 70px down its scroll container, on the black band the
+    // container draws below 60px, which the white band at the container's
+    // center would hold at 21:1.
+    expected: '#under at 0.00:1',
+    html: overBands(70, '#fff 60%, #000 60%'),
+    name: 'a text in view on a band of its scroll container in its own color'
+  },
+  {
+    // A text below the fold that scrolls first to its container's top edge,
+    // onto the black band the container draws above 40px.
+    expected: '#under at 0.00:1',
+    html: overBands(150, '#000 40%, #fff 40%'),
+    name: 'a text below the fold that scrolls first onto a band in its own color'
+  },
+  {
+    // A two-line text whose first line the strip hides at its container's top
+    // edge while its second line shows on the black band below the strip.
+    expected: '#under at 0.00:1',
+    html: overBands(200, '#fff 20px, #000 20px 40px, #fff 40px', 'First Second', 20),
+    name: 'a text whose second line shows on a band in its own color below a sticky strip'
+  },
+  {
+    // A two-line text on #333 whose first line the strip hides at its
+    // container's top edge while its second line shows below the strip, both
+    // lines read at the center of the container instead.
+    expected: '#under at 1.66:1',
+    html: overBands(200, '#333, #333', 'First Second', 20),
+    name: 'a text whose first line alone a sticky strip hides at its edge'
   }
 ]
 // Sets two texts `top` pixels down whose line boxes meet.
