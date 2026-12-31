@@ -7,9 +7,9 @@ the `scratch` fixture, which makes a directory a git repository isolated
 from the session running the suite, the `stand_in` fixture, which writes
 a stand-in command first on `PATH`, the `affected` fixture, which runs an
 `affected` task in a scratch repository changed since its `origin/main`,
-and the `delta` fixture, which runs a delta task in a scratch clone against
-a stand-in build. Each session writes under a base temporary directory of
-its own.
+the `delta` fixture, which runs a delta task in a scratch clone against a
+stand-in build, and the `git` fixture, which runs `git` in a folder. Each
+session writes under a base temporary directory of its own.
 """
 
 from collections.abc import Callable, Mapping
@@ -320,6 +320,32 @@ def delta(
         )
 
     return run_task
+
+
+@fixture
+def git() -> Callable[..., str]:
+    """
+    Builds a runner of `git` in a folder, raising where the command fails.
+
+    Returns:
+        A function running `git` with `args` in `root`, writing `stdin` to it
+        where one is given, and returning what the command printed.
+    """
+
+    def run_git(root: Path, *args: str, stdin: str | None = None) -> str:
+        """
+        Runs `git` with `args` in `root`.
+        """
+        return run(
+            ["git", *args],
+            capture_output = True,
+            check          = True,
+            cwd            = root,
+            input          = stdin,
+            text           = True
+        ).stdout
+
+    return run_git
 
 
 @fixture

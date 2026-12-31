@@ -67,21 +67,9 @@ def record_lack(tmp_path: Path) -> Callable[[str], str]:
     return read
 
 
-def git(root: Path, *args: str) -> str:
-    """
-    Runs `git` with `args` in `root`, and returns the text it printed.
-    """
-    return run(
-        ["git", *args],
-        capture_output = True,
-        check          = True,
-        cwd            = root,
-        text           = True
-    ).stdout
-
-
 def test_bake_leaves_an_existing_stage_intact(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -153,6 +141,7 @@ def test_baseline_adds_a_missing_main_worktree(
     args     : tuple[str, ...],
     commands : tuple[tuple[str, ...], ...],
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -185,6 +174,7 @@ def test_baseline_adds_a_missing_main_worktree(
 def test_delta_adds_no_worktree_away_from_the_main_branch(
     command  : tuple[str, ...],
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     name     : str,
     tmp_path : Path
 ):
@@ -235,6 +225,7 @@ def test_delta_builds_the_baseline_outside_a_shared_target_directory(
 
 def test_delta_compares_a_baked_stage_through_recorded_trees(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -298,6 +289,7 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
 
 def test_delta_preserves_ignored_sources_through_a_relative_baked_stage(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -327,6 +319,7 @@ def test_delta_preserves_ignored_sources_through_a_relative_baked_stage(
 
 def test_delta_reads_an_existing_main_worktree_as_it_stands(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -347,6 +340,7 @@ def test_delta_reads_an_existing_main_worktree_as_it_stands(
 
 def test_delta_stops_at_a_deleted_main_worktree(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -364,6 +358,7 @@ def test_delta_stops_at_a_deleted_main_worktree(
 
 def test_delta_stops_at_a_moved_main_worktree(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -564,7 +559,10 @@ def test_record_stand_in_reduces_a_stream_as_the_real_binary_does():
     assert reduced.stdout == (FIXTURES / "record.ndjson").read_text("utf-8")
 
 
-def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Path):
+def test_stage_corpus_records_each_python_file_in_the_pristine_tree(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that the pristine tree holds every Python source of the corpus at
     any depth, and nothing else.
@@ -588,7 +586,10 @@ def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Pa
     ]
 
 
-def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path):
+def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that a `.gitignore` inside the corpus drops no Python source from
     the stage and adds no other file to it, even when Git folds case.
@@ -654,7 +655,10 @@ def test_stage_corpus_returns_the_first_git_failure(failed: str, tmp_path: Path)
     assert not (stage / ".git/pristine").exists()
 
 
-def test_stage_corpus_stops_when_the_scratch_index_is_locked(tmp_path: Path):
+def test_stage_corpus_stops_when_the_scratch_index_is_locked(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that a failed index update leaves no pristine tree, even when the
     caller tests the return code and Bash suspends errexit.

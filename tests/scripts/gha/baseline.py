@@ -12,7 +12,8 @@ no stage was restored, or git cannot fetch or compare the commits.
 from collections.abc import Callable
 from pathlib         import Path
 from pytest          import fixture, mark, param
-from subprocess      import CompletedProcess, run
+from subprocess      import CompletedProcess
+from tomllib         import loads
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -32,25 +33,18 @@ def cached_stage(delta: Callable[..., CompletedProcess], tmp_path: Path) -> Path
     return stage
 
 
-def git(root: Path, *args: str, stdin: str | None = None) -> str:
+def restored(commit: str) -> str:
     """
-    Runs `git` with `args` in `root`, raising where the command fails.
-
-    Returns:
-        What the command printed, stripped.
+    Names the cache entry of a stage baked at `commit` under the Python the
+    project pins, the key the Delta row hands the task as `RESTORED`.
     """
-    return run(
-        ["git", *args],
-        capture_output = True,
-        check          = True,
-        cwd            = root,
-        input          = stdin,
-        text           = True
-    ).stdout.strip()
+    tools = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))["tools"]
+    return f"corpus-stage-{tools['python']}-{commit}"
 
 
 def test_rebake_leaves_the_head_a_build_of_its_own(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -58,7 +52,7 @@ def test_rebake_leaves_the_head_a_build_of_its_own(
     that module after the row bakes the parent's stage in place.
     """
     stage    = str(tmp_path / "stage")
-    parent   = git(tmp_path / "clone", "rev-parse", "main")
+    parent   = git(tmp_path / "clone", "rev-parse", "main").strip()
     baked    = delta("gha/baseline", PARENT=parent, STAGE=stage)
     reported = delta("rust/delta", PROSE_DELTA_STAGE=stage)
 
@@ -81,6 +75,7 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
     cached_stage : Path,
     delta        : Callable[..., CompletedProcess],
     edited       : str | None,
+    git          : Callable[..., str],
     said         : str,
     stage        : str,
     tmp_path     : Path
@@ -90,17 +85,17 @@ def test_the_row_rebakes_only_a_stage_its_parent_no_longer_matches(
     bake never reads, and that it names the reason wherever it bakes again.
     """
     clone  = tmp_path / "clone"
-    parent = git(clone, "rev-parse", "main")
+    parent = git(clone, "rev-parse", "main").strip()
     if edited:
         # The clone's `.mise` links to the checkout's, so only the index takes the edit.
-        blob = git(clone, "hash-object", "-w", "--stdin", stdin="true\n")
+        blob = git(clone, "hash-object", "-w", "--stdin", stdin="true\n").strip()
         git(clone, "update-index", "--add", "--cacheinfo", f"100644,{blob},{edited}")
         git(clone, "commit", "-qm", "edit")
 
     served = delta(
         "gha/baseline",
         PARENT   = parent,
-        RESTORED = f"corpus-stage-3.15.3-{parent}" if stage == "parent" else "",
+        RESTORED = restored(parent) if stage == "parent" else "",
         STAGE    = str(cached_stage)
     )
 
@@ -129,6 +124,7 @@ def test_the_row_compares_an_older_stage_with_its_parent(
     cached_stage : Path,
     delta        : Callable[..., CompletedProcess],
     edited       : str,
+    git          : Callable[..., str],
     said         : str,
     tmp_path     : Path
 ):
@@ -137,21 +133,21 @@ def test_the_row_compares_an_older_stage_with_its_parent(
     file the bake reads differs at the parent, and names why it bakes again.
     """
     clone, upstream = tmp_path / "clone", tmp_path / "upstream"
-    earlier         = git(upstream, "rev-parse", "main")
+    earlier         = git(upstream, "rev-parse", "main").strip()
     (upstream / edited).parent.mkdir(exist_ok=True, parents=True)
     with (upstream / edited).open("a", encoding="utf-8") as file:
         file.write("\n")
     git(upstream, "add", edited)
     git(upstream, "commit", "-qm", "edit")
     # The head carries the parent's file, as a pull request merged with its base does.
-    blob = git(clone, "hash-object", "-w", str(upstream / edited))
+    blob = git(clone, "hash-object", "-w", str(upstream / edited)).strip()
     git(clone, "update-index", "--add", "--cacheinfo", f"100644,{blob},{edited}")
     git(clone, "commit", "-qm", "merge")
 
     served = delta(
         "gha/baseline",
-        PARENT   = git(upstream, "rev-parse", "main"),
-        RESTORED = f"corpus-stage-3.15.3-{baked or earlier}",
+        PARENT   = git(upstream, "rev-parse", "main").strip(),
+        RESTORED = restored(baked or earlier),
         STAGE    = str(cached_stage)
     )
 
@@ -242,6 +238,7 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     content      : str,
     delta        : Callable[..., CompletedProcess],
     file         : str,
+    git          : Callable[..., str],
     missing      : str,
     tmp_path     : Path
 ):
@@ -253,12 +250,12 @@ def test_the_row_rebakes_an_incomplete_cache_hit(
     leaves out, or a missing tree leads to a fresh stage that the head can
     use, and that the log names which of these the stage held.
     """
-    parent = git(tmp_path / "clone", "rev-parse", "main")
+    parent = git(tmp_path / "clone", "rev-parse", "main").strip()
     (cached_stage / ".git" / file).write_text(content, encoding="utf-8")
     served = delta(
         "gha/baseline",
         PARENT   = parent,
-        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        RESTORED = restored(parent),
         STAGE    = str(cached_stage)
     )
 
@@ -275,25 +272,26 @@ def test_the_row_rebakes_a_tree_missing_a_blob(
     cached_stage : Path,
     delta        : Callable[..., CompletedProcess],
     file         : str,
+    git          : Callable[..., str],
     tmp_path     : Path
 ):
     """
     Asserts that a missing blob in either tree triggers a fresh bake at the
     parent before the comparison reads the tree.
     """
-    parent = git(tmp_path / "clone", "rev-parse", "main")
-    blob   = git(cached_stage, "hash-object", "--stdin", stdin="missing\n")
+    parent = git(tmp_path / "clone", "rev-parse", "main").strip()
+    blob   = git(cached_stage, "hash-object", "--stdin", stdin="missing\n").strip()
     tree   = git(
         cached_stage,
         "mktree",
         "--missing",
         stdin = f"100644 blob {blob}\tmodule.py\n"
     )
-    (cached_stage / ".git" / file).write_text(f"{tree}\n", encoding="utf-8")
+    (cached_stage / ".git" / file).write_text(tree, encoding="utf-8")
     served = delta(
         "gha/baseline",
         PARENT   = parent,
-        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        RESTORED = restored(parent),
         STAGE    = str(cached_stage)
     )
 
@@ -322,6 +320,7 @@ def test_the_row_rebakes_a_tree_missing_a_blob(
 def test_the_row_serves_a_restored_record_delta_reads(
     cached_stage : Path,
     delta        : Callable[..., CompletedProcess],
+    git          : Callable[..., str],
     record       : str,
     tmp_path     : Path
 ):
@@ -329,13 +328,13 @@ def test_the_row_serves_a_restored_record_delta_reads(
     Pins that the row keeps a restored stage, record untouched, where a file
     was refused for its syntax or no rule fired.
     """
-    parent = git(tmp_path / "clone", "rev-parse", "main")
+    parent = git(tmp_path / "clone", "rev-parse", "main").strip()
     held   = cached_stage / ".git/base-88.ndjson"
     held.write_text(record, encoding="utf-8")
     served = delta(
         "gha/baseline",
         PARENT   = parent,
-        RESTORED = f"corpus-stage-3.15.3-{parent}",
+        RESTORED = restored(parent),
         STAGE    = str(cached_stage)
     )
 
@@ -354,6 +353,7 @@ def test_the_row_serves_a_restored_record_delta_reads(
 def test_the_row_rebakes_where_git_cannot_compare_two_commits(
     baked    : str | None,
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     parent   : str | None,
     said     : str,
     tmp_path : Path
@@ -364,13 +364,13 @@ def test_the_row_rebakes_where_git_cannot_compare_two_commits(
     `origin/side`.
     """
     upstream = tmp_path / "upstream"
-    earlier  = git(upstream, "rev-parse", "main")
+    earlier  = git(upstream, "rev-parse", "main").strip()
     git(upstream, "branch", "side")
 
     served = delta(
         "gha/baseline",
         PARENT   = parent or earlier,
-        RESTORED = f"corpus-stage-3.15.3-{baked or earlier}",
+        RESTORED = restored(baked or earlier),
         STAGE    = str(tmp_path / "stage")
     )
 

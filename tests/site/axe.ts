@@ -5,6 +5,13 @@ import type { BrowserContext, Page } from 'playwright'
 
 import { LEVELS } from '../../site/.vitepress/lib/identity/roles'
 
+interface Clip {
+  height: number
+  width: number
+  x: number
+  y: number
+}
+
 export interface Finding {
   id: string
   targets: string[]
@@ -247,14 +254,9 @@ async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
   let bared = false
   let scrolled = false
   const captureLines = async (lines: LineBox[], frame: Frame): Promise<[string, string][]> => {
-    const minX = Math.max(0, Math.floor(Math.min(...lines.map(box => box.x))))
-    const minY = Math.max(0, Math.floor(Math.min(...lines.map(box => box.y))))
-    const maxX = Math.min(frame.width, Math.ceil(Math.max(...lines.map(box => box.x + box.width))))
-    const maxY = Math.min(frame.height, Math.ceil(Math.max(...lines.map(box => box.y + box.height))))
-    const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
-    if (clip.width <= 0 || clip.height <= 0) return []
-    const options = { animations: 'disabled' as const, clip, fullPage: frame.fullPage, scale: 'css' as const }
-    const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
+    const clip = clipOf(lines, frame)
+    if (!clip) return []
+    const captured = (): Promise<string> => capture(page, clip, frame.fullPage)
     const shown = await captured()
     await setBare(page, true, [at])
     bared = true
@@ -275,8 +277,11 @@ async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
     }
     await setBare(page, false, [at])
     bared = false
-    const shifted = lines.map(box => shiftLine(box, -minX, -minY))
-    return page.evaluate(underInk, { bare, lines: shifted, shown, under })
+    const captures = under === bare ? [bare] : [bare, under]
+    const shifted = lines.map(box => shiftLine(box, -clip.x, -clip.y))
+    const groups = [{ hidden: 0, lines: shifted, under: captures.length - 1 }]
+    const [pixels] = await page.evaluate(underInk, { bare: captures, groups, shown })
+    return pixels!
   }
   try {
     let state = probe
@@ -370,77 +375,18 @@ function lowestContrast({ ink, opacity, pixels }: Ground): number {
   )
 }
 
-// Decodes the captures in the page and returns each distinct pair of colors the
-// bare and the opaque-group captures hold at a pixel the drawn capture differs
-// on, inside the boxes the element's own text spans.
+// Decodes the captures in the page and returns, for each group, each distinct
+// pair of colors the bare capture `hidden` names and the opaque-group capture
+// `under` names hold at a pixel the drawn capture differs on, inside the group's
+// text line boxes, `under` defaulting to `hidden`. A group with a line whose own
+// pixels the drawn capture never changes holds no pair.
 async function underInk({
-  bare,
-  lines,
-  shown,
-  under
-}: {
-  bare: string
-  lines: LineBox[]
-  shown: string
-  under: string
-}): Promise<[string, string][]> {
-  const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
-  const decode = async (png: string) => {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]))
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
-    context.drawImage(bitmap, 0, 0)
-    return context.getImageData(0, 0, bitmap.width, bitmap.height)
-  }
-  const [ground, drawn, beneath] = await Promise.all([decode(bare), decode(shown), decode(under)])
-  const inQuad = ({ ox, oy, ux, uy, vx, vy }: LineQuad, px: number, py: number, inclusive: boolean): boolean => {
-    const det = ux * vy - uy * vx
-    if (det === 0) return false
-    const dx = px - ox
-    const dy = py - oy
-    const s = (dx * vy - dy * vx) / det
-    const t = (ux * dy - uy * dx) / det
-    return inclusive ? s >= 0 && s <= 1 && t >= 0 && t <= 1 : s >= 0 && s < 1 && t >= 0 && t < 1
-  }
-  const inLine = (line: LineBox, px: number, py: number): boolean => {
-    if (px < line.x || px >= line.x + line.width || py < line.y || py >= line.y + line.height) return false
-    return line.quad ? inQuad(line.quad, px, py, false) : true
-  }
-  const colors = new Map<string, [string, string]>()
-  for (const [index, { height, quad, width, x, y }] of lines.entries()) {
-    const bottom = Math.min(ground.height, Math.ceil(y + height))
-    const right = Math.min(ground.width, Math.ceil(x + width))
-    let changed = false
-    for (let row = Math.max(0, Math.floor(y)); row < bottom; row++) {
-      for (let column = Math.max(0, Math.floor(x)); column < right; column++) {
-        if (quad && !inQuad(quad, column + 0.5, row + 0.5, true)) continue
-        const at = (row * ground.width + column) * 4
-        const inked = ground.data.subarray(at, at + 3).some((channel, part) => channel !== drawn.data[at + part])
-        if (!inked) continue
-        const pair: [string, string] = [color(ground, at), color(beneath, at)]
-        colors.set(pair.join(), pair)
-        if (
-          !changed &&
-          !lines.some((other, otherIndex) => otherIndex !== index && inLine(other, column + 0.5, row + 0.5))
-        ) {
-          changed = true
-        }
-      }
-    }
-    if (!changed) return []
-  }
-  return [...colors.values()]
-}
-
-// Decodes the captures in the page and returns, for each batched item, the
-// distinct colors the bare capture `hidden` names holds at the pixels the drawn
-// capture differs on inside the item's text line boxes.
-async function underInkBatch({
   bare,
   groups,
   shown
 }: {
   bare: string[]
-  groups: { hidden: number; lines: LineBox[] }[]
+  groups: { hidden: number; lines: LineBox[]; under?: number }[]
   shown: string
 }): Promise<[string, string][][]> {
   const color = (image: ImageData, at: number): string => `rgb(${image.data.subarray(at, at + 3).join(' ')})`
@@ -466,8 +412,9 @@ async function underInkBatch({
     if (px < line.x || px >= line.x + line.width || py < line.y || py >= line.y + line.height) return false
     return line.quad ? inQuad(line.quad, px, py, false) : true
   }
-  return groups.map(({ hidden, lines }) => {
+  return groups.map(({ hidden, lines, under = hidden }) => {
     const ground = grounds[hidden]!
+    const beneath = grounds[under]!
     const colors = new Map<string, [string, string]>()
     for (const [index, { height, quad, width, x, y }] of lines.entries()) {
       const bottom = Math.min(ground.height, Math.ceil(y + height))
@@ -478,8 +425,8 @@ async function underInkBatch({
           if (quad && !inQuad(quad, column + 0.5, row + 0.5, true)) continue
           const pixel = (row * ground.width + column) * 4
           if (!inked(ground, pixel)) continue
-          const shade = color(ground, pixel)
-          colors.set(shade, [shade, shade])
+          const pair: [string, string] = [color(ground, pixel), color(beneath, pixel)]
+          colors.set(pair.join(), pair)
           if (
             !changed &&
             !lines.some((other, otherIndex) => otherIndex !== index && inLine(other, column + 0.5, row + 0.5))
@@ -534,17 +481,10 @@ function probeGrounds(
         const mixed = m11 * m12 + m21 * m22 + m31 * m32
         return Math.sqrt((across + down) / 2 + Math.hypot((across - down) / 2, mixed))
       }
-      // Bounds the factor the `zoom`, `rotate`, `scale`, and `transform` an
-      // element sets stretch a length inside it by, the last three composed
-      // into one matrix in the order CSS Transforms 2 multiplies them, or
-      // `Infinity` where it sets a perspective or preserves a 3D space for its
-      // children. A box whose `display` is not in `transformable` takes no
-      // factor below 1 from the matrix, since the three leave a non-replaced
-      // inline box, or one `display: contents` drops, its own size.
-      const ownStretch = (element: Element): number => {
-        const style = getComputedStyle(element)
-        const { display, perspective, rotate, scale, transform, zoom } = style
-        if (perspective !== 'none' || preservesDepth(style)) return Infinity
+      // Composes the `rotate`, `scale`, and `transform` an element sets into
+      // one matrix in the order CSS Transforms 2 multiplies them, returning
+      // `null` where it sets none of the three.
+      const composedMatrix = ({ rotate, scale, transform }: CSSStyleDeclaration): DOMMatrixReadOnly | null => {
         const turn = rotate.split(' ')
         const angle = turn.pop()
         const [x = '1', y = x, z = '1'] = scale.split(' ')
@@ -553,7 +493,20 @@ function probeGrounds(
           scale === 'none' ? '' : `scale3d(${[x, y, z].map(ratio).join(', ')})`,
           transform === 'none' ? '' : transform
         ].filter(part => part !== '')
-        const stretch = composed.length === 0 ? 1 : largest(new DOMMatrixReadOnly(composed.join(' ')))
+        return composed.length === 0 ? null : new DOMMatrixReadOnly(composed.join(' '))
+      }
+      // Bounds the factor the `zoom` and the `composedMatrix` an element sets
+      // stretch a length inside it by, or `Infinity` where it sets a
+      // perspective or preserves a 3D space for its children. A box whose
+      // `display` is not in `transformable` takes no factor below 1 from the
+      // matrix, since `rotate`, `scale`, and `transform` leave a non-replaced
+      // inline box, or one `display: contents` drops, its own size.
+      const ownStretch = (element: Element): number => {
+        const style = getComputedStyle(element)
+        const { display, perspective, zoom } = style
+        if (perspective !== 'none' || preservesDepth(style)) return Infinity
+        const matrix = composedMatrix(style)
+        const stretch = matrix ? largest(matrix) : 1
         return ratio(zoom) * (transformable.includes(display) ? stretch : Math.max(1, stretch))
       }
       // Bounds the factor a length an element sets grows by on screen, the
@@ -606,22 +559,11 @@ function probeGrounds(
         ])
       }
       const ownMatrix = (elementStyle: CSSStyleDeclaration): DOMMatrixReadOnly => {
-        const { display, rotate, scale, transform, zoom } = elementStyle
         let matrix = new DOMMatrixReadOnly()
-        const factor = ratio(zoom)
+        const factor = ratio(elementStyle.zoom)
         if (factor !== 1) matrix = matrix.scale(factor, factor)
-        if (transformable.includes(display)) {
-          const turn = rotate.split(' ')
-          const angle = turn.pop()
-          const [x = '1', y = x, z = '1'] = scale.split(' ')
-          const composed = [
-            rotate === 'none' ? '' : `rotate3d(${axes[turn.join()] ?? turn.join(', ')}, ${angle})`,
-            scale === 'none' ? '' : `scale3d(${[x, y, z].map(ratio).join(', ')})`,
-            transform === 'none' ? '' : transform
-          ].filter(part => part !== '')
-          if (composed.length > 0) matrix = matrix.multiply(new DOMMatrixReadOnly(composed.join(' ')))
-        }
-        return matrix
+        const composed = transformable.includes(elementStyle.display) ? composedMatrix(elementStyle) : null
+        return composed ? matrix.multiply(composed) : matrix
       }
       // CSS Transforms 2, https://www.w3.org/TR/css-transforms-2/#grouping-property-values
       // Grouping forces a flat used value even when the computed value
@@ -1139,30 +1081,35 @@ function toggleBare({
   for (const node of held) node.setAttribute(bare, '')
 }
 
+// Captures the `clip` of the page in CSS pixels with animations stopped,
+// returning the PNG in base64.
+async function capture(page: Page, clip: Clip, fullPage: boolean): Promise<string> {
+  const shot = await page.screenshot({ animations: 'disabled', clip, fullPage, scale: 'css' })
+  return shot.toString('base64')
+}
+
+// Bounds `boxes` in whole pixels inside `frame`, returning nothing where the
+// bound holds no pixel.
+function clipOf(boxes: LineBox[], { height, width }: Frame): Clip | undefined {
+  const minX = Math.max(0, Math.floor(Math.min(...boxes.map(box => box.x))))
+  const minY = Math.max(0, Math.floor(Math.min(...boxes.map(box => box.y))))
+  const maxX = Math.min(width, Math.ceil(Math.max(...boxes.map(box => box.x + box.width))))
+  const maxY = Math.min(height, Math.ceil(Math.max(...boxes.map(box => box.y + box.height))))
+  return maxX > minX && maxY > minY ? { height: maxY - minY, width: maxX - minX, x: minX, y: minY } : undefined
+}
+
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
 // the `Ground` of each item, read over its whole line boxes, past its element's
 // border included.
-async function captureBand(
-  page: Page,
-  parts: GroundProbe[][],
-  { fullPage, height, width }: Frame
-): Promise<Map<number, Ground>> {
+async function captureBand(page: Page, parts: GroundProbe[][], frame: Frame): Promise<Map<number, Ground>> {
   const batch = parts.flat()
-  const allBoxes = batch.flatMap(item => item.lines).filter(box => box.width > 0 && box.height > 0)
-  if (allBoxes.length === 0) {
-    return new Map(batch.map(({ at, ink, opacity }) => [at, { ink, opacity, pixels: [] }]))
-  }
-  const minX = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.x))))
-  const minY = Math.max(0, Math.floor(Math.min(...allBoxes.map(box => box.y))))
-  const maxX = Math.min(width, Math.ceil(Math.max(...allBoxes.map(box => box.x + box.width))))
-  const maxY = Math.min(height, Math.ceil(Math.max(...allBoxes.map(box => box.y + box.height))))
-  const clip = { height: maxY - minY, width: maxX - minX, x: minX, y: minY }
-  if (clip.width <= 0 || clip.height <= 0) {
-    return new Map(batch.map(({ at, ink, opacity }) => [at, { ink, opacity, pixels: [] }]))
-  }
-  const options = { animations: 'disabled' as const, clip, fullPage, scale: 'css' as const }
-  const captured = async (): Promise<string> => (await page.screenshot(options)).toString('base64')
+  const clip = clipOf(
+    batch.flatMap(item => item.lines).filter(box => box.width > 0 && box.height > 0),
+    frame
+  )
+  if (!clip) return new Map(batch.map(({ at, ink, opacity }) => [at, { ink, opacity, pixels: [] }]))
+  const captured = (): Promise<string> => capture(page, clip, frame.fullPage)
   const transparent = async (held: GroundProbe[]): Promise<string> => {
     const list = held.map(item => item.at)
     await setBare(page, true, list)
@@ -1174,14 +1121,14 @@ async function captureBand(
   }
   const shown = await captured()
   const bare = await Array.fromAsync(parts, transparent)
-  const shift = (box: LineBox): LineBox => shiftLine(box, -minX, -minY)
+  const shift = (box: LineBox): LineBox => shiftLine(box, -clip.x, -clip.y)
   const groups = parts.flatMap((part, hidden) =>
     part.map(item => ({
       hidden,
       lines: item.lines.filter(box => box.width > 0 && box.height > 0).map(shift)
     }))
   )
-  const pixels = await page.evaluate(underInkBatch, { bare, groups, shown })
+  const pixels = await page.evaluate(underInk, { bare, groups, shown })
   return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: pixels[index]! }]))
 }
 

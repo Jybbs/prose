@@ -17,7 +17,7 @@ const onGradient = (style: string, content = 'Text'): string =>
 
 const FADED = `<div style="opacity: .25">${onGradient('color: #000')}</div>`
 // Texts the pixel fallback reads, each on a ground `axe-core` leaves unresolved,
-// the two grays holding 4.44:1 and 4.54:1 on white.
+// the two grays holding 4.44:1 and 4.50:1 on the #fefefe end of the gradient.
 const FALLBACK = [
   { fails: true, html: onGradient('color: #777'), text: 'gray under the floor' },
   { fails: false, html: onGradient('color: #767676'), text: 'gray at the floor' },
@@ -550,8 +550,9 @@ const BATCHED = [
   },
   {
     // A wrapped black text under `skewY(45deg)` whose first line sits on white
-    // and whose second line falls onto a skewed black ground; line 1's changed
-    // pixels fall inside line 2's axis-aligned bounding box.
+    // and whose second line falls onto a skewed black ground, while the pixels
+    // the first line changes fall inside the second line's axis-aligned
+    // bounding box.
     expected: '#under at 0.00:1',
     html:
       '<div style="background: #000; height: 40px; left: 0; position: absolute; top: 20px; ' +
@@ -646,7 +647,8 @@ const BATCHED = [
   },
   {
     // A fixed two-line paragraph whose first line sits entirely above the
-    // viewport while its visible second line holds 4.44:1 on white.
+    // viewport while its visible second line holds 4.44:1 on the #fefefe end
+    // of the gradient.
     expected: '#under at 4.44:1',
     html:
       '<p id="under" style="background: linear-gradient(#fff, #fefefe); color: #777; font-size: 16px; left: 0; ' +
@@ -785,7 +787,8 @@ describe(`the pixel fallback in the ${SCHEME} scheme`, () => {
       for (const scope of ['p:first-child', 'p:last-child']) {
         const findings = await audit(page, { runOnly: ['color-contrast'], scope })
         expect(findings).toHaveLength(scope === 'p:first-child' ? 1 : 0)
-        await expect(page.locator('[data-ground], [data-ground-read]').count()).resolves.toBe(0)
+        const markers = ['', '-bare', '-kept', '-read', '-under'].map(suffix => `[data-ground${suffix}]`)
+        await expect(page.locator(markers.join(', ')).count()).resolves.toBe(0)
         await expect(styles.count()).resolves.toBe(before)
       }
     })
