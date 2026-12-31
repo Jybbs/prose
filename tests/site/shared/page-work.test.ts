@@ -1,5 +1,32 @@
 // @vitest-environment happy-dom
-import { tracked, settled } from '../../../site/.vitepress/lib/shared/page-work'
+import { mount } from '@vue/test-utils'
+import { type Component, defineComponent, h } from 'vue'
+
+import { settled, tracked, trackedComponent } from '../../../site/.vitepress/lib/shared/page-work'
+
+describe('trackedComponent', () => {
+  it('holds settled back until the component has loaded and rendered', async () => {
+    let release!: (component: Component) => void
+    const deferred = trackedComponent(
+      () =>
+        new Promise<Component>(resolve => {
+          release = resolve
+        })
+    )
+    const wrapper = mount(defineComponent({ render: () => h('div', h(deferred)) }))
+    const seen: string[] = []
+    const done = settled().then(() => seen.push(wrapper.html({ raw: true })))
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 0)
+      })
+    expect(seen).toStrictEqual([])
+    release(defineComponent({ render: () => h('p', 'loaded') }))
+    await done
+    expect(seen).toStrictEqual(['<div><p>loaded</p></div>'])
+    wrapper.unmount()
+  })
+})
 
 describe('tracked', () => {
   it('holds settled back until a running job ends', async () => {

@@ -1,6 +1,5 @@
 import type { Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
-import { defineAsyncComponent } from 'vue'
 import type { Component } from 'vue'
 
 import '@shikijs/magic-move/style.css'
@@ -14,6 +13,7 @@ import '@fontsource-variable/lora/wght-italic.css'
 
 import { Tool } from '../kit'
 import { provideCurrentRule } from '../lib/composables/route'
+import { trackedComponent } from '../lib/shared/page-work'
 import { Layout } from './components/layout/Layout'
 
 import './styles/tailwind.css'
@@ -68,16 +68,16 @@ export default {
       const name = path.slice(path.lastIndexOf('/') + 1, -'.tsx'.length)
       app.component(
         name,
-        defineAsyncComponent(async () => (await load())[name])
+        trackedComponent(async () => (await load())[name])
       )
     }
     app.component(
       'ConfigForms',
-      defineAsyncComponent(() => import('./components/base/ConfigForms'))
+      trackedComponent(() => import('./components/base/ConfigForms'))
     )
     app.component(
       'KitCatalog',
-      defineAsyncComponent(() => import('../kit/KitCatalog'))
+      trackedComponent(() => import('../kit/KitCatalog'))
     )
     app.component('Tool', Tool)
   }

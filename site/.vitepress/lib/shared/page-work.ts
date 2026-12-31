@@ -1,7 +1,10 @@
-// Counts the formatter, highlighter, and morph work the page has under way and
-// publishes `settled` on `globalThis.pageWork`, which resolves once the count
-// reaches zero and a macrotask hop later still holds it there, so the README
-// recorder steps on the page's own signal rather than on real-time pauses.
+// Counts the formatter, highlighter, morph, and deferred component work the page
+// has under way and publishes `settled` on `globalThis.pageWork`, which resolves
+// once the count reaches zero and a macrotask hop later still holds it there, so
+// the README recorder and the page audits step on the page's own signal rather
+// than on real-time pauses.
+import { type AsyncComponentLoader, type Component, defineAsyncComponent } from 'vue'
+
 let count = 0
 const waiters: (() => void)[] = []
 
@@ -34,6 +37,12 @@ export function settled(): Promise<void> {
     }
     wait()
   })
+}
+
+// Defines an async component whose chunk loads as a tracked job, so `settled`
+// resolves only after the component has loaded, hydrated, and rendered.
+export function trackedComponent<T extends Component>(loader: AsyncComponentLoader<T>): T {
+  return defineAsyncComponent(() => tracked(loader))
 }
 
 Object.assign(globalThis, { pageWork: { settled } })
