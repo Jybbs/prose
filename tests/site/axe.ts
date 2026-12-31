@@ -28,6 +28,10 @@ interface Ground {
   opacity: number
   pixels: [string, string][]
   // Holds where a line of a text in a scroll container changed no pixel as
+  // drawn or redrawn in either of `REDRAWN`, so something covers the line
+  // there, and `pixels` holds the pairs the other lines of the text read.
+  covered?: boolean
+  // Holds where a line of a text in a scroll container changed no pixel as
   // drawn and changes one redrawn in each of `REDRAWN`, so the line shows
   // there in the color of its ground.
   matched?: boolean
@@ -220,7 +224,8 @@ function uncaptured(line: LineBox, box: PixelBox): LineBox[] {
 // transparent, and once more with every faded element from it up drawn opaque.
 // Where a line of a text in a scroll container changes no pixel, the capture is
 // taken twice more with the text redrawn in each of `REDRAWN`, and the reading
-// is `matched` where that line differs between the two.
+// is `matched` where that line differs between the two. Where the line is the
+// same in both, the reading is `covered` and ends on the pairs read up to it.
 async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
   const { at, ink, opacity } = probe
   const element = page.locator(`[${GROUND}="${at}"]`)
@@ -268,9 +273,12 @@ async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
     )
   let bared = false
   let scrolled = false
-  const captureLines = async (lines: LineBox[], frame: Frame): Promise<Pick<Ground, 'matched' | 'pixels'>> => {
+  const captureLines = async (
+    lines: LineBox[],
+    frame: Frame
+  ): Promise<Pick<Ground, 'covered' | 'matched' | 'pixels'>> => {
     const clip = clipOf(lines, frame)
-    if (!clip) return { matched: false, pixels: [] }
+    if (!clip) return { pixels: [] }
     const captured = (): Promise<string> => capture(page, clip, frame.fullPage)
     const redrawn = async (fill: string): Promise<string> => {
       await setBare(page, true, [at], fill)
@@ -304,14 +312,18 @@ async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
     const shifted = lines.map(box => shiftLine(box, -clip.x, -clip.y))
     const groups = [{ hidden: 0, lines: shifted, under: captures.length - 1 }]
     const [read] = await page.evaluate(underInk, { bare: captures, groups, shown })
-    if (read!.blank.length === 0 || !contained(probe)) return { matched: false, pixels: read!.pairs }
+    const { blank, pairs } = read!
+    if (blank.length === 0) return { pixels: pairs }
+    if (!contained(probe)) return { pixels: [] }
     const [black, white] = await Array.fromAsync(REDRAWN, redrawn)
     const [lit] = await page.evaluate(underInk, {
       bare: [black!],
       groups: [{ hidden: 0, lines: shifted }],
       shown: white!
     })
-    return { matched: read!.blank.some(index => !lit!.blank.includes(index)), pixels: [] }
+    return blank.some(index => !lit!.blank.includes(index))
+      ? { matched: true, pixels: [] }
+      : { covered: true, pixels: pairs }
   }
   try {
     let state = probe
@@ -347,8 +359,9 @@ async function groundOf(page: Page, probe: GroundProbe): Promise<Ground> {
           batch.map(item => item.line),
           state.frame
         )
-        if (read.pixels.length === 0) return { ink, opacity, ...read }
+        if (read.pixels.length === 0 && !read.covered) return { ink, opacity, ...read }
         for (const pair of read.pixels) allPixels.set(pair.join(), pair)
+        if (read.covered) return { covered: true, ink, opacity, pixels: [...allPixels.values()] }
         for (const { index, rest } of batch) pending[index] = rest
       }
       target = pending.findIndex(parts => parts.length > 0)
@@ -408,9 +421,8 @@ function lowestContrast({ ink, opacity, pixels }: Ground): number {
 // Decodes the captures in the page and returns, for each group, each distinct
 // pair of colors the bare capture `hidden` names and the opaque-group capture
 // `under` names hold at a pixel the drawn capture differs on, inside the group's
-// text line boxes, `under` defaulting to `hidden`. A group with a line whose own
-// pixels the drawn capture never changes holds no pair, and its `blank` numbers
-// each such line.
+// text line boxes, `under` defaulting to `hidden`. A group's `blank` numbers
+// each line whose own pixels the drawn capture never changes.
 async function underInk({
   bare,
   groups,
@@ -469,7 +481,7 @@ async function underInk({
       }
       if (!changed) blank.push(index)
     }
-    return { blank, pairs: blank.length > 0 ? [] : [...colors.values()] }
+    return { blank, pairs: [...colors.values()] }
   })
 }
 
@@ -570,20 +582,37 @@ function probeGrounds(
         return stretch
       }
       const nonBreakingSpace = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/
-      const inside = (rect: DOMRect, other: DOMRect): boolean =>
-        rect.left >= other.left && rect.right <= other.right && rect.top === other.top && rect.bottom === other.bottom
+      // Checks whether `other` spans `rect` on one line of text, its bounds
+      // holding those of `rect` and the two centers lying less than half a
+      // pixel apart across `run`, the direction the line runs on screen.
+      const inside = (rect: DOMRect, other: DOMRect, run: DOMPointReadOnly): boolean => {
+        const held =
+          rect.left >= other.left && rect.right <= other.right && rect.top >= other.top && rect.bottom <= other.bottom
+        const dx = rect.left + rect.right - other.left - other.right
+        const dy = rect.top + rect.bottom - other.top - other.bottom
+        return held && Math.abs(dx * run.y - dy * run.x) < Math.hypot(run.x, run.y)
+      }
+      // Gives the direction a line of text runs on screen under `matrix`, or
+      // under no transform where there is none, the x axis of a horizontal
+      // writing mode and the y axis of a vertical one.
+      const runOf = (matrix: DOMMatrixReadOnly | null, { writingMode }: CSSStyleDeclaration): DOMPointReadOnly => {
+        const { a, b, c, d } = matrix ?? new DOMMatrixReadOnly()
+        return writingMode === 'horizontal-tb' ? new DOMPointReadOnly(a, b) : new DOMPointReadOnly(c, d)
+      }
       // Chromium gives a run that `text-overflow: ellipsis` cuts short two
       // client rects on its one line, the whole run and the part ahead of the
       // ellipsis, so a rect is dropped where another rect of the same range
-      // shares its top and bottom and spans it, the first of two equal rects
-      // staying. A wrapped line stays, whose bounds a skew or a rotation can
-      // set inside those of another line and never at the same top and bottom.
-      const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[]): void => {
+      // spans it on that line, the first of two equal rects staying. A wrapped
+      // line stays, whose bounds a skew or a rotation can set inside those of
+      // another line and whose center never lies along that line.
+      const pushRange = (text: ChildNode, start: number, end: number, into: DOMRect[], run: DOMPointReadOnly): void => {
         range.setStart(text, start)
         range.setEnd(text, end)
         const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
         const outer = (rect: DOMRect, index: number): boolean =>
-          rects.every((other, at) => at === index || !inside(rect, other) || (inside(other, rect) && at > index))
+          rects.every(
+            (other, at) => at === index || !inside(rect, other, run) || (inside(other, rect, run) && at > index)
+          )
         into.push(...rects.filter(outer))
       }
       const isPlanar = (matrix: DOMMatrixReadOnly): boolean =>
@@ -706,7 +735,16 @@ function probeGrounds(
           y: minY
         }
       }
-      const textRects = (element: Element, style: CSSStyleDeclaration): DOMRect[] => {
+      // Lists the client rects of the text `element` holds directly, one for
+      // each line under `matrix`, the transform `linearMatrix` gives the
+      // element. A caller that only bounds the rects passes none, since a rect
+      // another one spans widens no bound.
+      const textRects = (
+        element: Element,
+        style: CSSStyleDeclaration,
+        matrix: DOMMatrixReadOnly | null = null
+      ): DOMRect[] => {
+        const run = runOf(matrix, style)
         const splitWords = style.whiteSpace === 'break-spaces'
         return [...element.childNodes]
           .filter(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
@@ -721,11 +759,11 @@ function probeGrounds(
               if (splitWords || nonBreakingSpace.test(segment)) {
                 for (const word of segment.matchAll(/\S+/g)) {
                   const wordIndex = word.index ?? 0
-                  pushRange(text, lineIndex + wordIndex, lineIndex + wordIndex + word[0].length, rects)
+                  pushRange(text, lineIndex + wordIndex, lineIndex + wordIndex + word[0].length, rects, run)
                 }
                 continue
               }
-              pushRange(text, lineIndex + lead, lineIndex + segment.replace(/\s+$/, '').length, rects)
+              pushRange(text, lineIndex + lead, lineIndex + segment.replace(/\s+$/, '').length, rects, run)
             }
             return rects
           })
@@ -866,7 +904,7 @@ function probeGrounds(
         const fontHeight = ascent + descent
         const above = fontHeight > 0 ? ascent / fontHeight : 1
         const matrix = linearMatrix(node)
-        const rects = textRects(node, style)
+        const rects = textRects(node, style, matrix)
           .map(rect => toLineBox(rect, above, fontHeight, matrix))
           .filter(({ height, width }) => width > 0 && height > 0)
         let banded = rects.length > 0
@@ -1151,7 +1189,7 @@ function clipOf(boxes: LineBox[], { height, width }: Frame): Clip | undefined {
 // Captures one tight clipped band of the frame once as drawn and once for each
 // of `parts` with the text of every element in the part transparent, returning
 // the `Ground` of each item, read over its whole line boxes, past its element's
-// border included.
+// border included. An item with a blank line holds no pair.
 async function captureBand(page: Page, parts: GroundProbe[][], frame: Frame): Promise<Map<number, Ground>> {
   const batch = parts.flat()
   const clip = clipOf(
@@ -1179,13 +1217,16 @@ async function captureBand(page: Page, parts: GroundProbe[][], frame: Frame): Pr
     }))
   )
   const read = await page.evaluate(underInk, { bare, groups, shown })
-  return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: read[index]!.pairs }]))
+  const pixels = ({ blank, pairs }: (typeof read)[number]): [string, string][] => (blank.length > 0 ? [] : pairs)
+  return new Map(batch.map(({ at, ink, opacity }, index) => [at, { ink, opacity, pixels: pixels(read[index]!) }]))
 }
 
 // Reads the `Ground` of the text `probe` names again once it sits at the center
 // of each scroll container holding it, clear of a strip a container draws at
-// its edge, and restores each container's scroll offset afterward.
-async function centered(page: Page, probe: GroundProbe): Promise<Ground> {
+// its edge, and restores each container's scroll offset afterward. The reading
+// adds the pairs `seen` to its own, and holds none where a line of the text is
+// covered at the center too.
+async function centered(page: Page, probe: GroundProbe, seen: [string, string][]): Promise<Ground> {
   const element = page.locator(`[${GROUND}="${probe.at}"]`)
   const views = probe.ports.filter(port => port.depth >= 0)
   const saved = await element.evaluate((node, ports) => {
@@ -1211,7 +1252,9 @@ async function centered(page: Page, probe: GroundProbe): Promise<Ground> {
     })
   }, views)
   try {
-    return await groundOf(page, (await probeGrounds(page, 1, probe.at)).items[0]!)
+    const ground = await groundOf(page, (await probeGrounds(page, 1, probe.at)).items[0]!)
+    const blank = ground.covered || ground.pixels.length === 0
+    return { ...ground, pixels: blank ? [] : [...seen, ...ground.pixels] }
   } finally {
     await element.evaluate((node, offsets) => {
       const ancestors: Element[] = []
@@ -1279,8 +1322,9 @@ export async function audit(page: Page, { runOnly, scope = 'html' }: Reach = {})
 // Names each unresolved text whose lowest ratio falls under the text floor. A
 // text in a scroll container that changed no pixel of its band is read again
 // alone, which redraws it. Where that reading is `matched`, the text shows in
-// the color of its ground and fails. Where it is not, something covers the
-// text, and it is read once more at the center of its containers.
+// the color of its ground and fails. Where it is not, something covers a line
+// of the text, and it is read once more at the center of its containers,
+// beside the pairs its other lines held where it was first read.
 async function contrastFailures(page: Page, unresolved: string[]): Promise<string[]> {
   const { doc, items, view } = await probeGrounds(page, unresolved.length)
   const grounds = new Map<number, Ground>()
@@ -1300,7 +1344,8 @@ async function contrastFailures(page: Page, unresolved: string[]): Promise<strin
     const first = grounds.get(at)
     const blank = (reading: Ground): boolean => contained(item) && reading.pixels.length === 0
     const read = first && !blank(first) ? first : await groundOf(page, item)
-    const ground = blank(read) && !read.matched ? await centered(page, item) : read
+    const hidden = read.covered || (blank(read) && !read.matched)
+    const ground = hidden ? await centered(page, item, read.pixels) : read
     const ratio = lowestContrast(ground)
     if (ratio < textFloor) failed.push(`${target} at ${ratio.toFixed(2)}:1`)
   }

@@ -195,12 +195,13 @@ const OVERFLOWING =
   '<rect fill="#000" height="8" width="8" x="40"/></svg></p>' +
   '<p style="background: linear-gradient(#fff, #fefefe); color: #000; left: 55px; margin: 0; ' +
   'position: absolute; top: 0">Text over the end of the first</p>'
-// Sets a text in `color` inside a span that its 80px paragraph on #333 cuts
-// short with an ellipsis the paragraph draws, the span's 8px letter spacing
-// keeping each glyph's edge clear of the ellipsis.
-const ellipsized = (color: string): string =>
+// Sets a text in `color` inside a span that its paragraph on #333 cuts short
+// with an ellipsis the paragraph draws, the span's 8px letter spacing keeping
+// each glyph's edge clear of the ellipsis. The paragraph takes the declarations
+// `box` lists, which hold its line to 80px.
+const ellipsized = (color: string, box = 'width: 80px'): string =>
   '<p style="background: linear-gradient(#333, #333); color: #000; font: 16px/20px monospace; margin: 0; ' +
-  'overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 80px">' +
+  `overflow: hidden; text-overflow: ellipsis; white-space: nowrap; ${box}">` +
   `<span id="under" style="color: ${color}; letter-spacing: 8px">${'M'.repeat(20)}</span></p>`
 // Sets a black text on #333 below the fold of a 100px scroll container whose
 // top `strip` pixels a sticky white strip covers, with room below the text to
@@ -703,6 +704,19 @@ const BATCHED = [
     html: ellipsized('#333'),
     name: 'a text an ellipsis cuts short that changes no pixel'
   },
+  // A black text on #333 whose run an ellipsis cuts short in a paragraph set
+  // aslant or vertically, where the bounds of the run and of its part ahead of
+  // the ellipsis differ in top or bottom.
+  ...[
+    { box: 'transform: skewY(10deg); width: 80px', set: 'skewed' },
+    { box: 'transform: rotate(-6deg); width: 80px', set: 'tilted' },
+    { box: 'transform: rotate(90deg); width: 80px', set: 'quarter-turned' },
+    { box: 'height: 80px; writing-mode: vertical-rl', set: 'vertical' }
+  ].map(({ box, set }) => ({
+    expected: '#under at 1.66:1',
+    html: `<div style="padding: 80px">${ellipsized('#000', box)}</div>`,
+    name: `a ${set} text an ellipsis cuts short`
+  })),
   {
     // A text on #333 that the strip at its scroll container's top edge hides
     // once scrolled to that edge, read at the center of the container instead.
@@ -738,6 +752,14 @@ const BATCHED = [
     expected: '#under at 0.00:1',
     html: overBands(200, '#fff 20px, #000 20px 40px, #fff 40px', 'First Second', 20),
     name: 'a text whose second line shows on a band in its own color below a sticky strip'
+  },
+  {
+    // A two-line text whose first line the strip hides at its container's top
+    // edge while the top of its second line shows on the #333 band below the
+    // strip, which the white band at the container's center holds at 21:1.
+    expected: '#under at 1.66:1',
+    html: overBands(200, '#fff 20px, #333 20px 30px, #fff 30px', 'First Second', 20),
+    name: 'a text whose second line shows on a band near its own color below a sticky strip'
   },
   {
     // A two-line text on #333 whose first line the strip hides at its
