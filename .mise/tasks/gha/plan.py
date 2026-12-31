@@ -14,8 +14,9 @@ nonzero with an `::error::` unless `crate/Cargo.toml` carries the tag's
 version. Reads `.github/scripts/platforms.toml`, keeps the entries that
 carry a `runner` (every wheel row does, the sdist row does not), drops
 the fields no matrix row consumes (`label`, `pattern`, `smoke`), and emits
-`matrix=<json>` plus `smoke=wheels-<name>`, naming the artifact the release
-validate job installs.
+`matrix=<json>`, `cached=<json>` holding the rows marked `cached`, whose
+`mbx` caches the Warm workflow saves, and `smoke=wheels-<name>`, naming the
+artifact the release validate job installs.
 
 With `checks`, chooses the sets of checks a run of `ci.yml` takes, emitting
 `true` or `false` under the job id of each. A pull request takes a set where
@@ -206,11 +207,11 @@ def filtered(path: str, patterns: list[str]) -> bool:
     return selected
 
 
-def matrix(rows: list[dict]) -> str:
+def matrix(rows: list[dict], key: str = "matrix") -> str:
     """
-    Encodes `rows` as the `matrix=<json>` line a workflow fans out over.
+    Encodes `rows` as the `<key>=<json>` line a workflow fans out over.
     """
-    return f"matrix={dumps({'include': rows}, ensure_ascii=False)}"
+    return f"{key}={dumps({'include': rows}, ensure_ascii=False)}"
 
 
 def pins(ref: str) -> dict[str, dict]:
@@ -296,7 +297,8 @@ def watched() -> list[str]:
 
 def wheels():
     """
-    Verifies a tagged release and emits the wheel build matrix.
+    Verifies a tagged release and emits the wheel build matrix, then the
+    rows of it whose cache the Warm workflow saves.
     """
     verify_tag()
 
@@ -307,7 +309,12 @@ def wheels():
     ]
     smoke = next(p["name"] for p in platforms if p.get("smoke"))
 
-    emit(matrix(include), f"smoke=wheels-{smoke}", f"wheels={dumps(alters_wheels())}")
+    emit(
+        matrix(include),
+        matrix([row for row in include if row.get("cached")], "cached"),
+        f"smoke=wheels-{smoke}",
+        f"wheels={dumps(alters_wheels())}"
+    )
 
 
 if __name__ == "__main__":

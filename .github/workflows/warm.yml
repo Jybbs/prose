@@ -122,7 +122,7 @@ jobs:
 
   plan:
     name            : 🗺️ Plan
-    outputs         : { matrix: "${{ steps.matrix.outputs.matrix }}" }
+    outputs         : { cached: "${{ steps.matrix.outputs.cached }}" }
     runs-on         : *ubuntu
     timeout-minutes : *timeout
 
@@ -145,7 +145,7 @@ jobs:
 
     strategy:
       fail-fast : false
-      matrix    : ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix    : ${{ fromJSON(needs.plan.outputs.cached) }}
 
     steps:
       - *checkout

@@ -60,6 +60,12 @@ pattern = "*linux*.whl"
 runner  = "ubuntu"
 smoke   = true
 [[platforms]]
+cached  = true
+label   = "Windows"
+name    = "windows"
+pattern = "*win*.whl"
+runner  = "windows"
+[[platforms]]
 label   = "Source"
 name    = "sdist"
 pattern = "*.tar.gz"
@@ -146,8 +152,9 @@ def test_a_wheel_plan_emits_its_matrix_its_smoke_wheel_and_its_verdict(
 ):
     """
     Pins that the wheel plan emits a row for each platform carrying a
-    runner, holding the fields a matrix row reads, then the wheel the smoke
-    test installs and whether the run builds any.
+    runner, holding the fields a matrix row reads, then the rows marked
+    `cached` alone, the wheel the smoke test installs, and whether the run
+    builds any.
     """
     workdir({".github/scripts/platforms.toml": PLATFORMS})
     plan = task("gha/plan")
@@ -157,10 +164,11 @@ def test_a_wheel_plan_emits_its_matrix_its_smoke_wheel_and_its_verdict(
 
     plan.wheels()
 
+    windows = '{"cached": true, "name": "windows", "runner": "windows"}'
     assert capsys.readouterr().out.splitlines() == [
-        'matrix={"include": [{"name": "linux", "runner": "ubuntu"}]}',
-        "smoke=wheels-linux",
-        line
+        f'matrix={{"include": [{{"name": "linux", "runner": "ubuntu"}}, {windows}]}}',
+        f'cached={{"include": [{windows}]}}',
+        "smoke=wheels-linux", line
     ]
 
 

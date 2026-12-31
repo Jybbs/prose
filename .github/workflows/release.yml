@@ -74,7 +74,7 @@ jobs:
           manylinux  : ${{ matrix.manylinux }}
           name       : ${{ matrix.name }}
           profile    : ${{ github.ref_type == 'tag' && 'release' || 'wheel' }}
-          shared-key : ${{ github.event_name == 'pull_request' && format('prose-wheel-{0}', matrix.name) || '' }}
+          shared-key : ${{ github.event_name == 'pull_request' && matrix.cached && format('prose-wheel-{0}', matrix.name) || '' }}
           target     : ${{ matrix.target }}
 
   sdist:

@@ -245,12 +245,23 @@ def test_a_published_wheel_keeps_its_optimization_settings():
 
 def test_a_pull_request_wheel_restores_the_cache_its_warm_row_saves():
     """
-    Asserts that `warm.yml` saves an `mbx` cache for each platform under the
-    profile a pull request builds, that `release.yml` restores it on a pull
-    request alone and never saves, so a published wheel restores no object,
-    and that `build-wheel` hands both settings on under a key no other row
-    falls back from.
+    Asserts that `warm.yml` saves an `mbx` cache under the profile
+    a pull request builds for the Windows platforms alone, the ones
+    `platforms.toml` marks `cached`, that `release.yml` restores it on a
+    pull request for a `cached` row alone and never saves, so a published
+    wheel and every other platform restore no object, and that `build-wheel`
+    hands both settings on under a key no other row falls back from.
     """
+    platforms = loads(
+        (ROOT / ".github/scripts/platforms.toml").read_text()
+    )["platforms"]
+    assert [p["name"] for p in platforms if p.get("cached")] == [
+        p["name"] for p in platforms if p.get("runner", "").startswith("windows")
+    ]
+    assert WARM["plan"]["outputs"] == {"cached": "${{ steps.matrix.outputs.cached }}"}
+    assert WARM["wheels"]["strategy"]["matrix"] == (
+        "${{ fromJSON(needs.plan.outputs.cached) }}"
+    )
     named = {
         job: next(s for s in steps if s["name"] == "Build wheel")["with"]
         for job, steps in {
@@ -273,7 +284,7 @@ def test_a_pull_request_wheel_restores_the_cache_its_warm_row_saves():
     assert named["warm"]["shared-key"] == "prose-wheel-${{ matrix.name }}"
     assert "save" not in named["pull"]
     assert named["pull"]["shared-key"] == (
-        "${{ github.event_name == 'pull_request' && "
+        "${{ github.event_name == 'pull_request' && matrix.cached && "
         "format('prose-wheel-{0}', matrix.name) || '' }}"
     )
 
