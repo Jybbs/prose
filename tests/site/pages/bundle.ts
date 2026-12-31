@@ -48,11 +48,13 @@ export async function bundleContext(browser: Browser, options: BrowserContextOpt
 }
 
 // Navigates to `file` on the served bundle and waits for the document, Vue
-// hydration, and webfonts to settle without Playwright's fixed `networkidle` lag.
+// hydration, the work `pageWork` counts, deferred components included, and
+// webfonts to settle without Playwright's fixed `networkidle` lag.
 export async function load(page: Page, file: string): Promise<void> {
   const target = file.startsWith('/') ? file : `/${file}`
   await page.goto(target, { waitUntil: 'load' })
   await page.waitForFunction(() => '__vue_app__' in (document.querySelector('#app') ?? {}))
+  await page.evaluate(() => window.pageWork!.settled())
   await page.evaluate(() => document.fonts.ready)
 }
 

@@ -5,7 +5,7 @@ aside: false
 ---
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
+import { trackedComponent } from '../.vitepress/lib/shared/page-work'
 
 import { BuiltOn as LandingBuiltOn }   from '../.vitepress/theme/components/landing/BuiltOn'
 import { Cta as LandingCta }           from '../.vitepress/theme/components/landing/Cta'
@@ -15,7 +15,7 @@ import { LandingSection }              from '../.vitepress/theme/components/land
 import { Surfaces as LandingSurfaces } from '../.vitepress/theme/components/landing/surfaces/Surfaces'
 import { Workflow as LandingWorkflow } from '../.vitepress/theme/components/landing/Workflow'
 
-const LandingTypingDemo = defineAsyncComponent(() =>
+const LandingTypingDemo = trackedComponent(() =>
   import('../.vitepress/theme/components/landing/TypingDemo').then(module => module.TypingDemo)
 )
 </script>

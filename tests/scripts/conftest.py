@@ -7,9 +7,9 @@ the `scratch` fixture, which makes a directory a git repository isolated
 from the session running the suite, the `stand_in` fixture, which writes
 a stand-in command first on `PATH`, the `affected` fixture, which runs an
 `affected` task in a scratch repository changed since its `origin/main`,
-and the `delta` fixture, which runs a delta task in a scratch clone against
-a stand-in build. Each session writes under a base temporary directory of
-its own.
+the `delta` fixture, which runs a delta task in a scratch clone against a
+stand-in build, and the `git` fixture, which runs `git` in a folder. Each
+session writes under a base temporary directory of its own.
 """
 
 from collections.abc import Callable, Mapping
@@ -112,17 +112,19 @@ def affected(
         *args     : str,
         group     : str,
         alongside : tuple[str, ...] = (),
+        copied    : tuple[str, ...] = (),
         main      : bool            = True,
         reading   : tuple[str, ...] = (),
         tracked   : tuple[str, ...] = (),
         upstream  : tuple[str, ...] = ()
     ) -> CompletedProcess:
         """
-        Commits the scratch repository, each path in `reading` naming
-        `changed` in its text, adds each path in `upstream` on `origin/main`
-        after the branch point, changes `changed` and each path in
-        `alongside` in the way `how` names, and runs the task, leaving out
-        `origin/main` where `main` is `False`.
+        Commits the scratch repository, each path in `copied` holding this
+        checkout's own text and each path in `reading` naming `changed` in
+        its text, adds each path in `upstream` on `origin/main` after the
+        branch point, changes `changed` and each path in `alongside` in the
+        way `how` names, and runs the task, leaving out `origin/main` where
+        `main` is `False`.
 
         Args:
             how: One of `committed`, `deleted`, `edited`, `ignored`,
@@ -136,6 +138,7 @@ def affected(
             write(
                 dict.fromkeys(("seed", *changes, *tracked), "x = 1\n")
                 | dict.fromkeys(reading, f'ROOT / "{changed}"\n')
+                | {name: (TASKS.parents[1] / name).read_text() for name in copied}
             )
         )
         git = partial(run, check=True, cwd=repo)
@@ -185,10 +188,11 @@ def delta(
     Clones a scratch repository into `clone`, alone beside its upstream,
     on a `feature` branch whose formatter writes a module of the corpus
     as `head` where `main` writes it as `main`. A stand-in `cargo` builds
-    the formatter of the tree it runs in, counts any binary already in the
-    target directory as built, and builds a `delta` binary reporting the
-    files whose formatting differs and a `record` binary passing its input
-    through unchanged, beside stand-in `mise` and `python` commands.
+    the formatter of the tree it runs in, counts any binary already in
+    the target directory as built, and builds a `delta` binary reporting
+    the files whose formatting differs and a `record` binary running the
+    stand-in `record` command, which reduces a stream as the real one does,
+    beside stand-in `mise` and `python` commands.
 
     Returns:
         A function running the task at `name` in the clone with `args` under
@@ -228,7 +232,7 @@ def delta(
         '  "$probe --bin record --message-format json-render-diagnostics'
         ' --profile probe --quiet")\n'
         '    mkdir -p "${binary%/*}"\n'
-        "    printf '#!/bin/sh\\nexec cat\\n' > \"$binary\"\n"
+        '    printf \'#!/bin/sh\\nexec record "$1"\\n\' > "$binary"\n'
         '    chmod 755 "$binary"\n'
         "    ;;\n"
         '  "$probe --bins --profile probe --quiet") exit ;;\n'
@@ -249,20 +253,35 @@ def delta(
         'case "$2" in\n'
         f"  *sysconfig*) echo {quote(str(corpus))} ;;\n"
         "  *sys.version_info*) echo 3.15 ;;\n"
-        f'  *tomllib*) exec {quote(executable)} "$@" ;;\n'
+        f'  *tomllib* | *files_visited*) exec {quote(executable)} "$@" ;;\n'
         '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
+    )
+    stand_in(
+        "record",
+        'exec jq -Rr --arg prefix "$1" \'\n'
+        "  . as $text | fromjson\n"
+        '  | if .kind == "summary" then\n'
+        "      select(.schema_version == 1) | $text\n"
+        "    else\n"
+        "      {code, filename: (.filename | ltrimstr($prefix))} | tojson\n"
+        "    end\n"
+        "'\n"
     )
 
     def formatter(value: str) -> str:
         """
-        Renders a formatter that records its extraction path and writes the
-        top-level module as `value`.
+        Renders a formatter that records its extraction path, writes the
+        top-level module as `value`, and prints that module's one diagnostic
+        ahead of the summary counting it.
         """
         return (
             '#!/bin/sh\necho "$5" >> "$RUNNER_TEMP/format-paths"\n'
             f'echo "x = \'{value}\'" > "$5/module.py"\n'
-            'echo \'{"files_visited":1,"kind":"summary","schema_version":1}\'\n'
+            'echo \'{"kind":"diagnostic","code":"align-equals",'
+            '"filename":"\'"$5"\'/module.py"}\'\n'
+            'echo \'{"diagnostics_total":1,"files_visited":1,"kind":"summary",'
+            '"rules_fired":{"align-equals":1},"schema_version":1}\'\n'
         )
 
     workdir(
@@ -301,6 +320,32 @@ def delta(
         )
 
     return run_task
+
+
+@fixture
+def git() -> Callable[..., str]:
+    """
+    Builds a runner of `git` in a folder, raising where the command fails.
+
+    Returns:
+        A function running `git` with `args` in `root`, writing `stdin` to it
+        where one is given, and returning what the command printed.
+    """
+
+    def run_git(root: Path, *args: str, stdin: str | None = None) -> str:
+        """
+        Runs `git` with `args` in `root`.
+        """
+        return run(
+            ["git", *args],
+            capture_output = True,
+            check          = True,
+            cwd            = root,
+            input          = stdin,
+            text           = True
+        ).stdout
+
+    return run_git
 
 
 @fixture

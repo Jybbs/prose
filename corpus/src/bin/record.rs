@@ -122,6 +122,16 @@ mod tests {
     }
 
     #[test]
+    fn stream_with_a_refused_file_reduces_to_the_record_delta_reads() {
+        assert_eq!(
+            reduced(include_str!(
+                "../../../tests/scripts/fixtures/delta/stream.ndjson"
+            )),
+            include_str!("../../../tests/scripts/fixtures/delta/record.ndjson")
+        );
+    }
+
+    #[test]
     fn summary_of_another_schema_is_dropped() {
         assert_eq!(reduced(r#"{"kind":"summary","schema_version":2}"#), "");
     }

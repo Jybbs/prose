@@ -10,7 +10,10 @@ from pytest          import fixture, mark, param
 from shutil          import rmtree
 from subprocess      import CompletedProcess, run
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT     = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / "tests/scripts/fixtures/delta"
+LINES    = (FIXTURES / "record.ndjson").read_text("utf-8").splitlines(keepends=True)
+SUMMARY  = '{"files_visited":1,"kind":"summary","rules_fired":{},"schema_version":1}\n'
 
 
 @fixture
@@ -37,21 +40,36 @@ def delta(delta: Callable[..., CompletedProcess]) -> Callable[..., CompletedProc
     return run_task
 
 
-def git(root: Path, *args: str) -> str:
+@fixture
+def record_lack(tmp_path: Path) -> Callable[[str], str]:
     """
-    Runs `git` with `args` in `root`, and returns the text it printed.
+    Builds a reader of what `record_lacks` finds missing in a record.
+
+    Returns:
+        A function writing its text as a record and returning what the
+        library named, stripped, which is empty for a whole record.
     """
-    return run(
-        ["git", *args],
-        capture_output = True,
-        check          = True,
-        cwd            = root,
-        text           = True
-    ).stdout
+    script = 'source "$1/.mise/lib/delta.bash"; record_lacks "$2"'
+    path   = tmp_path / "record.ndjson"
+
+    def read(record: str) -> str:
+        """
+        Runs `record_lacks` over a file holding `record`.
+        """
+        path.write_text(record, encoding="utf-8")
+        return run(
+            ["bash", "-euo", "pipefail", "-c", script, "bash", str(ROOT), str(path)],
+            capture_output = True,
+            check          = True,
+            text           = True
+        ).stdout.strip()
+
+    return read
 
 
 def test_bake_leaves_an_existing_stage_intact(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -70,6 +88,44 @@ def test_bake_leaves_an_existing_stage_intact(
     assert baseline.read_text(encoding="utf-8") == "previous\n"
 
 
+@mark.parametrize(
+    ("visited", "counts"),
+    [
+        param(0, ',"rules_fired":{}', id = "no file visited"),
+        param("1e0", ',"rules_fired":{}', id = "an exponent visit count"),
+        param(1, ',"rules_fired":{"align-equals":1e0}', id = "an exponent rule count"),
+        param(1, "", id = "no rule counts"),
+        param(1, ',"rules_fired":null', id = "null rule counts"),
+        param(1, ',"rules_fired":[1]', id = "a list of counts"),
+        param(1, ',"rules_fired":{"align-equals":"1"}', id = "a quoted count"),
+        param(1, ',"rules_fired":{"align-equals":-1}', id = "a negative count"),
+        param(1, ',"rules_fired":{"align-equals":1.5}', id = "a fractional count")
+    ]
+)
+def test_bake_stops_on_a_summary_delta_cannot_read(
+    counts   : str,
+    delta    : Callable[..., CompletedProcess],
+    tmp_path : Path,
+    visited  : int | str
+):
+    """
+    Pins that a bake stops at a width whose summary visits no file, or lacks
+    the map of whole rule counts `delta` reads, and records no tree there.
+    """
+    (tmp_path / "clone/crate/src/formatter").write_text(
+        "#!/bin/sh\n"
+        f"""echo '{{"files_visited":{visited},"kind":"summary"{counts},"""
+        """"schema_version":1}'\n""",
+        encoding = "utf-8"
+    )
+    stage = tmp_path / "stage"
+    baked = delta("rust/bake", PROSE_DELTA_STAGE=str(stage))
+
+    assert baked.returncode != 0
+    assert "no summary of visited files and rule counts at width 88" in baked.stderr
+    assert not (stage / ".git/base-88").exists()
+
+
 @mark.parametrize("args", [param((), id="by default"), param(("main",), id="by name")])
 @mark.parametrize(
     "commands",
@@ -85,6 +141,7 @@ def test_baseline_adds_a_missing_main_worktree(
     args     : tuple[str, ...],
     commands : tuple[tuple[str, ...], ...],
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -117,6 +174,7 @@ def test_baseline_adds_a_missing_main_worktree(
 def test_delta_adds_no_worktree_away_from_the_main_branch(
     command  : tuple[str, ...],
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     name     : str,
     tmp_path : Path
 ):
@@ -167,6 +225,7 @@ def test_delta_builds_the_baseline_outside_a_shared_target_directory(
 
 def test_delta_compares_a_baked_stage_through_recorded_trees(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -230,6 +289,7 @@ def test_delta_compares_a_baked_stage_through_recorded_trees(
 
 def test_delta_preserves_ignored_sources_through_a_relative_baked_stage(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -259,6 +319,7 @@ def test_delta_preserves_ignored_sources_through_a_relative_baked_stage(
 
 def test_delta_reads_an_existing_main_worktree_as_it_stands(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -279,6 +340,7 @@ def test_delta_reads_an_existing_main_worktree_as_it_stands(
 
 def test_delta_stops_at_a_deleted_main_worktree(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -296,6 +358,7 @@ def test_delta_stops_at_a_deleted_main_worktree(
 
 def test_delta_stops_at_a_moved_main_worktree(
     delta    : Callable[..., CompletedProcess],
+    git      : Callable[..., str],
     tmp_path : Path
 ):
     """
@@ -333,7 +396,173 @@ def test_delta_writes_its_scratch_under_the_temporary_directory(
     assert not (tmp_path / "clone/.cache/scratch").exists()
 
 
-def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Path):
+@mark.parametrize(
+    ("record", "missing"),
+    [
+        *(
+            param(
+                f'{{"files_visited":{visited},"kind":"summary",'
+                '"rules_fired":{},"schema_version":1}\n',
+                "one summary of visited files",
+                id = f"files_visited {visited}"
+            )
+            for visited in (
+                '"0"', '"1"', "-0", "-1", "0", "0.5", "1.0",
+                "18446744073709551616", "1e0", "[]", "null", "true", "{}"
+            )
+        ),
+        *(
+            param(
+                '{"files_visited":1,"kind":"summary",'
+                f'"rules_fired":{{"align-equals":{count}}},"schema_version":1}}\n',
+                "whole, nonnegative rule counts",
+                id = f"count {count}"
+            )
+            for count in (
+                '"1"', "-0", "-1", "1.0", "18446744073709551616", "1E2",
+                "1e0", "[]", "false", "null", "{}"
+            )
+        ),
+        *(
+            param(
+                '{"files_visited":1,"kind":"summary",'
+                f'"rules_fired":{{}},"schema_version":{version}}}\n',
+                "a summary of schema version 1",
+                id = f"schema_version {version}"
+            )
+            for version in ('"1"', "0", "1.0", "1e0", "2", "null", "true")
+        ),
+        *(
+            param(
+                f"{line}\n{SUMMARY}",
+                "a filename and code per fix",
+                id = f"line {line}"
+            )
+            for line in (
+                '{"code":"align-equals","filename":null}',
+                '{"code":1,"filename":"a.py"}',
+                '{"code":null,"filename":"a.py","kind":"syntax_error"}',
+                '{"filename":"a.py"}',
+                "{}"
+            )
+        ),
+        *(
+            param(f"{SUMMARY}{line}", "valid JSON", id=f"line {line}")
+            for line in (
+                '{"code":"align-equals","file', '{"code":NaN}',
+                '{"code":null,"code":null,"filename":"a.py"}',
+                '{"code":null,"filename":"a.py"},',
+                r'{"code":null,"filename":"\ud800.py"}',
+                r'{"code":null,"filename":"\uDC00.py"}',
+                r'{"code":null,"filename":"\ude00\ud83d.py"}',
+                r'{"\ud800":null}'
+            )
+        ),
+        *(
+            param(f"{SUMMARY}{blank}\n", "valid JSON", id=f"blank {ascii(blank)}")
+            for blank in ("\v", "\f", "\x1c", "\x85", "\xa0", "\u2028")
+        ),
+        param(
+            SUMMARY.replace('"kind"', r'"unstable":[{"file":"\ud800"}],"kind"'),
+            "valid JSON",
+            id = "a lone surrogate in the summary"
+        ),
+        param(
+            SUMMARY.replace('"kind"', '"elapsed":1e999,"kind"'),
+            "valid JSON",
+            id = "a number past the float range in the summary"
+        ),
+        param(SUMMARY * 2, "one summary of visited files", id = "two summaries"),
+        *(
+            param(record, "a fix per diagnostic its summary counts", id=name)
+            for name, record in {
+                "a dropped fix"         : "".join(LINES[1:]),
+                "a repeated fix"        : LINES[0] + "".join(LINES),
+                "a fix of another rule" : LINES[1] + "".join(LINES[1:]),
+                "a refusal for a fix"   : LINES[3] + "".join(LINES[1:]),
+                "a greatest rule count" : SUMMARY.replace(
+                    "{}",
+                    '{"align-equals":18446744073709551615}'
+                ),
+                **{
+                    f"diagnostics_total {total}": "".join(LINES).replace(
+                        '"diagnostics_total":3',
+                        f'"diagnostics_total":{total}'
+                    )
+                    for total in ('"3"', "2", "3.0", "4", "null")
+                }
+            }.items()
+        )
+    ]
+)
+def test_record_lacks_names_what_delta_cannot_read(
+    missing     : str,
+    record      : str,
+    record_lack : Callable[[str], str]
+):
+    """
+    Pins that each count is read as it is written, so a spelling Rust's
+    `u64` refuses is named, as is each line of another shape and each fix
+    the summary counts that the record leaves out or adds.
+    """
+    assert record_lack(record) == missing
+
+
+@mark.parametrize(
+    "record",
+    [
+        param("".join(LINES), id = "a refused file"),
+        param(SUMMARY, id = "no rule fired"),
+        param(LINES[3] + SUMMARY, id = "a refused file where no rule fired"),
+        param(
+            SUMMARY.replace(":1,", ":18446744073709551615,", 1).replace(
+                "{}",
+                '{"align-equals":0}'
+            ),
+            id = "the least rule count and greatest visit count"
+        ),
+        param(
+            SUMMARY.replace('"kind"', '"filename":"a.py","kind"'),
+            id = "a summary naming a file"
+        ),
+        param(
+            rf'{{"code":null,"filename":"\ud83d\ude00.py"}}{"\n"}{SUMMARY}',
+            id = "a surrogate pair"
+        ),
+        param(f"\n \t\r\n{SUMMARY}\n", id = "blank lines of JSON whitespace")
+    ]
+)
+def test_record_lacks_nothing_in_a_record_delta_reads(
+    record      : str,
+    record_lack : Callable[[str], str]
+):
+    """
+    Pins that a record of the shape the real reducer writes is whole.
+    """
+    assert record_lack(record) == ""
+
+
+@mark.usefixtures("delta")
+def test_record_stand_in_reduces_a_stream_as_the_real_binary_does():
+    """
+    Pins that the stand-in `record` writes the record the Rust suite holds
+    the real one to.
+    """
+    reduced = run(
+        ["record", "/stage/"],
+        capture_output = True,
+        check          = True,
+        input          = (FIXTURES / "stream.ndjson").read_text("utf-8"),
+        text           = True
+    )
+
+    assert reduced.stdout == (FIXTURES / "record.ndjson").read_text("utf-8")
+
+
+def test_stage_corpus_records_each_python_file_in_the_pristine_tree(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that the pristine tree holds every Python source of the corpus at
     any depth, and nothing else.
@@ -357,7 +586,10 @@ def test_stage_corpus_records_each_python_file_in_the_pristine_tree(tmp_path: Pa
     ]
 
 
-def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(tmp_path: Path):
+def test_stage_corpus_stages_by_extension_past_a_corpus_gitignore(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that a `.gitignore` inside the corpus drops no Python source from
     the stage and adds no other file to it, even when Git folds case.
@@ -423,7 +655,10 @@ def test_stage_corpus_returns_the_first_git_failure(failed: str, tmp_path: Path)
     assert not (stage / ".git/pristine").exists()
 
 
-def test_stage_corpus_stops_when_the_scratch_index_is_locked(tmp_path: Path):
+def test_stage_corpus_stops_when_the_scratch_index_is_locked(
+    git      : Callable[..., str],
+    tmp_path : Path
+):
     """
     Pins that a failed index update leaves no pristine tree, even when the
     caller tests the return code and Bash suspends errexit.

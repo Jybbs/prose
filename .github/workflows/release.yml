@@ -69,12 +69,13 @@ jobs:
       - name : Build wheel
         uses : $/.github/actions/build-wheel
         with:
-          args      : ${{ matrix.args }}
-          command   : build
-          manylinux : ${{ matrix.manylinux }}
-          name      : ${{ matrix.name }}
-          profile   : ${{ github.ref_type == 'tag' && 'release' || 'wheel' }}
-          target    : ${{ matrix.target }}
+          args       : ${{ matrix.args }}
+          command    : build
+          manylinux  : ${{ matrix.manylinux }}
+          name       : ${{ matrix.name }}
+          profile    : ${{ github.ref_type == 'tag' && 'release' || 'wheel' }}
+          shared-key : ${{ github.event_name == 'pull_request' && matrix.cached && format('prose-wheel-{0}', matrix.name) || '' }}
+          target     : ${{ matrix.target }}
 
   sdist:
     name            : 🚢 sdist

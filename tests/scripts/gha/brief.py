@@ -14,7 +14,7 @@ from json              import dumps
 from pathlib           import Path
 from pytest            import CaptureFixture, MonkeyPatch, fixture, mark, param, raises
 from pytest_subprocess import FakeProcess
-from re                import findall
+from re                import findall, search
 from tomllib           import loads
 from types             import ModuleType
 from yaml              import BaseLoader, load as load_yaml, safe_load
@@ -88,7 +88,12 @@ def gate(
 
 @mark.parametrize(
     ("job", "stage"),
-    [("fit", "Squeeze"), ("render", "Render"), ("sweep", "Axe")]
+    [
+        ("browser", "Browser"),
+        ("fit", "Squeeze"),
+        ("render", "Render"),
+        ("sweep", "Axe or Handle")
+    ]
 )
 def test_a_failed_browser_row_names_its_stage(
     gate  : Callable[..., tuple[int, str]],
@@ -104,6 +109,28 @@ def test_a_failed_browser_row_names_its_stage(
     assert f"{stage} failed" in summary
 
 
+def test_a_called_deploy_leaves_the_shared_rows_to_the_run_that_covers_them():
+    """
+    Asserts that each `shared` row of `deploy.yml` repeats a `check` row of
+    `ci.yml` and skips where the calling run takes those rows itself, while
+    no other row runs in both.
+    """
+    flow   = load(".github/workflows/ci.yml")["jobs"]
+    check  = {row["task"] for row in flow["check"]["strategy"]["matrix"]["include"]}
+    listed = {
+        job: {row["task"] for row in JOBS[job]["strategy"]["matrix"]["include"]}
+        for job in ("checks", "shared")
+    }
+    assert listed["shared"] <= check
+    assert not listed["checks"] & check
+    assert JOBS["shared"]["if"] == (
+        "${{ !inputs.covered && !github.event.pull_request.draft }}"
+    )
+    assert flow["deploy"]["with"] == {
+        "covered": "${{ needs.plan.outputs.check == 'true' }}"
+    }
+
+
 def test_a_failed_check_beside_a_live_preview_names_its_stage(
     gate: Callable[..., tuple[int, str]]
 ):
@@ -116,6 +143,23 @@ def test_a_failed_check_beside_a_live_preview_names_its_stage(
     assert "Render failed" in summary
 
 
+def test_a_failed_sweep_names_each_row_it_holds(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that the stage a failed `sweep` job reports joins the name each
+    of its rows in `deploy.yml` carries after its emoji, so a row renamed
+    there fails here until the summary names it.
+    """
+    assert search(
+        r"\*\*(.+) failed\*\*",
+        gate(deploy="skipped", sweep="failure")[1]
+    )[1] == " or ".join(
+        dict.fromkeys(
+            row["name"].split()[1]
+            for row in JOBS["sweep"]["strategy"]["matrix"]["include"]
+        )
+    )
+
+
 def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     """
     Asserts that a pull request run, whose `deploy` is skipped and whose
@@ -124,16 +168,6 @@ def test_a_preview_alone_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     code, summary = gate(deploy="skipped", preview="success")
     assert code == 0
     assert URL in summary
-
-
-def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
-    """
-    Asserts that a run where neither publishing job succeeded fails at the
-    Publish stage.
-    """
-    code, summary = gate(deploy="skipped", preview="skipped")
-    assert code == 1
-    assert "Publish failed" in summary
 
 
 @mark.parametrize("result", ["cancelled", "failure"])
@@ -191,17 +225,91 @@ def test_a_rust_coverage_row_installs_the_integration_test_tools(
     assert {"cargo-nextest", "python", "ruff"} <= set(row["tools"].split())
 
 
+def test_a_published_wheel_keeps_its_optimization_settings():
+    """
+    Asserts that the `release` profile a published wheel builds under
+    keeps fat link-time optimization, its codegen units, and the default
+    optimization level of a release build.
+    """
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["release"] == {
+        "codegen-units" : 16,
+        "lto"           : "fat",
+        "package"       : {
+            "ruff_python_ast"    : {"codegen-units": 1},
+            "ruff_python_parser" : {"codegen-units": 1}
+        },
+        "panic"         : "abort",
+        "strip"         : "symbols"
+    }
+
+
+def test_a_pull_request_wheel_restores_the_cache_its_warm_row_saves():
+    """
+    Asserts that `warm.yml` saves an `mbx` cache under the profile
+    a pull request builds for the Windows platforms alone, the ones
+    `platforms.toml` marks `cached`, that `release.yml` restores it on a
+    pull request for a `cached` row alone and never saves, so a published
+    wheel and every other platform restore no object, and that `build-wheel`
+    hands both settings on under a key no other row falls back from.
+    """
+    platforms = loads(
+        (ROOT / ".github/scripts/platforms.toml").read_text()
+    )["platforms"]
+    assert [p["name"] for p in platforms if p.get("cached")] == [
+        p["name"] for p in platforms if p.get("runner", "").startswith("windows")
+    ]
+    assert WARM["plan"]["outputs"] == {"cached": "${{ steps.matrix.outputs.cached }}"}
+    assert WARM["wheels"]["strategy"]["matrix"] == (
+        "${{ fromJSON(needs.plan.outputs.cached) }}"
+    )
+    named = {
+        job: next(s for s in steps if s["name"] == "Build wheel")["with"]
+        for job, steps in {
+            "pull" : RELEASE["build"]["steps"],
+            "warm" : WARM["wheels"]["steps"]
+        }.items()
+    }
+    build = load(".github/actions/build-wheel/action.yml")
+    cargo = next(s for s in build["runs"]["steps"] if s["name"] == "Provision Cargo")
+    assert build["inputs"]["save"]["default"] == "false"
+    assert build["inputs"]["shared-key"]["default"] == ""
+    assert cargo["with"] == {
+        "exclusive"  : "true",
+        "save"       : "${{ inputs.save }}",
+        "shared-key" : "${{ inputs.shared-key }}",
+        "tools"      : "rust mr-boxington"
+    }
+    assert named["warm"]["profile"] == "wheel"
+    assert named["warm"]["save"] == "true"
+    assert named["warm"]["shared-key"] == "prose-wheel-${{ matrix.name }}"
+    assert "save" not in named["pull"]
+    assert named["pull"]["shared-key"] == (
+        "${{ github.event_name == 'pull_request' && matrix.cached && "
+        "format('prose-wheel-{0}', matrix.name) || '' }}"
+    )
+
+
+def test_a_run_with_no_publish_fails_the_gate(gate: Callable[..., tuple[int, str]]):
+    """
+    Asserts that a run where neither publishing job succeeded fails at the
+    Publish stage.
+    """
+    code, summary = gate(deploy="skipped", preview="skipped")
+    assert code == 1
+    assert "Publish failed" in summary
+
+
 def test_a_tools_row_installs_uv_for_its_summary():
     """
     Asserts that `provision-cargo` installs the tools a row names and that
-    every `check` row of `ci.yml` and every `checks` row of `deploy.yml`
-    names uv, which runs `gha:brief` in the summary step of each row but the
-    coverage one.
+    every `check` row of `ci.yml` and every `checks` and `shared` row of
+    `deploy.yml` names uv, which runs `gha:brief` in the summary step of
+    each row but the coverage one.
     """
     steps   = load(".github/actions/provision-cargo/action.yml")["runs"]["steps"]
     install = next(step for step in steps if step["name"] == "Install mise tools")
     assert install["with"]["install_args"] == "${{ inputs.tools }}"
-    for workflow, job in (("ci", "check"), ("deploy", "checks")):
+    for workflow, job in (("ci", "check"), ("deploy", "checks"), ("deploy", "shared")):
         matrix = load(
             path = f".github/workflows/{workflow}.yml"
         )["jobs"][job]["strategy"]["matrix"]
@@ -216,13 +324,24 @@ def test_a_tools_row_installs_uv_for_its_summary():
 
 def test_a_wheel_build_passes_its_profile_and_the_wheel_profile_skips_lto():
     """
-    Asserts that `build-wheel` hands maturin the profile it was given, and
-    that the `wheel` profile turns link-time optimization off.
+    Asserts that `build-wheel` hands maturin the profile it was given,
+    and that the `wheel` profile turns link-time optimization off, lowers
+    the optimization level, and raises the codegen units of the crates the
+    `release` profile holds to one.
     """
     steps = load(".github/actions/build-wheel/action.yml")["runs"]["steps"]
     args  = next(s for s in steps if s["name"] == "Run maturin")["with"]["args"]
     assert "format('--profile {0} --locked {1}', inputs.profile, inputs.args)" in args
-    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"]["lto"] is False
+    assert loads((ROOT / "Cargo.toml").read_text())["profile"]["wheel"] == {
+        "codegen-units" : 256,
+        "inherits"      : "release",
+        "lto"           : "off",
+        "opt-level"     : 1,
+        "package"       : {
+            "ruff_python_ast"    : {"codegen-units": 256},
+            "ruff_python_parser" : {"codegen-units": 256}
+        }
+    }
 
 
 def test_a_wheel_ships_the_release_profile_on_a_tag_alone():
@@ -326,6 +445,23 @@ def test_corpus_jobs_reads_block_needs_and_quoted_names(
     assert needed == ["alpha", "beta", "gamma"]
 
 
+@mark.parametrize("job", ["browser", "fit", "render", "sweep"])
+def test_a_failed_browser_row_withholds_the_publish(job: str):
+    """
+    Asserts that the publish job waits on each browser row, so a failure in
+    one publishes nothing.
+    """
+    assert job in JOBS["deploy"]["needs"]
+
+
+@mark.parametrize("job", JOBS["gate"]["needs"])
+def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: str):
+    """
+    Asserts that each job the gate waits on fails it alone.
+    """
+    assert gate(**{job: "failure"})[0] == 1
+
+
 def test_every_job_passing_passes_the_gate(gate: Callable[..., tuple[int, str]]):
     """
     Asserts that a run whose every row passed exits 0 on the live preview.
@@ -351,23 +487,6 @@ def test_every_job_succeeding_passes_the_warm_gate(
     assert stopped.value.code == 0
 
 
-@mark.parametrize("job", ["fit", "render", "sweep"])
-def test_a_failed_browser_row_withholds_the_publish(job: str):
-    """
-    Asserts that the publish job waits on each browser row, so a failure in
-    one publishes nothing.
-    """
-    assert job in JOBS["deploy"]["needs"]
-
-
-@mark.parametrize("job", JOBS["gate"]["needs"])
-def test_a_failed_job_fails_the_gate(gate: Callable[..., tuple[int, str]], job: str):
-    """
-    Asserts that each job the gate waits on fails it alone.
-    """
-    assert gate(**{job: "failure"})[0] == 1
-
-
 def test_mbx_action_matches_the_local_pin():
     """
     The cache action and the Rust wrapper use the same mbx release.
@@ -389,36 +508,13 @@ def test_no_ci_row_runs_the_debug_build():
     assert "rust:build" not in {row["task"] for row in matrix["include"]}
 
 
-def test_press_and_module_restore_mbx_caches():
-    """
-    Asserts that `deploy.yml` `press` restores `prose-debug` without saving
-    and `module.yml` `module` restores and saves `prose-wasm`.
-    """
-    press  = {step["name"]: step for step in JOBS["press"]["steps"]}
-    module = {
-        step["name"]: step
-        for step in load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
-    }
-    tools = (
-        "rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen "
-        "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
-    )
-    assert press["Provision Cargo"]["with"] == {
-        "save"       : "false",
-        "shared-key" : "prose-debug",
-        "tools"      : f"{tools} aqua:lycheeverse/lychee"
-    }
-    assert module["Provision Cargo"]["with"] == {
-        "shared-key" : "prose-wasm",
-        "tools"      : tools
-    }
-
-
 def test_provision_cargo_isolates_warm_and_readonly_keys():
     """
     Asserts that `provision-cargo` isolates `save == 'false'` cache keys
-    from the `warm-` keys `restore-keys` searches, uses `target` mode, and
-    writes the `mbx` cache note unless a caller sets `summary` to `false`.
+    from the `warm-` keys `restore-keys` searches, uses `target` mode,
+    writes the `mbx` cache note unless a caller sets `summary` to `false`,
+    and keeps an `exclusive` row off every other row's entry and out of the
+    mise archives.
     """
     action = load(".github/actions/provision-cargo/action.yml")
     steps  = {step["name"]: step for step in action["runs"]["steps"]}
@@ -435,9 +531,66 @@ def test_provision_cargo_isolates_warm_and_readonly_keys():
     assert mbx["with"]["empty-volume-fallback"] == "false"
     assert mbx["with"]["github-cache-mode"] == "target"
     assert "'ro-' || 'warm-'" in mbx["with"]["cache-key"]
-    assert "mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-" in mbx["with"][
-        "restore-keys"
+    assert mbx["with"]["restore-keys"].splitlines() == [
+        "mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-",
+        "${{ inputs.exclusive != 'true' && "
+        "format('mbx-{0}-warm-', runner.os) || '' }}"
     ]
+    assert steps["Install mise tools"]["with"]["cache_save"] == (
+        "${{ inputs.shared-key != '' && inputs.save != 'false' && "
+        "inputs.exclusive != 'true' }}"
+    )
+
+
+def test_the_ci_browser_row_smoke_tests_the_module_beside_the_check_rows():
+    """
+    Asserts that the `browser` job of `ci.yml` carries the name and the
+    runner of the `deploy.yml` one, waits on the plan alone, so it starts
+    beside the `check` rows, and runs its steps in order, the smoke test
+    on the wasm module it restored going through a report the step after it
+    lists even once the test failed, and that `gate` waits on it.
+    """
+    flow   = load(".github/workflows/ci.yml")["jobs"]
+    report = "${{ runner.temp }}/tasks.json"
+    steps  = {step["name"]: step for step in flow["browser"]["steps"]}
+    assert flow["browser"]["name"] == JOBS["browser"]["name"]
+    assert flow["browser"]["needs"] == "plan"
+    assert flow["browser"]["runs-on"] == JOBS["browser"]["runs-on"]
+    assert "browser" in flow["gate"]["needs"]
+    assert [*steps] == [
+        "Check out repository", "Provision Cargo", "Restore the wasm module",
+        "mise run wasm:smoke", "List the row's tasks"
+    ]
+    assert steps["Restore the wasm module"] == {
+        "id"   : "wasm-module",
+        "name" : "Restore the wasm module",
+        "uses" : "$/.github/actions/restore-wasm"
+    }
+    assert steps["mise run wasm:smoke"] == {
+        "env"  : {
+            "PROSE_WASM_RESTORED" : "${{ steps.wasm-module.outputs.cache-hit }}",
+            "REPORT"              : report
+        },
+        "name" : "mise run wasm:smoke",
+        "run"  : 'mise run -c --report-file "$REPORT" wasm:smoke'
+    }
+    assert steps["List the row's tasks"] == {
+        "env"  : {"REPORT": report, "ROW": flow["browser"]["name"]},
+        "if"   : "${{ !cancelled() }}",
+        "name" : "List the row's tasks",
+        "run"  : "mise run gha:brief tasks"
+    }
+
+
+def test_the_deploy_workflow_returns_the_preview_address():
+    """
+    Pins that `deploy.yml` returns the address its preview published to the
+    workflow calling it, whose summary links it.
+    """
+    flow = load_yaml((ROOT / ".github/workflows/deploy.yml").read_text(), BaseLoader)
+    assert flow["on"]["workflow_call"]["outputs"] == {
+        "url": {"value": "${{ jobs.preview.outputs.url }}"}
+    }
 
 
 @mark.parametrize("job", WARM["gate"]["needs"])
@@ -504,34 +657,6 @@ def test_the_draft_summary_names_each_outcome(
     assert capsys.readouterr().out == f"## 🪻 Prose Draft\n\n{line}\n"
 
 
-def test_the_axe_shares_cover_every_page():
-    """
-    Asserts that the `sweep` rows of `deploy.yml` name each share of the
-    built pages once and hand it to the audit, so no page goes unread, and
-    that only the second row narrows the run to the audit, so the first
-    still runs every other browser suite.
-    """
-    sweep  = JOBS["sweep"]
-    rows   = sweep["strategy"]["matrix"]["include"]
-    shares = [row["share"] for row in rows]
-    audit  = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
-    assert shares == [f"{at}/{len(shares)}" for at in range(1, len(shares) + 1)]
-    assert [row.get("files") for row in rows] == [None, "pages/axe.test"]
-    assert audit["env"]["FILES"] == "${{ matrix.files }}"
-    assert audit["env"]["PROSE_AXE_SHARD"] == "${{ matrix.share }}"
-
-
-def test_the_deploy_workflow_returns_the_preview_address():
-    """
-    Pins that `deploy.yml` returns the address its preview published to the
-    workflow calling it, whose summary links it.
-    """
-    flow = load_yaml((ROOT / ".github/workflows/deploy.yml").read_text(), BaseLoader)
-    assert flow["on"]["workflow_call"]["outputs"] == {
-        "url": {"value": "${{ jobs.preview.outputs.url }}"}
-    }
-
-
 def test_the_draft_summary_runs_after_a_failed_cut():
     """
     Asserts that the Draft summary step runs unless the run was cancelled,
@@ -552,11 +677,38 @@ def test_the_preview_runs_on_a_pull_request_and_the_deploy_elsewhere():
     assert JOBS["deploy"]["if"].startswith("${{ github.event_name != 'pull_request'")
 
 
-def test_the_preview_waits_on_press_alone():
+def test_the_preview_waits_on_the_two_builds_alone():
     """
-    Asserts that the pull request preview reads only the pressed bundle.
+    Asserts that the pull request preview waits only for the pressed bundle
+    and the wasm module it publishes.
     """
-    assert JOBS["preview"]["needs"] == "press"
+    assert set(JOBS["preview"]["needs"]) == {"browser", "press"}
+
+
+def test_the_prune_runs_after_a_failed_check_row():
+    """
+    Asserts that the `deploy.yml` prune runs unless the run was cancelled,
+    so the entries a run saved are pruned even where a check row or the site
+    build failed.
+    """
+    assert JOBS["prune"]["if"].startswith(
+        "${{ !cancelled() && github.event_name != 'pull_request' && "
+    )
+
+
+def test_the_prune_waits_on_every_job_that_saves_a_cache():
+    """
+    Asserts that the `deploy.yml` prune starts once every job saving an
+    entry has finished, since each entry supersedes one it deletes.
+    """
+    savers = {
+        job for job, declared in JOBS.items()
+        if any(
+            s.get("uses", "").startswith("actions/cache/save@")
+            for s in declared["steps"]
+        )
+    }
+    assert set(JOBS["prune"]["needs"]) == savers == {"browser", "press"}
 
 
 @mark.usefixtures("gate")
@@ -647,26 +799,6 @@ def test_every_matrix_row_runs_through_a_report(workflow: str):
     }
 
 
-def test_the_prune_runs_after_a_failed_check_row():
-    """
-    Asserts that the `deploy.yml` prune runs unless the run was cancelled,
-    so the entries a run saved are pruned even where a check row or the site
-    build failed.
-    """
-    assert JOBS["prune"]["if"].startswith(
-        "${{ !cancelled() && github.event_name != 'pull_request' && "
-    )
-
-
-def test_the_prune_waits_on_every_job_that_saves_a_cache():
-    """
-    Asserts that the `deploy.yml` prune starts once the check rows and
-    the site build have saved their entries, which supersede the ones it
-    deletes.
-    """
-    assert set(JOBS["prune"]["needs"]) == {"checks", "press"}
-
-
 def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
     fp          : FakeProcess,
     monkeypatch : MonkeyPatch,
@@ -693,6 +825,35 @@ def test_the_pull_request_gate_lists_every_page_of_the_runs_jobs(
     )
 
     assert task("gha/brief").run_jobs() == jobs
+
+
+def test_the_pull_request_gate_reads_github_with_the_workflow_token():
+    """
+    Asserts that the last job of `ci.yml` passes the workflow token to the
+    step listing the run's jobs, and grants that token the `actions: read`
+    the listing needs.
+    """
+    gate  = load(".github/workflows/ci.yml")["jobs"]["gate"]
+    steps = {step["name"]: step for step in gate["steps"]}
+    assert gate["permissions"] == {"actions": "read", "contents": "read"}
+    assert steps["Summarize and gate"]["env"] == {
+        "GH_TOKEN" : "${{ github.token }}",
+        "NEEDS"    : "${{ toJSON(needs) }}"
+    }
+
+
+def test_the_settle_row_proves_under_the_probe_profile():
+    """
+    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
+    for a row carrying `probe`, and that the settle row carries it.
+    """
+    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
+    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
+    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
+    assert run["env"]["PROSE_PROOF_PROFILE"] == (
+        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    )
+    assert rows["rust:proof settle"]["probe"] == "true"
 
 
 @mark.parametrize(
@@ -735,19 +896,15 @@ def test_each_provision_action_checks_the_projects_conditions(action: str):
     assert [step["if"] for step in doctor] == ["${{ runner.os != 'Windows' }}"]
 
 
-def test_the_pull_request_gate_reads_github_with_the_workflow_token():
+def test_the_site_build_reads_github_with_the_workflow_token():
     """
-    Asserts that the last job of `ci.yml` passes the workflow token to the
-    step listing the run's jobs, and grants that token the `actions: read`
-    the listing needs.
+    Asserts that the Deploy step building the site passes the workflow token
+    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
     """
-    gate  = load(".github/workflows/ci.yml")["jobs"]["gate"]
-    steps = {step["name"]: step for step in gate["steps"]}
-    assert gate["permissions"] == {"actions": "read", "contents": "read"}
-    assert steps["Summarize and gate"]["env"] == {
-        "GH_TOKEN" : "${{ github.token }}",
-        "NEEDS"    : "${{ toJSON(needs) }}"
-    }
+    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
+    assert steps["Build the site and check internal links"]["env"][
+        "GITHUB_TOKEN"
+    ] == "${{ github.token }}"
 
 
 @mark.usefixtures("gate")
@@ -888,6 +1045,20 @@ def test_the_corpus_summary_renders_every_needed_job_and_passes_skipped_ones(
             id = "chosen-but-skipped"
         ),
         param(
+            {"🪃 Browser": "failure"},
+            {"browser": "failure"},
+            1,
+            [*TABLE, f"| [🪃 Browser]({PAGE}) | ❌ failure |"],
+            id = "browser-failed"
+        ),
+        param(
+            {},
+            {"browser": "failure"},
+            1,
+            [*TABLE, "| browser | ❌ failure |"],
+            id = "browser-failed-unlisted"
+        ),
+        param(
             {"🗺️ Plan": "failure"},
             {"plan": "failure"},
             1,
@@ -996,28 +1167,96 @@ def test_the_pull_request_gate_passes_a_skipped_set_on_a_false_output_alone(
     assert findall(r"(?m)^\| (\w+) \| ❌ skipped \|$", capsys.readouterr().out) == unrun
 
 
-def test_the_settle_row_proves_under_the_probe_profile():
+def test_the_site_takes_the_module_the_browser_row_tested():
     """
-    Asserts that the `ci.yml` run step sets `PROSE_PROOF_PROFILE` to `probe`
-    for a row carrying `probe`, and that the settle row carries it.
+    Asserts that `press` builds the site without packing the wasm module,
+    that `browser` uploads the module once its smoke tests passed, and that
+    every job reading the pressed bundle waits on both and downloads the
+    module into it.
     """
-    job  = load(".github/workflows/ci.yml")["jobs"]["check"]
-    run  = next(step for step in job["steps"] if "--report-file" in step.get("run", ""))
-    rows = {row["task"]: row for row in job["strategy"]["matrix"]["include"]}
-    assert run["env"]["PROSE_PROOF_PROFILE"] == (
-        "${{ matrix.probe == 'true' && 'probe' || '' }}"
+    browser = {step["name"]: step for step in JOBS["browser"]["steps"]}
+    press   = {step["name"]: step for step in JOBS["press"]["steps"]}
+    upload  = browser["Upload the wasm module"]
+    assert "if" not in upload
+    assert upload["with"]["path"] == "site/public/wasm"
+    assert browser["Build and test the wasm module"]["run"] == "mise run wasm:pack"
+    assert browser["Test the restored wasm module"]["run"] == "mise run wasm:smoke"
+    assert press["Build the site and check internal links"]["env"][
+        "MISE_TASK_SKIP"
+    ] == "wasm:pack"
+    readers = {
+        job: {s["name"]: s for s in JOBS[job]["steps"]}
+        for job in JOBS
+        if any(s["name"] == "Download the site bundle" for s in JOBS[job]["steps"])
+    }
+    assert set(readers) == {"deploy", "fit", "preview", "render", "sweep"}
+    for job, steps in readers.items():
+        assert {"browser", "press"} <= set(JOBS[job]["needs"])
+        assert steps["Download the wasm module"]["with"] == {
+            "name" : upload["with"]["name"],
+            "path" : "site/.vitepress/dist/wasm"
+        }
+
+
+def test_the_sweep_rows_cover_every_page_project():
+    """
+    Asserts that the `sweep` rows of `deploy.yml` name each `pages-` project
+    of the site's Vitest config once and hand it to `site:sweep`, so no
+    suite of either scheme or of the opened states goes unrun.
+    """
+    sweep    = JOBS["sweep"]
+    rows     = sweep["strategy"]["matrix"]["include"]
+    audit    = next(s for s in sweep["steps"] if "site:sweep" in s.get("run", ""))
+    config   = (ROOT / "site/.vitepress/vitest.config.ts").read_text(encoding="utf-8")
+    palette  = ROOT / "site/.vitepress/lib/shared/palette.ts"
+    declared = search(r"SCHEMES = \[(.+)\]", palette.read_text(encoding="utf-8"))[1]
+    schemes  = findall(r"'(\w+)'", declared)
+    assert "name: `pages-${scheme}`" in config
+    assert sorted(row["pages"] for row in rows) == sorted(
+        [*findall(r"name: 'pages-(\w+)'", config), *schemes]
     )
-    assert rows["rust:proof settle"]["probe"] == "true"
+    assert audit["env"]["PROSE_PAGES"] == "${{ matrix.pages }}"
+    assert audit["run"].splitlines()[-1] == "mise run site:sweep"
 
 
-def test_the_site_build_reads_github_with_the_workflow_token():
+def test_the_wasm_jobs_restore_the_wasm_cache_and_press_restores_none():
     """
-    Asserts that the Deploy step building the site passes the workflow token
-    as `GITHUB_TOKEN`, so its GitHub reads run under the token's rate limit.
+    Asserts that `module.yml` `module` restores and saves `prose-wasm`, that
+    `deploy.yml` `browser` restores it on a pull request alone and never
+    saves it, that `ci.yml` `browser` restores it and never saves it, and
+    that `press`, which compiles no wasm, restores no `mbx` cache.
     """
-    steps = {step["name"]: step for step in JOBS["press"]["steps"]}
-    assert steps["Build the site and check internal links"]["env"] == {
-        "GITHUB_TOKEN": "${{ github.token }}"
+    named = {
+        job: next(s for s in steps if s["name"] == "Provision Cargo")["with"]
+        for job, steps in {
+            "alone"   : load(".github/workflows/ci.yml")["jobs"]["browser"]["steps"],
+            "browser" : JOBS["browser"]["steps"],
+            "module"  : load(".github/workflows/module.yml")["jobs"]["module"]["steps"],
+            "press"   : JOBS["press"]["steps"]
+        }.items()
+    }
+    tools = (
+        "rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen "
+        "github:wasm-bindgen/wasm-bindgen agent-browser bun node"
+    )
+    assert named == {
+        "alone"   : {
+            "save"       : "false",
+            "shared-key" : "prose-wasm",
+            "tools"      : f"uv {tools}"
+        },
+        "browser" : {
+            "save"       : "false",
+            "shared-key" :
+                "${{ github.event_name == 'pull_request' && 'prose-wasm' || '' }}",
+            "tools"      : tools
+        },
+        "module"  : {"shared-key": "prose-wasm", "tools": tools},
+        "press"   : {
+            "save"       : "false",
+            "shared-key" : "",
+            "tools"      : "rust mr-boxington bun node aqua:lycheeverse/lychee"
+        }
     }
 
 
@@ -1084,3 +1323,39 @@ def test_validate_starts_without_the_sdist_and_publish_waits_on_every_artifact()
     """
     assert "sdist" not in RELEASE["validate"]["needs"]
     assert set(RELEASE["publish"]["needs"]) == {"build", "sdist", "validate"}
+
+
+def test_warm_installs_the_module_tools_for_the_browser_row():
+    """
+    Asserts that the warm row running `wasm:smoke` installs every tool the
+    `module` job provisions, so its smoke tests find them even on a fresh
+    module.
+    """
+    rows  = WARM["checks"]["strategy"]["matrix"]["include"]
+    row   = next(row for row in rows if "wasm:smoke" in row["command"].split())
+    steps = load(".github/workflows/module.yml")["jobs"]["module"]["steps"]
+    step  = next(step for step in steps if step["name"] == "Provision Cargo")
+    assert set(step["with"]["tools"].split()) <= set(row["tools"].split())
+
+
+def test_warm_saves_the_debug_build_under_the_key_the_check_rows_restore():
+    """
+    Asserts that the warm row running `rust:build` saves its target cache
+    under the `shared-key` the `check` rows of `ci.yml` running a debug
+    build restore, and that the warm step hands both of the row's cache
+    settings on.
+    """
+    rows   = WARM["checks"]["strategy"]["matrix"]["include"]
+    row    = next(row for row in rows if "rust:build" in row["command"].split())
+    matrix = load(".github/workflows/ci.yml")["jobs"]["check"]["strategy"]["matrix"]
+    keys   = {
+        check["shared-key"] for check in matrix["include"]
+        if check["task"] in {"py:lint", "rust:parity"}
+    }
+    warm = next(
+        s for s in WARM["checks"]["steps"] if s["name"] == "Provision Cargo"
+    )["with"]
+    assert keys == {row["shared-key"]} != {""}
+    assert row.get("save") != "false"
+    assert warm["save"] == "${{ matrix.save }}"
+    assert warm["shared-key"] == "${{ matrix.shared-key }}"

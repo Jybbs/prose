@@ -108,15 +108,22 @@ def test_affected_reads_committed_and_untracked_changes(
     assert finished.stdout.splitlines() == [f"{PYTEST} tests/scripts/py/lint.py"]
 
 
-def test_affected_runs_the_module_named_for_a_renamed_task(
+def test_affected_runs_nothing_for_a_fixture_no_module_reads(
     affected: Callable[..., CompletedProcess]
 ):
     """
-    Pins that renaming a task runs the module named for the path it leaves.
+    Pins that a fixture no module names reaches no `pytest` run, even where
+    a module names another folder of fixtures.
     """
-    finished = affected(".mise/tasks/py/format", "renamed", group="repo", tracked=SUITE)
+    finished = affected(
+        "tests/scripts/fixtures/unread/case.json",
+        "edited",
+        copied = ("tests/scripts/rust/delta.py",),
+        group  = "repo"
+    )
 
-    assert finished.stdout == f"{PYTEST} tests/scripts/py/format.py\n"
+    assert finished.returncode == 0, finished.stderr
+    assert finished.stdout == "No task script or task test changed since origin/main\n"
 
 
 @mark.parametrize(
@@ -221,6 +228,42 @@ def test_affected_runs_what_a_file_naming_a_changed_path_reaches(
     )
 
     assert finished.stdout == f"{PYTEST} {modules}\n"
+
+
+@mark.parametrize("how", ["deleted", "edited"])
+@mark.parametrize("name", ["record.ndjson", "stream.ndjson"])
+def test_affected_runs_the_modules_reading_a_changed_fixture(
+    affected : Callable[..., CompletedProcess],
+    how      : str,
+    name     : str
+):
+    """
+    Pins that changing a file under `tests/scripts/fixtures/` runs the
+    suite's own modules that name the file or its folder, and hands `pytest`
+    no fixture to collect.
+    """
+    modules  = ("tests/scripts/gha/baseline.py", "tests/scripts/rust/delta.py")
+    finished = affected(
+        f"tests/scripts/fixtures/delta/{name}",
+        how,
+        copied  = modules,
+        group   = "repo",
+        tracked = SUITE
+    )
+
+    assert finished.returncode == 0, finished.stderr
+    assert finished.stdout == f"{PYTEST} {' '.join(modules)}\n"
+
+
+def test_affected_runs_the_module_named_for_a_renamed_task(
+    affected: Callable[..., CompletedProcess]
+):
+    """
+    Pins that renaming a task runs the module named for the path it leaves.
+    """
+    finished = affected(".mise/tasks/py/format", "renamed", group="repo", tracked=SUITE)
+
+    assert finished.stdout == f"{PYTEST} tests/scripts/py/format.py\n"
 
 
 @mark.parametrize(

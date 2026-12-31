@@ -60,13 +60,19 @@ pattern = "*linux*.whl"
 runner  = "ubuntu"
 smoke   = true
 [[platforms]]
+cached  = true
+label   = "Windows"
+name    = "windows"
+pattern = "*win*.whl"
+runner  = "windows"
+[[platforms]]
 label   = "Source"
 name    = "sdist"
 pattern = "*.tar.gz"
 """
 
 ROOT = Path(__file__).resolve().parents[3]
-SETS = {"check", "corpus", "deploy", "release"}
+SETS = {"browser", "check", "corpus", "deploy", "release"}
 
 
 @mark.parametrize(
@@ -146,8 +152,9 @@ def test_a_wheel_plan_emits_its_matrix_its_smoke_wheel_and_its_verdict(
 ):
     """
     Pins that the wheel plan emits a row for each platform carrying a
-    runner, holding the fields a matrix row reads, then the wheel the smoke
-    test installs and whether the run builds any.
+    runner, holding the fields a matrix row reads, then the rows marked
+    `cached` alone, the wheel the smoke test installs, and whether the run
+    builds any.
     """
     workdir({".github/scripts/platforms.toml": PLATFORMS})
     plan = task("gha/plan")
@@ -157,10 +164,11 @@ def test_a_wheel_plan_emits_its_matrix_its_smoke_wheel_and_its_verdict(
 
     plan.wheels()
 
+    windows = '{"cached": true, "name": "windows", "runner": "windows"}'
     assert capsys.readouterr().out.splitlines() == [
-        'matrix={"include": [{"name": "linux", "runner": "ubuntu"}]}',
-        "smoke=wheels-linux",
-        line
+        f'matrix={{"include": [{{"name": "linux", "runner": "ubuntu"}}, {windows}]}}',
+        f'cached={{"include": [{windows}]}}',
+        "smoke=wheels-linux", line
     ]
 
 
@@ -203,14 +211,48 @@ def test_badges_read_family_metadata(
         param("pull_request", ["LICENSE"], {"deploy"}, id="license"),
         param("pull_request", ["site/package.json"], {"deploy"}, id="site"),
         param("pull_request", ["site/pages/a.md"], {"check", "deploy"}, id="site-page"),
-        param("pull_request", ["vendor/a/b.md"], {"check", "release"}, id="vendored"),
+        param(
+            "pull_request",
+            ["tests/site/pages/nested/extra.test.ts"],
+            {"deploy"},
+            id = "site-page-suite"
+        ),
+        param(
+            "pull_request",
+            ["tests/site/wasm/smoke.test.ts"],
+            {"deploy"},
+            id = "site-wasm-suite"
+        ),
+        param(
+            "pull_request",
+            ["vendor/a/b.md"],
+            {"browser", "check", "release"},
+            id = "vendored"
+        ),
+        param(
+            "pull_request",
+            [".github/workflows/ci.yml"],
+            {"browser", "check"},
+            id = "check-alone"
+        ),
+        param(
+            "pull_request",
+            [".github/workflows/corpus.yml"],
+            {"browser", "check", "corpus"},
+            id = "check-with-corpus"
+        ),
         param(
             "pull_request",
             ["crate/src/lib.rs"],
             {"check", "corpus", "deploy"},
             id = "crate-source"
         ),
-        param("pull_request", ["crate/Cargo.toml"], SETS, id="crate-manifest"),
+        param(
+            "pull_request",
+            ["crate/Cargo.toml"],
+            SETS - {"browser"},
+            id = "crate-manifest"
+        ),
         param(
             "pull_request",
             ["LICENSE", "vendor/a/b.md"],
@@ -228,7 +270,7 @@ def test_badges_read_family_metadata(
             {"check", "corpus", "deploy"},
             id = "no-wheel-input"
         ),
-        param("workflow_dispatch", [], {"check"}, id="by-hand")
+        param("workflow_dispatch", [], {"browser", "check"}, id="by-hand")
     ]
 )
 def test_checks_chooses_each_set_a_changed_path_selects(
@@ -241,8 +283,9 @@ def test_checks_chooses_each_set_a_changed_path_selects(
 ):
     """
     Pins the sets the repository's own path lists choose for each kind of
-    change, a Markdown file at the root choosing none, and that a run by
-    hand takes the `check` rows alone.
+    change, a Markdown file at the root choosing none, that a run by hand
+    takes the `check` rows, and that `browser` joins `check` wherever the
+    change leaves `deploy` out and nowhere else.
     """
     plan = task("gha/plan")
     monkeypatch.chdir(ROOT)

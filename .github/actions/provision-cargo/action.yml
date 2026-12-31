@@ -6,6 +6,10 @@ inputs:
     description : The name this row's `mbx` cache entry saves under. A row restores the newest warm entry under its own name, then the newest warm entry under any name. An empty value keeps Rust builds local and leaves the mise archive unwritten.
     required    : true
 
+  exclusive:
+    default     : false
+    description : When `true` a row restores no entry but its own and leaves the mise archive unwritten, which suits a build whose objects no other row can reuse.
+
   save:
     default     : true
     description : When `false` the caches restore from warm keys and write under an isolated non-warm key so a push to `main` never overwrites `warm.yml` or `module.yml` entries.
@@ -42,7 +46,7 @@ runs:
       uses : jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       with:
         cache_max_age_days : 0
-        cache_save         : ${{ inputs.shared-key != '' && inputs.save != 'false' }}
+        cache_save         : ${{ inputs.shared-key != '' && inputs.save != 'false' && inputs.exclusive != 'true' }}
         install_args       : ${{ inputs.tools }}
         version            : ${{ steps.mise.outputs.version }}
 
@@ -62,6 +66,6 @@ runs:
         github-cache-mode         : target
         restore-keys              : |
           mbx-${{ runner.os }}-warm-${{ inputs.shared-key }}-
-          mbx-${{ runner.os }}-warm-
+          ${{ inputs.exclusive != 'true' && format('mbx-{0}-warm-', runner.os) || '' }}
         save-on-workflow-dispatch : ${{ inputs.save != 'false' }}
         version                   : 2.6.0

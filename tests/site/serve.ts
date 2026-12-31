@@ -5,10 +5,12 @@ import { preview } from 'vite'
 import type { TestProject } from 'vitest/node'
 
 import { chromiumSession } from '../../site/.vitepress/lib/config/chromium.ts'
+import type { Scheme } from '../../site/.vitepress/lib/shared/palette.ts'
 
 declare module 'vitest' {
   export interface ProvidedContext {
     chromium: { endpoint: string; cdp: boolean }
+    scheme: Scheme
     webkit: string
     siteUrl: string
   }

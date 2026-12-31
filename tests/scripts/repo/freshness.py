@@ -25,8 +25,9 @@ RUST_GROUP = [
     ".cargo/**/*", ".github/ISSUE_TEMPLATE/unstable-output.yml", ".mise/config.toml",
     ".mise/lib/workspace.bash", "Cargo.lock", "Cargo.toml",
     "corpus/**/*", "crate/**/*", "harness/**/*",
-    "site/**/*.md", "tests/rust/**/*", "unify/**/*",
-    "vendor/**/*", "wasm/**/*", "!@gitignore"
+    "site/**/*.md", "tests/rust/**/*", "tests/scripts/fixtures/**/*",
+    "unify/**/*", "vendor/**/*",
+    "wasm/**/*", "!@gitignore"
 ]
 SITE     = ["@group:crate", "@group:site"]
 SKIPPING = {
@@ -63,7 +64,7 @@ SKIPPING = {
     ),
     "site:render"   : (SITE, None),
     "site:sweep"    : (
-        SITE + ["!{{ env.PROSE_AXE_SHARD | default(value='1/1') }}"],
+        SITE + ["!{{ env.PROSE_PAGES | default(value='every') }}"],
         None
     ),
     "wasm:lint"     : (["@group:wasm", ".cargo/**/*"], None),
@@ -161,8 +162,9 @@ def test_rust_group_lists_every_input_the_rust_tasks_read():
     """
     Pins the exact `rust` input group, which covers every workspace member,
     the vendored crates the workspace patches in, the test targets, the
-    cargo config, and the issue form `form.rs` reads through `include_str!`,
-    so an edit to any of them reruns the Rust tasks.
+    fixtures the corpus binaries share with `tests/scripts/`, the cargo
+    config, and the issue form `form.rs` reads through `include_str!`, so an
+    edit to any of them reruns the Rust tasks.
     """
     config = loads((ROOT / ".mise/config.toml").read_text(encoding="utf-8"))
     assert config["task_config"]["input_groups"]["rust"] == RUST_GROUP

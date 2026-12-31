@@ -24,7 +24,13 @@ const search = async (page: Page, query: string) => {
   await page.locator('.VPNavBarSearchButton').click()
   await page.locator('.VPLocalSearchBox input').fill(query)
   await page.locator('.VPLocalSearchBox mark').first().waitFor()
+  await settled(page)
 }
+
+// Waits out a search VitePress has under way, which assigns its results twice,
+// once as found and once with their excerpts, each assignment moving the
+// selection back to the first result.
+const settled = (page: Page) => page.locator('.VPLocalSearchBox .results[aria-busy="false"]').waitFor()
 
 describe('search results', () => {
   let contexts: Record<Scheme, Promise<BrowserContext>>
@@ -84,6 +90,7 @@ describe('search results', () => {
       await expect.poll(active).toStrictEqual(['localsearch-item-2', 1, 'option', 'true', 1])
       await page.locator('.VPLocalSearchBox input').fill('align-c')
       await expect.poll(active).toStrictEqual(['localsearch-item-0', 1, 'option', 'true', 1])
+      await settled(page)
       await expect(audit(page, { scope: '.VPLocalSearchBox' })).resolves.toStrictEqual([])
       await page.keyboard.press('ArrowDown')
       const href = await page.locator('a.result.selected').getAttribute('href')

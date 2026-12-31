@@ -308,9 +308,9 @@ async function expectState(page: Page, label: string, { allOff }: { allOff: bool
   if (allOff && off !== tags) throw new Error(`${label} shows ${tags - off} of ${tags} rules on`)
 }
 
-// Waits until the page reports its formatter, highlighter, and morph work
-// done, so what the page runs outside the paused clock lands before the frame
-// rather than at a tick the machine's speed decides.
+// Waits until the page reports its formatter, highlighter, morph, and deferred
+// component work done, so what the page runs outside the paused clock lands
+// before the frame rather than at a tick the machine's speed decides.
 function settled(page: Page): Promise<void> {
   return page.evaluate(() => window.pageWork!.settled())
 }

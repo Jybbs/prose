@@ -32,6 +32,7 @@ runner  = "macos-26"
 target  = "aarch64-apple-darwin"
 
 [[platforms]]
+cached  = true
 label   = "🪟 Windows x86_64"
 name    = "windows-x86_64"
 pattern = "*win_amd64.whl"
@@ -39,6 +40,7 @@ runner  = "windows-2025"
 target  = "x86_64-pc-windows-msvc"
 
 [[platforms]]
+cached  = true
 label   = "🪟 Windows aarch64"
 name    = "windows-aarch64"
 pattern = "*win_arm64.whl"

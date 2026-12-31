@@ -25,6 +25,7 @@ jobs:
     timeout-minutes : &timeout 15
 
     outputs:
+      browser : ${{ steps.checks.outputs.browser }}
       check   : ${{ steps.checks.outputs.check }}
       corpus  : ${{ steps.checks.outputs.corpus }}
       deploy  : ${{ steps.checks.outputs.deploy }}
@@ -107,11 +108,6 @@ jobs:
             tools      : uv rust mr-boxington
             name       : 🛶 Wasm
             shared-key : prose-wasm
-          - task       : wasm:smoke
-            tools      : uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node
-            module     : 'true'
-            name       : 🪃 Browser
-            shared-key : prose-wasm
           - task       : rust:upload
             tools      : uv rust mr-boxington python ruff aqua:jqlang/jq cargo-nextest aqua:taiki-e/cargo-llvm-cov github:codecov/codecov-cli
             name       : ☂️ Coverage
@@ -128,16 +124,10 @@ jobs:
           summary    : ${{ !endsWith(matrix.task, ':upload') }}
           tools      : ${{ matrix.tools }}
 
-      - name : Restore the wasm module
-        id   : wasm-module
-        if   : ${{ matrix.module == 'true' }}
-        uses : $/.github/actions/restore-wasm
-
       - name : mise run ${{ matrix.task }}
         env:
           CODECOV_TOKEN      : ${{ endsWith(matrix.task, ':upload') && secrets.CODECOV_TOKEN || '' }}
           GH_TOKEN           : ${{ github.token }}
-          PROSE_WASM_RESTORED: ${{ steps.wasm-module.outputs.cache-hit }}
           PROSE_PROOF_PROFILE: ${{ matrix.probe == 'true' && 'probe' || '' }}
           REPORT             : ${{ runner.temp }}/tasks.json
         run  : mise run -c --report-file "$REPORT" ${{ matrix.task }}
@@ -147,6 +137,37 @@ jobs:
           REPORT : ${{ runner.temp }}/tasks.json
           ROW    : ${{ matrix.name }}
         if   : ${{ !cancelled() && !endsWith(matrix.task, ':upload') }}
+        run  : mise run gha:brief tasks
+
+  browser:
+    name            : 🪃 Browser
+    if              : ${{ needs.plan.outputs.browser == 'true' && !github.event.pull_request.draft }}
+    needs           : plan
+    runs-on         : *ubuntu
+    timeout-minutes : *timeout
+
+    steps:
+      - *checkout
+
+      - name : Provision Cargo
+        uses : $/.github/actions/provision-cargo
+        with : { save: *no-save, shared-key: prose-wasm, tools: uv rust mr-boxington aqua:jqlang/jq aqua:WebAssembly/binaryen github:wasm-bindgen/wasm-bindgen agent-browser bun node }
+
+      - name : Restore the wasm module
+        id   : wasm-module
+        uses : $/.github/actions/restore-wasm
+
+      - name : mise run wasm:smoke
+        env:
+          PROSE_WASM_RESTORED : ${{ steps.wasm-module.outputs.cache-hit }}
+          REPORT              : ${{ runner.temp }}/tasks.json
+        run  : mise run -c --report-file "$REPORT" wasm:smoke
+
+      - name : List the row's tasks
+        env:
+          REPORT : ${{ runner.temp }}/tasks.json
+          ROW    : 🪃 Browser
+        if   : ${{ !cancelled() }}
         run  : mise run gha:brief tasks
 
   corpus:
@@ -162,6 +183,7 @@ jobs:
     needs       : plan
     permissions : { actions: write, contents: read }
     uses        : $/.github/workflows/deploy.yml
+    with        : { covered: "${{ needs.plan.outputs.check == 'true' }}" }
 
     secrets:
       CLOUDFLARE_ACCOUNT_ID : ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -178,7 +200,7 @@ jobs:
   gate:
     name            : ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && '🗞️ Brief' || '🗒️ Summary' }}
     if              : ${{ always() && !github.event.pull_request.draft }}
-    needs           : [check, corpus, deploy, plan, release]
+    needs           : [browser, check, corpus, deploy, plan, release]
     permissions     : { actions: read, contents: read }
     runs-on         : *ubuntu
     timeout-minutes : *timeout

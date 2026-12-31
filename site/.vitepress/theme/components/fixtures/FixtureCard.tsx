@@ -82,7 +82,12 @@ export const FixtureCard = defineComponent({
                   }}
                 />
               </div>
-              <div {...disclosure.content} class="fixture-card-body transition-grid-template-rows" hidden={undefined}>
+              <div
+                {...disclosure.content}
+                class="fixture-card-body transition-grid-template-rows"
+                hidden={undefined}
+                inert={!isOpen.value}
+              >
                 <div class="fixture-card-body-inner">
                   <div class="fixture-card-body-content">
                     {entry.value.descriptionNodes ? (

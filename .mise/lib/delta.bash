@@ -62,9 +62,9 @@ format_side() {
     | "$reducer" "$work/" \
     > "$record.ndjson" || status=$?
   (( status <= 4 )) || fail_width "$binary exited $status" "$width" "$record"
-  jq -es 'map(select(.kind == "summary")) | length == 1 and .[0].files_visited > 0' \
-    "$record.ndjson" > /dev/null \
-    || fail_width "$binary visited no file" "$width" "$record"
+  [[ -z $(record_lacks "$record.ndjson") ]] \
+    || fail_width "$binary wrote no summary of visited files and rule counts" \
+      "$width" "$record"
   GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" --work-tree="$work" \
     add --all
   GIT_INDEX_FILE="$record.index" git --git-dir="$stage/.git" write-tree > "$record"
@@ -86,6 +86,70 @@ format_widths() {
     wait "$pid" || failed=1
   done
   (( ! failed ))
+}
+
+record_lacks() {
+  python -c '
+import json, sys
+from collections import Counter
+
+def integer(text):
+    return float(text) if text.startswith("-") else int(text)
+
+def is_count(value):
+    return type(value) is int and value < 2**64
+
+def is_fix(record):
+    return (
+        record.keys() == {"code", "filename"}
+        and (record["code"] is None or isinstance(record["code"], str))
+        and isinstance(record["filename"], str)
+    )
+
+def lacks(records):
+    if not all(isinstance(record, dict) for record in records):
+        return "only JSON objects"
+    summaries = [record for record in records if record.get("kind") == "summary"]
+    visited   = [summary.get("files_visited") for summary in summaries]
+    if len(visited) != 1 or not is_count(visited[0]) or visited[0] == 0:
+        return "one summary of visited files"
+    version = summaries[0].get("schema_version")
+    if not is_count(version) or version != 1:
+        return "a summary of schema version 1"
+    counts = summaries[0].get("rules_fired")
+    if not isinstance(counts, dict) or not all(map(is_count, counts.values())):
+        return "whole, nonnegative rule counts"
+    fixes = [record for record in records if record is not summaries[0]]
+    if not all(map(is_fix, fixes)):
+        return "a filename and code per fix"
+    fired = Counter(fix["code"] for fix in fixes if fix["code"] is not None)
+    total = summaries[0].get("diagnostics_total", fired.total())
+    if not is_count(total) or total != fired.total() or Counter(counts) != fired:
+        return "a fix per diagnostic its summary counts"
+
+def read(line):
+    record = decode(line)
+    if "\\" in line or "kind" in line:
+        json.dumps(record, allow_nan=False, ensure_ascii=False).encode()
+    return record
+
+def unique(pairs):
+    record = dict(pairs)
+    if len(record) < len(pairs):
+        raise ValueError("a key repeats")
+    return record
+
+decode = json.JSONDecoder(
+    object_pairs_hook=unique, parse_constant=sys.exit, parse_int=integer
+).decode
+try:
+    with open(sys.argv[1], encoding="utf-8") as lines:
+        missing = lacks([read(line) for line in lines if line.strip(" \t\r\n")])
+except (RecursionError, ValueError) as error:
+    sys.exit(f"{sys.argv[1]}: {error}")
+if missing:
+    print(missing)
+' "$1" || echo "valid JSON"
 }
 
 stage_corpus() {
